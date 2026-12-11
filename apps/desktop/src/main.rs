@@ -140,7 +140,14 @@ enum UserEvent {
         host: String,
         icon: Option<String>,
     },
+    FocusCheck(bool),
     CycleSearchEngine,
+    SuggestVisible(bool),
+    SuggestQuery(String),
+    SuggestResults {
+        q: String,
+        items: Vec<String>,
+    },
     CloseActiveTab,
     Wakeup,
     WinClose,
@@ -310,6 +317,8 @@ struct App {
     extensions_list: Vec<extensions::ExtensionInfo>,
     /// Focus the address bar on upcoming Wakeups (startup/new tab).
     focus_address_pending: bool,
+    /// Suggestions dropdown is open (topbar view grows to fit it).
+    suggest_open: bool,
     /// A resize/focus event asked for a delayed relayout (see Wakeup arm).
     relayout_until: Option<Instant>,
     focus_attempts: u8,
@@ -505,6 +514,67 @@ fn fetch_favicon_scheme(host: &str, scheme: &str) -> Option<String> {
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(&buf)
     ))
+}
+
+/// Search suggestions from the active engine (best-effort; empty on failure).
+fn fetch_suggestions(engine: &str, q: &str) -> Vec<String> {
+    use std::io::Read as _;
+    let enc = urlencoding(q);
+    let url = match engine {
+        "google" => format!("https://www.google.com/complete/search?client=firefox&q={enc}"),
+        "bing" => format!("https://www.bing.com/AS/Suggestions?qry={enc}&type=AS&nn=8"),
+        _ => format!("https://duckduckgo.com/ac/?q={enc}&type=list"),
+    };
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(5)))
+        .build()
+        .new_agent();
+    let resp = match agent
+        .get(&url)
+        .header("User-Agent", "Mozilla/5.0 RuztBrowser")
+        .call()
+    {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+    let mut buf = Vec::new();
+    if resp
+        .into_body()
+        .into_reader()
+        .take(65_536)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&buf);
+    // Tolerate a JSONP-ish wrapper by slicing the outermost array.
+    let start = text.find('[').unwrap_or(0);
+    let end = text.rfind(']').map(|i| i + 1).unwrap_or(text.len());
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text[start..end]) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(arr) = v.get(1).and_then(|x| x.as_array()) {
+        for item in arr {
+            let s = item.as_str().map(|s| s.to_string()).or_else(|| {
+                // Bing variants: {"txt": "..."}, ["...", ...], or plain strings.
+                item.get("txt")
+                    .and_then(|x| x.as_str())
+                    .or_else(|| item.get(0).and_then(|x| x.as_str()))
+                    .map(|s| s.to_string())
+            });
+            if let Some(s) = s {
+                if !s.is_empty() && s != q {
+                    out.push(s);
+                }
+            }
+            if out.len() >= 7 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn urlencoding(s: &str) -> String {
@@ -872,6 +942,10 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         .and_then(|s| s.parse::<usize>().ok())
     {
         Some(UserEvent::SwitchTabIndex(n))
+    } else if let Some(q) = body.strip_prefix("suggestq:") {
+        Some(UserEvent::SuggestQuery(q.to_string()))
+    } else if let Some(v) = body.strip_prefix("suggest:") {
+        Some(UserEvent::SuggestVisible(v == "1"))
     } else if body == "cycle_engine" {
         Some(UserEvent::CycleSearchEngine)
     } else if body == "ext_menu" {
@@ -955,11 +1029,10 @@ impl App {
     }
 
     fn topbar_h(&self) -> f64 {
-        if self.layout_strip {
-            92.0
-        } else {
-            TOPBAR_H
-        }
+        let base = if self.layout_strip { 92.0 } else { TOPBAR_H };
+        // The suggestions dropdown lives inside the topbar view, so the
+        // view grows while it is open (overlaying the page top).
+        base + if self.suggest_open { 184.0 } else { 0.0 }
     }
 
     fn topbar_bounds(&self, w: f64, _h: f64) -> Rect {
@@ -1256,6 +1329,22 @@ impl App {
         }
     }
 
+    /// Tab activation must replace the address text even when the user
+    /// has unsubmitted edits: otherwise the previous tab's URL stays
+    /// shown (and Enter would navigate the new tab to it). Typing in
+    /// the active tab is still protected by the dirty flag in JS for
+    /// ordinary load/title syncs.
+    fn force_active_address(&self) {
+        if let (Some(topbar), Some(active)) = (
+            &self.topbar,
+            self.active_tab
+                .and_then(|id| self.tabs.iter().find(|t| t.record.id == id)),
+        ) {
+            let _ =
+                topbar.evaluate_script(&format!("setAddressForce({})", js_str(&active.record.url)));
+        }
+    }
+
     fn create_tab_view(&mut self, idx: usize, url: &str) -> Result<(), Box<dyn std::error::Error>> {
         let window = self.window.as_ref().expect("window before views");
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
@@ -1485,11 +1574,12 @@ impl App {
         // the previous tab's page stays on screen.
         self.layout_all();
         self.sync_chrome();
+        self.force_active_address();
         self.save_session_if_changed();
         // New tabs focus the address bar shortly after mount, like other
         // browsers; the delayed Wakeup lets the topbar settle first.
         self.focus_address_pending = true;
-        self.focus_attempts = 6;
+        self.focus_attempts = 14;
         if let Some(proxy) = self.proxy.clone() {
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(350));
@@ -1531,6 +1621,7 @@ impl App {
         self.active_tab = Some(id);
         self.layout_all();
         self.sync_chrome();
+        self.force_active_address();
         Ok(())
     }
 
@@ -1677,6 +1768,7 @@ impl App {
         self.active_tab = Some(orig);
         self.layout_all();
         self.sync_chrome();
+        self.force_active_address();
         Ok(())
     }
 
@@ -2052,6 +2144,18 @@ impl AppWithProxy {
                 self.last_accepted_at.insert(code, Instant::now());
             }
         }
+        let arm_relayout = matches!(
+            ev,
+            UserEvent::NewTab(_)
+                | UserEvent::SwitchTab(_)
+                | UserEvent::CloseTab(_)
+                | UserEvent::CloseActiveTab
+                | UserEvent::ToggleSplit
+                | UserEvent::PeekTab(_)
+                | UserEvent::SwitchTabIndex(_)
+                | UserEvent::SwitchSpace(_)
+                | UserEvent::DiscardTab(_)
+        );
         let app = &mut self.app;
         match ev {
             UserEvent::Navigate(u) => {
@@ -2254,6 +2358,22 @@ impl AppWithProxy {
                 }
                 app.sync_chrome();
             }
+            UserEvent::SuggestQuery(q) => {
+                let engine = app.settings.search_engine.clone();
+                if let Some(proxy) = app.proxy.clone() {
+                    std::thread::spawn(move || {
+                        let items = fetch_suggestions(&engine, &q);
+                        let _ = proxy.send_event(UserEvent::SuggestResults { q, items });
+                    });
+                }
+            }
+            UserEvent::SuggestResults { q, items } => {
+                if let Some(topbar) = &app.topbar {
+                    let list = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
+                    let _ =
+                        topbar.evaluate_script(&format!("renderSuggest({}, {})", js_str(&q), list));
+                }
+            }
             UserEvent::CycleSearchEngine => {
                 let next = match app.settings.search_engine.as_str() {
                     "google" => "bing",
@@ -2271,6 +2391,18 @@ impl AppWithProxy {
                     app.close_tab(id);
                 }
             }
+            UserEvent::SuggestVisible(open) => {
+                if app.suggest_open != open {
+                    app.suggest_open = open;
+                    app.layout_all();
+                }
+            }
+            UserEvent::FocusCheck(focused) => {
+                if focused {
+                    app.focus_address_pending = false;
+                    app.focus_attempts = 0;
+                }
+            }
             UserEvent::Wakeup => {
                 if app.relayout_until.is_some_and(|t| Instant::now() < t) {
                     app.layout_all();
@@ -2280,22 +2412,30 @@ impl AppWithProxy {
                         app.focus_address_pending = false;
                     } else {
                         app.focus_attempts -= 1;
-                        if let Some(topbar) = &app.topbar {
+                        let first_try = app.focus_attempts == 13;
+                        if let (Some(topbar), Some(proxy)) = (&app.topbar, app.proxy.clone()) {
                             // GTK-level grab first: DOM focus alone does
                             // not move keyboard focus to the topbar view.
                             // First attempt forces selection (fresh tab:
                             // previous text must not carry over); later
                             // retries must not reselect while typing.
+                            // The callback reports real DOM focus so we
+                            // can stop retrying as soon as it lands
+                            // instead of burning a fixed attempt budget
+                            // before the topbar document has loaded.
                             if let Some(w) = &app.window {
                                 w.focus_view(topbar);
                             }
                             let _ = topbar.focus();
-                            let script = if app.focus_attempts == 5 {
+                            let script = if first_try {
                                 "focusAddressForce()"
                             } else {
                                 "focusAddress()"
                             };
-                            let _ = topbar.evaluate_script(script);
+                            let _ = topbar.evaluate_script_with_callback(script, move |res| {
+                                let _ =
+                                    proxy.send_event(UserEvent::FocusCheck(res.trim() == "true"));
+                            });
                         }
                         if let Some(proxy) = app.proxy.clone() {
                             std::thread::spawn(move || {
@@ -2486,6 +2626,19 @@ impl AppWithProxy {
                 }
             }
         }
+        if arm_relayout {
+            self.app.relayout_until = Some(Instant::now() + std::time::Duration::from_millis(700));
+            self.relayout_ticks = 3;
+            if let Some(proxy) = self.proxy.clone() {
+                for ms in [120u64, 300, 600] {
+                    let p = proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(ms));
+                        let _ = p.send_event(UserEvent::Wakeup);
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -2552,7 +2705,7 @@ impl AppWithProxy {
         self.app.sync_chrome();
         // Fresh windows start with the address bar focused.
         self.app.focus_address_pending = true;
-        self.app.focus_attempts = 6;
+        self.app.focus_attempts = 14;
         if let Some(proxy) = self.proxy.clone() {
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(350));
@@ -2794,13 +2947,9 @@ impl AppWithProxy {
         if self.app.relayout_until.is_some_and(|t| Instant::now() >= t) {
             self.app.relayout_until = None;
         }
-        // Self-healing: container reallocations (new views, resizes, moves)
-        // reset children to their minimum requests at unpredictable times;
-        // re-applying layout every tick is cheap in steady state because
-        // layout_all skips views whose allocation already matches.
-        if self.views_ready {
-            self.app.layout_all();
-        }
+        // (No unconditional per-tick layout: repaints from constant
+        // reallocation checks made hover/resize flicker on Wayland.
+        // Tab-affecting events arm scheduled relayouts in handle().)
         // Sidebar slide animation: step toward target width; keep the
         // loop waking briefly so the animation actually plays.
         if self.views_ready && self.app.step_sidebar_animation() {

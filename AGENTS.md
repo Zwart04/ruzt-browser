@@ -15,8 +15,11 @@
 - Linux desktop shell currently requires X11 (wry parents into Xlib;
   Wayland fails explicitly). Do not claim Wayland support until the
   WebKitGTK 6.0 adapter lands and is tested.
-- Android: `JAVA_HOME` must point at JDK 17; SDK at `~/Android/Sdk` on the
-  dev host. Rebuild `.so` files before packaging APK changes that touch
-  `crates/core-ffi` (commands in README). Never commit keystores/keys.
+- Android: `JAVA_HOME` must point at a JDK 17 (any location; dev-host copy
+  was removed during cleanup — reinstall via Adoptium Temurin 17 tarball),
+  SDK at `~/Android/Sdk` on the dev host (kept). Rebuild `.so` files before
+  packaging APK changes that touch `crates/core-ffi` (commands in README).
+  Never commit keystores/keys. Final binaries for quick local use live in
+  `dist/` (gitignored); `target/` is disposable build cache.
 - Benchmarks: targets ≠ results. Emulator/Xwayland numbers must be
   labelled; physical-device/CI numbers preferred.

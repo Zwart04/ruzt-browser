@@ -5,3 +5,5 @@ apps/android/.gradle/
 local.properties
 *.keystore
 keystore.properties
+
+dist/

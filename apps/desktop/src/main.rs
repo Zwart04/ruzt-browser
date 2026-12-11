@@ -31,19 +31,20 @@ use winit::window::{Window, WindowAttributes, WindowId};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, WebView, WebViewBuilder};
 
+mod adblock;
 mod extensions;
 mod security;
+mod session;
 mod torrent;
 
 const SIDEBAR_W: f64 = 252.0;
 const TOPBAR_H: f64 = 52.0;
-const HOME_URL: &str = "https://duckduckgo.com/";
 
 /// Start page: `RUZT_START_URL` override (testing/packaging), else HOME_URL.
 fn home_url() -> String {
     match std::env::var("RUZT_START_URL") {
         Ok(v) if !v.trim().is_empty() => v,
-        _ => HOME_URL.to_string(),
+        _ => start_url_for(&load_settings().start_page.clone()),
     }
 }
 
@@ -97,8 +98,19 @@ enum UserEvent {
     RetryTab { tab_id: u64, url: String },
     PageTitle { tab_id: u64, title: String },
     Wakeup,
+    WinClose,
+    WinMin,
+    WinMax,
+    DragWindow,
     ShowDownloads,
     ShowExtensions,
+    MakeDefault,
+    SwitchTabIndex(usize),
+    ToggleSplit,
+    PeekTab(u64),
+    ToggleMute(u64),
+    DiscardTab(u64),
+    TaskToggle,
 }
 
 struct TabView {
@@ -223,6 +235,9 @@ struct App {
     window: Option<Window>,
     chrome: Option<WebView>, // sidebar view (kept name from Phase-1 chrome)
     topbar: Option<WebView>,
+    settings: Settings,
+    layout_strip: bool,
+    theme_dark: bool,
     sidebar_mode: SidebarMode,
     sidebar_width_override: Option<f64>,
     sidebar_anim_width: f64,
@@ -232,6 +247,10 @@ struct App {
     downloads: Vec<DownloadItem>,
     next_download_id: u64,
     last_relayout: Option<Instant>,
+    split_tab: Option<TabId>,
+    peek_view: Option<WebView>,
+    peek_tab: Option<TabId>,
+    last_session_json: String,
     torrent_tx: Option<std::sync::mpsc::Sender<torrent::TorrentCmd>>,
     tabs: Vec<TabView>,
     active_tab: Option<TabId>,
@@ -399,6 +418,111 @@ fn fatal_exit(msg: &str) -> ! {
     std::process::exit(2);
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Settings {
+    start_page: String,
+    layout: String,
+    tab_icons: String,
+    controls: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            start_page: "duckduckgo".to_string(),
+            layout: "sidebar".to_string(),
+            tab_icons: "letters".to_string(),
+            controls: "native".to_string(),
+        }
+    }
+}
+
+fn settings_path() -> std::path::PathBuf {
+    config_dir_path().join("settings.json")
+}
+
+fn load_settings() -> Settings {
+    match std::fs::read_to_string(settings_path()) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+        Err(_) => Settings::default(),
+    }
+}
+
+fn save_settings(settings: &Settings) {
+    let path = settings_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(settings) {
+        let _ = std::fs::write(&path, text);
+    }
+}
+
+fn start_url_for(choice: &str) -> String {
+    match choice {
+        "google" => "https://www.google.com/".to_string(),
+        "bing" => "https://www.bing.com/".to_string(),
+        _ => "https://duckduckgo.com/".to_string(),
+    }
+}
+
+/// Does the OS currently prefer a dark appearance?
+/// Linux: gsettings color-scheme/gtk-theme. macOS: AppleInterfaceStyle.
+/// Windows: AppsUseLightTheme registry value. Falls back to light.
+fn system_prefers_dark() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(out) = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+            .output()
+        {
+            let v = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            if v.contains("prefer-dark") {
+                return true;
+            }
+            if v.contains("prefer-light") {
+                return false;
+            }
+        }
+        if let Ok(out) = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+            .output()
+        {
+            let v = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            return v.contains("dark");
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains("Dark"))
+            .unwrap_or(false)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "/v",
+                "AppsUseLightTheme",
+            ])
+            .output()
+            .map(|o| {
+                let v = String::from_utf8_lossy(&o.stdout);
+                v.contains("0x0") && !v.contains("0x1")
+            })
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
 fn welcome_marker_path() -> std::path::PathBuf {
     config_dir_path().join("welcome.done")
 }
@@ -448,6 +572,24 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::NewTab(None))
     } else if body == "toggle_sidebar" {
         Some(UserEvent::ToggleSidebar)
+    } else if body == "winclose" {
+        Some(UserEvent::WinClose)
+    } else if body == "winmin" {
+        Some(UserEvent::WinMin)
+    } else if body == "winmax" {
+        Some(UserEvent::WinMax)
+    } else if body == "drag_window" {
+        Some(UserEvent::DragWindow)
+    } else if body == "split" {
+        Some(UserEvent::ToggleSplit)
+    } else if body == "task" {
+        Some(UserEvent::TaskToggle)
+    } else if let Some(id) = body.strip_prefix("peek:").and_then(|s| s.parse::<u64>().ok()) {
+        Some(UserEvent::PeekTab(id))
+    } else if let Some(id) = body.strip_prefix("mute:").and_then(|s| s.parse::<u64>().ok()) {
+        Some(UserEvent::ToggleMute(id))
+    } else if let Some(id) = body.strip_prefix("discard:").and_then(|s| s.parse::<u64>().ok()) {
+        Some(UserEvent::DiscardTab(id))
     } else if body == "show_downloads" {
         Some(UserEvent::ShowDownloads)
     } else if body == "ext_menu" {
@@ -486,6 +628,9 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
 
 impl App {
     fn sidebar_target_width(&self) -> f64 {
+        if self.layout_strip {
+            return 0.0;
+        }
         match self.sidebar_mode {
             SidebarMode::Full => self.sidebar_width_override.unwrap_or(SIDEBAR_W),
             SidebarMode::Icons => 64.0,
@@ -525,19 +670,23 @@ impl App {
         }
     }
 
+    fn topbar_h(&self) -> f64 {
+        if self.layout_strip { 92.0 } else { TOPBAR_H }
+    }
+
     fn topbar_bounds(&self, w: f64, _h: f64) -> Rect {
         let x = self.sidebar_width();
         Rect {
             position: LogicalPosition::new(x, 0.0).into(),
-            size: LogicalSize::new((w - x).max(1.0), TOPBAR_H).into(),
+            size: LogicalSize::new((w - x).max(1.0), self.topbar_h()).into(),
         }
     }
 
     fn main_bounds(&self, w: f64, h: f64) -> Rect {
         let x = self.sidebar_width();
         Rect {
-            position: LogicalPosition::new(x, TOPBAR_H).into(),
-            size: LogicalSize::new((w - x).max(1.0), (h - TOPBAR_H).max(1.0)).into(),
+            position: LogicalPosition::new(x, self.topbar_h()).into(),
+            size: LogicalSize::new((w - x).max(1.0), (h - self.topbar_h()).max(1.0)).into(),
         }
     }
 
@@ -550,25 +699,56 @@ impl App {
         if let Some(topbar) = &self.topbar {
             let _ = topbar.set_bounds(self.topbar_bounds(size.width, size.height));
         }
-        let mb = self.main_bounds(size.width, size.height);
+        let cx = self.sidebar_width();
+        let cy = self.topbar_h();
+        let cw = (size.width - cx).max(1.0);
+        let ch = (size.height - cy).max(1.0);
+        let split_active = self
+            .split_tab
+            .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
+            .map(|t| t.view.is_some())
+            .unwrap_or(false)
+            && self.active_tab.is_some();
+        let left_w = if split_active { cw * 0.55 } else { cw };
         for t in &self.tabs {
             if let Some(v) = &t.view {
-                // Background tabs keep their offscreen 1x1 bounds.
                 if Some(t.record.id) == self.active_tab {
-                    let _ = v.set_bounds(mb);
+                    let _ = v.set_bounds(Rect {
+                        position: LogicalPosition::new(cx, cy).into(),
+                        size: LogicalSize::new(left_w, ch).into(),
+                    });
+                } else if split_active && Some(t.record.id) == self.split_tab {
+                    let _ = v.set_bounds(Rect {
+                        position: LogicalPosition::new(cx + left_w, cy).into(),
+                        size: LogicalSize::new((cw - left_w).max(1.0), ch).into(),
+                    });
                 }
             }
+        }
+        if let Some(peek) = &self.peek_view {
+            let pw = cw * 0.62;
+            let ph = ch * 0.72;
+            let px = cx + (cw - pw) / 2.0;
+            let py = cy + (ch - ph) / 2.0;
+            let _ = peek.set_bounds(Rect {
+                position: LogicalPosition::new(px, py).into(),
+                size: LogicalSize::new(pw.max(1.0), ph.max(1.0)).into(),
+            });
         }
     }
 
     fn tab_json(&self, t: &TabView) -> String {
         let on = Some(t.record.id) == self.active_tab;
         format!(
-            "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{}}}",
+            "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{},\"muted\":{},\"state\":{},\"live\":{},\"est\":{}}}",
             t.record.id.0,
             js_str(&t.record.url),
             js_str(&t.record.title),
-            on
+            on,
+            t.record.muted,
+            js_str(&format!("{:?}", t.record.state)),
+            t.view.is_some(),
+            t.record.estimated_renderer_mib.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string())
         )
     }
 
@@ -579,12 +759,14 @@ impl App {
             let mut sig = String::new();
             sig.push_str(&format!("{:?}|{:?}|{}|", self.sidebar_mode, self.active_tab, self.active_space));
             for t in &self.tabs {
-                sig.push_str(&format!("{}:{}:{}:{}:{};", t.record.id.0, t.record.url, t.record.title, t.record.pinned, t.record.space_id.0));
+                sig.push_str(&format!("{}:{}:{}:{}:{}:{}:{:?};", t.record.id.0, t.record.url, t.record.title, t.record.pinned, t.record.space_id.0, t.record.muted, t.record.state));
             }
             for d in &self.downloads {
                 sig.push_str(&format!("D{}:{}:{};", d.id, d.label, d.status));
             }
-            sig.push_str(&format!("|ext{}", self.extensions_list.len()));
+            sig.push_str(&format!("|ext{}|strip={}|dark={}|icons={}|ctl={}",
+                self.extensions_list.len(), self.layout_strip, self.theme_dark,
+                self.settings.tab_icons, self.settings.controls));
             if *self.sync_signature.borrow() == sig {
                 return;
             }
@@ -606,18 +788,20 @@ impl App {
                 })
                 .collect();
             let _ = sidebar.evaluate_script(&format!("renderSpaces([{}])", spaces.join(",")));
-            let ext_text = if self.extensions_list.is_empty() {
-                "no extensions"
+            let blocked = adblock::blocked_count();
+            let extinfo = if self.extensions_list.is_empty() {
+                if blocked > 0 { format!("ads blocked {blocked}") } else { "no extensions".to_string() }
+            } else if blocked > 0 {
+                format!("ext {} · ads blocked {}", self.extensions_list.len(), blocked)
             } else {
-                "ext"
+                format!("ext {}", self.extensions_list.len())
             };
-            let _ = sidebar.evaluate_script(&format!(
-                "setExtInfo('{} {}')",
-                ext_text,
-                if self.extensions_list.is_empty() { String::new() } else { self.extensions_list.len().to_string() }
-            ));
+            let _ = sidebar.evaluate_script(&format!("setExtInfo({})", js_str(&extinfo)));
             let mode_js = if self.sidebar_mode == SidebarMode::Icons { "icons" } else { "full" };
             let _ = sidebar.evaluate_script(&format!("setMode('{mode_js}')"));
+            let theme_js = if self.theme_dark { "dark" } else { "light" };
+            let _ = sidebar.evaluate_script(&format!("setTheme('{theme_js}')"));
+            let _ = sidebar.evaluate_script(&format!("setIconStyle('{}')", self.settings.tab_icons));
             let pinned: Vec<String> = self
                 .tabs
                 .iter()
@@ -650,10 +834,28 @@ impl App {
                 })
                 .collect();
             let _ = sidebar.evaluate_script(&format!("renderDownloads([{}])", dls.join(",")));
+            let tasks: Vec<String> = self.tabs.iter().map(|t| self.tab_json(t)).collect();
+            let _ = sidebar.evaluate_script(&format!("renderTask([{}])", tasks.join(",")));
         }
         // Topbar (address pill + download badge)
         if let Some(topbar) = &self.topbar {
             let _ = topbar.evaluate_script(&format!("setDlCount({})", self.downloads.len()));
+            let theme_js2 = if self.theme_dark { "dark" } else { "light" };
+            let _ = topbar.evaluate_script(&format!("setTheme('{theme_js2}')"));
+            let _ = topbar.evaluate_script(&format!("setWinControls('{}')", self.settings.controls));
+            let _ = topbar.evaluate_script(&format!("setStrip({})", self.layout_strip));
+            if self.layout_strip {
+                let strip_tabs: Vec<String> = self
+                    .tabs
+                    .iter()
+                    .filter(|t| t.record.space_id.0 == self.active_space)
+                    .map(|t| self.tab_json(t))
+                    .collect();
+                let _ = topbar.evaluate_script(&format!(
+                    "renderTabsTop([{}])",
+                    strip_tabs.join(",")
+                ));
+            }
             let _ = topbar.evaluate_script(&format!("setExt({})", self.extensions_list.len()));
             if let Some(active) = self
                 .active_tab
@@ -736,11 +938,17 @@ impl App {
             let ipc_proxy = proxy.clone();
             builder = builder.with_ipc_handler(move |req: wry::http::Request<String>| {
                 let body = req.body().clone();
-                if let Some(url) = body.strip_prefix("retry:") {
+                if let Some(n) = body.strip_prefix("adx:") {
+                    if let Ok(count) = n.parse::<u64>() {
+                        adblock::BLOCKED_COUNT.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+                    }
+                } else if let Some(url) = body.strip_prefix("retry:") {
                     let _ = ipc_proxy.send_event(UserEvent::RetryTab {
                         tab_id,
                         url: url.to_string(),
                     });
+                } else if body == "welcome_default" {
+                    let _ = ipc_proxy.send_event(UserEvent::MakeDefault);
                 } else if let Some(choice) = body.strip_prefix("welcome:") {
                     let _ = ipc_proxy.send_event(UserEvent::WelcomeDone(choice.to_string()));
                 } else if let Some(rest) = body.strip_prefix("ext:") {
@@ -761,6 +969,9 @@ impl App {
             builder = builder.with_initialization_script(
                 include_str!("../assets/extension_shim.js").to_string(),
             );
+            if let Some(cosmetic) = adblock::cosmetic_script_for(url, &adblock::rules()) {
+                builder = builder.with_initialization_script(cosmetic);
+            }
             for (ext_name, src) in extensions::content_scripts_for(url, &self.extensions_list) {
                 let wrapped = format!(
                     "/* ruzt-ext: {ext_name} */\n(function(){{try{{\n{src}\n}}catch(e){{console.error('[ruzt-ext {ext_name}]',e)}}}})();"
@@ -769,6 +980,11 @@ impl App {
             }
         }
         let view = extensions::apply_extension_config(builder).build_as_child(&window)?;
+        // Built-in adblock application (per-platform engine hooks).
+        #[cfg(target_os = "linux")]
+        adblock::apply_linux();
+        #[cfg(target_os = "windows")]
+        adblock::apply_windows(&view);
         let handle = RendererHandle(self.next_handle);
         self.next_handle += 1;
         let tab = &mut self.tabs[idx];
@@ -810,6 +1026,7 @@ impl App {
         }
         self.active_tab = Some(id);
         self.sync_chrome();
+        self.save_session_if_changed();
         Ok(())
     }
 
@@ -820,8 +1037,10 @@ impl App {
         if let Some(cur) = self.active_tab {
             if let Some(t) = self.tabs.iter_mut().find(|t| t.record.id == cur) {
                 let _ = t.record.transition_to(TabLifecycle::Background);
-                if let Some(v) = &t.view {
-                    hide_view_offscreen(v);
+                if self.split_tab != Some(cur) {
+                    if let Some(v) = &t.view {
+                        hide_view_offscreen(v);
+                    }
                 }
             }
         }
@@ -845,6 +1064,12 @@ impl App {
     }
 
     fn close_tab(&mut self, id: TabId) {
+        if self.split_tab == Some(id) {
+            self.split_tab = None;
+        }
+        if self.peek_tab == Some(id) {
+            self.close_peek();
+        }
         if let Some(pos) = self.tabs.iter().position(|t| t.record.id == id) {
             self.tabs.remove(pos); // drops the WebView -> renderer freed
         }
@@ -852,10 +1077,14 @@ impl App {
             self.active_tab = self.tabs.last().map(|t| t.record.id);
             if let Some(new_active) = self.active_tab {
                 let _ = self.switch_tab(new_active);
+                self.save_session_if_changed();
                 return;
             }
         }
         self.sync_chrome();
+        if !self.tabs.is_empty() {
+            self.save_session_if_changed();
+        }
     }
 
     fn active_view(&self) -> Option<&WebView> {
@@ -869,6 +1098,15 @@ impl App {
     /// Ctrl+B / collapse button cycles Full -> Icons -> Hidden -> Full
     /// (Search's icons-only column is the middle state).
     fn toggle_sidebar(&mut self) {
+        if self.layout_strip {
+            self.layout_strip = false;
+            self.settings.layout = "sidebar".to_string();
+            save_settings(&self.settings);
+            self.sidebar_mode = SidebarMode::Full;
+            self.layout_all();
+            self.sync_chrome();
+            return;
+        }
         self.sidebar_mode = match self.sidebar_mode {
             SidebarMode::Full => SidebarMode::Icons,
             SidebarMode::Icons => SidebarMode::Hidden,
@@ -926,6 +1164,188 @@ impl App {
             self.torrent_tx = Some(torrent::start(dir, proxy));
             eprintln!("[ruzt] torrent service started (librqbit)");
         }
+    }
+
+    fn toggle_split(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(st) = self.split_tab.take() {
+            if let Some(t) = self.tabs.iter().find(|t| t.record.id == st) {
+                if let Some(v) = &t.view {
+                    hide_view_offscreen(v);
+                }
+            }
+            self.layout_all();
+            self.sync_chrome();
+            return Ok(());
+        }
+        let Some(orig) = self.active_tab else { return Ok(()) };
+        self.add_tab(None)?;
+        let new_id = self.active_tab.expect("new split tab active");
+        self.split_tab = Some(new_id);
+        // Restore original as the active (left) pane; the new tab becomes
+        // the right pane in Background state but stays visible via layout.
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.record.id == orig) {
+            let _ = t.record.transition_to(TabLifecycle::Active);
+        }
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.record.id == new_id) {
+            let _ = t.record.transition_to(TabLifecycle::Background);
+        }
+        self.active_tab = Some(orig);
+        self.layout_all();
+        self.sync_chrome();
+        Ok(())
+    }
+
+    fn close_peek(&mut self) {
+        self.peek_view = None;
+        self.peek_tab = None;
+        self.layout_all();
+    }
+
+    fn toggle_peek(&mut self, tab_id: u64) -> Result<(), Box<dyn std::error::Error>> {
+        if self.peek_tab == Some(TabId(tab_id)) {
+            self.close_peek();
+            return Ok(());
+        }
+        let url = self
+            .tabs
+            .iter()
+            .find(|t| t.record.id.0 == tab_id)
+            .map(|t| t.record.url.clone())
+            .unwrap_or_else(home_url);
+        if let Some(v) = &self.peek_view {
+            v.load_url(&url)?;
+            self.peek_tab = Some(TabId(tab_id));
+            self.layout_all();
+            return Ok(());
+        }
+        let window = self.window.as_ref().expect("window before peek");
+        let view = WebViewBuilder::new()
+            .with_url(&url)
+            .build_as_child(window)?;
+        self.peek_view = Some(view);
+        self.peek_tab = Some(TabId(tab_id));
+        self.layout_all();
+        Ok(())
+    }
+
+    fn toggle_mute(&mut self, tab_id: u64) {
+        let (muted, view_js) = {
+            let Some(t) = self.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) else { return };
+            t.record.muted = !t.record.muted;
+            let m = t.record.muted;
+            let js = format!(
+                "document.querySelectorAll('video,audio').forEach(function(m){{m.muted={};}});",
+                if m { "true" } else { "false" }
+            );
+            (m, (t.view.is_some(), js))
+        };
+        let _ = muted;
+        if let Some(t) = self.tabs.iter().find(|t| t.record.id.0 == tab_id) {
+            if let Some(v) = &t.view {
+                let _ = v.evaluate_script(&view_js.1);
+            }
+        }
+        self.sync_chrome();
+    }
+
+    fn discard_tab(&mut self, tab_id: u64) {
+        if Some(TabId(tab_id)) == self.active_tab || Some(TabId(tab_id)) == self.split_tab {
+            return;
+        }
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
+            if !t.record.is_auto_evictable() || t.record.state != TabLifecycle::Background {
+                return;
+            }
+            t.view = None;
+            let _ = t.record.transition_to(TabLifecycle::Discarding);
+            let _ = t.record.transition_to(TabLifecycle::Discarded);
+        }
+        self.sync_chrome();
+        // Persist after manual discard too.
+        self.save_session_if_changed();
+    }
+
+    fn session_data(&self) -> session::SessionData {
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|t| {
+                let url = if t.record.url == WELCOME_SENTINEL {
+                    start_url_for(&self.settings.start_page)
+                } else {
+                    t.record.url.clone()
+                };
+                session::SessionTab {
+                    id: t.record.id.0,
+                    url,
+                    title: t.record.title.clone(),
+                    pinned: t.record.pinned,
+                    space_id: t.record.space_id.0,
+                }
+            })
+            .collect();
+        session::SessionData {
+            version: 1,
+            active_space: self.active_space,
+            active_tab: self.active_tab.map(|t| t.0),
+            tabs,
+        }
+    }
+
+    fn save_session_if_changed(&mut self) {
+        let data = self.session_data();
+        if data.tabs.is_empty() {
+            return; // never overwrite a good session with an empty startup state
+        }
+        let Ok(text) = serde_json::to_string(&data) else { return };
+        if text != self.last_session_json && session::save(&data).is_ok() {
+            self.last_session_json = text;
+        }
+    }
+
+    /// Restore tabs from the session file (lazy: only the active tab gets
+    /// a renderer now). Returns true when a session was restored.
+    fn restore_session_data(&mut self) -> bool {
+        let Some(data) = session::load() else { return false };
+        if data.tabs.is_empty() {
+            return false;
+        }
+        if self.spaces.iter().any(|sp| sp.id == data.active_space) {
+            self.active_space = data.active_space;
+        }
+        for st in &data.tabs {
+            let id = TabId(st.id);
+            let mut rec = TabRecord::new_saved(
+                id,
+                ProfileId(1),
+                SpaceId(st.space_id),
+                st.url.clone(),
+                now_s(),
+            );
+            rec.title = st.title.clone();
+            rec.pinned = st.pinned;
+            self.tabs.push(TabView { record: rec, view: None });
+            if id.0 >= self.next_tab_id {
+                self.next_tab_id = id.0 + 1;
+            }
+        }
+        let active_id = data
+            .active_tab
+            .filter(|id| self.tabs.iter().any(|t| t.record.id.0 == *id))
+            .or_else(|| self.tabs.first().map(|t| t.record.id.0))
+            .map(TabId);
+        if let Some(active) = active_id {
+            if let Some(idx) = self.tabs.iter().position(|t| t.record.id == active) {
+                let url = self.tabs[idx].record.url.clone();
+                if self.create_tab_view(idx, &url).is_ok() {
+                    let _ = self.tabs[idx].record.mark_active(now_s());
+                    self.active_tab = Some(active);
+                    eprintln!("[ruzt] session restored: {} tabs ({} live)", self.tabs.len(), 1);
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Extension-runtime IPC reply path (macOS/Linux injected shim).
@@ -1018,6 +1438,7 @@ impl App {
     /// Periodic adaptive-memory pass. Uses browser-core's planner with the
     /// honest platform fact that wry exposes no real suspension here.
     fn memory_pass(&mut self) {
+        self.save_session_if_changed();
         let budget = match &self.budget {
             Some(b) => b.clone(),
             None => return,
@@ -1105,33 +1526,44 @@ impl AppWithProxy {
                 let _ = is_web; // title/TLS detection now via native handler
                 app.sync_chrome();
             }
-            UserEvent::WelcomeDone(choice) => {
-                // Persist first-run completion, then navigate to the
-                // chosen start page in the active tab.
+            UserEvent::WelcomeDone(payload) => {
+                // Payload is wizard JSON {"start":..,"layout":..,"icons":..,"controls":..}
+                // (legacy plain start-page keys still accepted).
+                let parsed: Option<serde_json::Value> = serde_json::from_str(&payload).ok();
+                let get = |k: &str| parsed.as_ref().and_then(|v| v.get(k)).and_then(|x| x.as_str()).map(|x| x.to_string());
+                let start_key = get("start").unwrap_or_else(|| payload.clone());
+                let layout = get("layout").unwrap_or_else(|| "sidebar".to_string());
+                let icons = get("icons").unwrap_or_else(|| "letters".to_string());
+                let controls = get("controls").unwrap_or_else(|| "native".to_string());
+                app.settings = Settings {
+                    start_page: start_key.clone(),
+                    layout: layout.clone(),
+                    tab_icons: icons,
+                    controls,
+                };
+                app.layout_strip = layout == "tabstrip";
+                save_settings(&app.settings);
                 let marker = welcome_marker_path();
                 if let Some(parent) = marker.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                let start_url = match choice.as_str() {
-                    "google" => "https://www.google.com/",
-                    "bing" => "https://www.bing.com/",
-                    _ => "https://duckduckgo.com/",
+                let start_url = match std::env::var("RUZT_START_URL") {
+                    Ok(v) if !v.trim().is_empty() => v,
+                    _ => start_url_for(&app.settings.start_page),
                 };
-                let _ = std::fs::write(&marker, format!("{choice}\n{start_url}\n"));
-                eprintln!(
-                    "[ruzt] welcome done: start={start_url} marker={}",
-                    marker.display()
-                );
+                let _ = std::fs::write(&marker, format!("{start_key}\n{start_url}\n"));
+                eprintln!("[ruzt] welcome done: start={start_url} layout={layout} marker={}", marker.display());
                 if let Some(id) = app.active_tab {
                     if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id == id) {
                         t.record.url = start_url.to_string();
                         t.record.title = start_url.to_string();
                         t.record.transition_to(TabLifecycle::Loading).ok();
                         if let Some(v) = &t.view {
-                            let _ = v.load_url(start_url);
+                            let _ = v.load_url(&start_url);
                         }
                     }
                 }
+                app.layout_all();
                 app.sync_chrome();
             }
             UserEvent::ResizeSidebar(w) => app.set_sidebar_width(w),
@@ -1168,6 +1600,66 @@ impl AppWithProxy {
                 app.handle_ext_message(tab_id, &body);
             }
             UserEvent::Wakeup => {}
+            UserEvent::WinClose => std::process::exit(0),
+            UserEvent::WinMin => {
+                if let Some(w) = &app.window {
+                    w.set_minimized(true);
+                }
+            }
+            UserEvent::WinMax => {
+                if let Some(w) = &app.window {
+                    let now_max = w.is_maximized();
+                    w.set_maximized(!now_max);
+                }
+            }
+            UserEvent::DragWindow => {
+                #[cfg(not(target_os = "macos"))]
+                if let Some(w) = &app.window {
+                    let _ = w.drag_window();
+                }
+            }
+            UserEvent::MakeDefault => {
+                #[cfg(target_os = "linux")]
+                let ok = std::process::Command::new("xdg-settings")
+                    .args(["set-default-web-browser", "ruzt-browser.desktop"])
+                    .status()
+                    .map(|st| st.success())
+                    .unwrap_or(false);
+                #[cfg(not(target_os = "linux"))]
+                let ok = {
+                    log_line("make-default: use system Settings (not automatable here)");
+                    false
+                };
+                if let Some(v) = app.active_view() {
+                    let _ = v.evaluate_script(&format!(
+                        "if(typeof setDefaultResult==='function') setDefaultResult({})",
+                        ok
+                    ));
+                }
+            }
+            UserEvent::SwitchTabIndex(n) => {
+                let target = app
+                    .tabs
+                    .iter()
+                    .filter(|t| t.record.space_id.0 == app.active_space)
+                    .nth(n)
+                    .map(|t| t.record.id);
+                if let Some(id) = target {
+                    let _ = app.switch_tab(id);
+                }
+            }
+            UserEvent::ToggleSplit => {
+                let _ = app.toggle_split();
+            }
+            UserEvent::PeekTab(id) => {
+                let _ = app.toggle_peek(id);
+            }
+            UserEvent::ToggleMute(id) => app.toggle_mute(id),
+            UserEvent::DiscardTab(id) => app.discard_tab(id),
+            UserEvent::TaskToggle => {
+                *app.sync_signature.borrow_mut() = String::new();
+                app.sync_chrome();
+            }
             UserEvent::ShowDownloads => {
                 if app.sidebar_mode != SidebarMode::Full {
                     app.sidebar_mode = SidebarMode::Full;
@@ -1339,7 +1831,9 @@ impl AppWithProxy {
             Err(e) => eprintln!("failed to create topbar view: {e}"),
         }
 
-        if welcome_needed() {
+        if self.app.restore_session_data() {
+            startup_log("session restored");
+        } else if welcome_needed() {
             eprintln!("[ruzt] first run: opening welcome setup tab");
             if let Err(e) = self.app.add_tab(Some(WELCOME_SENTINEL.to_string())) {
                 eprintln!("failed to create welcome tab: {e}");
@@ -1374,6 +1868,7 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
         let mut attrs = WindowAttributes::default();
         attrs.title = "Ruzt Browser".to_string();
         attrs.inner_size = Some(LogicalSize::new(1280.0, 800.0).into());
+        attrs.decorations = self.app.settings.controls == "native";
         attrs.window_icon = window_icon();
         let window = match event_loop.create_window(attrs) {
             Ok(w) => w,
@@ -1436,6 +1931,10 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
                 if state != ElementState::Pressed {
                     return;
                 }
+                if code == KeyCode::Escape {
+                    self.app.close_peek();
+                    return;
+                }
                 let ctrl_or_cmd =
                     self.app.modifiers.control_key() || self.app.modifiers.super_key();
                 if ctrl_or_cmd {
@@ -1445,6 +1944,16 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
                                 let _ = c.evaluate_script("focusAddress()");
                             }
                         }
+                        KeyCode::Digit1 => self.handle(UserEvent::SwitchTabIndex(0)),
+                        KeyCode::Digit2 => self.handle(UserEvent::SwitchTabIndex(1)),
+                        KeyCode::Digit3 => self.handle(UserEvent::SwitchTabIndex(2)),
+                        KeyCode::Digit4 => self.handle(UserEvent::SwitchTabIndex(3)),
+                        KeyCode::Digit5 => self.handle(UserEvent::SwitchTabIndex(4)),
+                        KeyCode::Digit6 => self.handle(UserEvent::SwitchTabIndex(5)),
+                        KeyCode::Digit7 => self.handle(UserEvent::SwitchTabIndex(6)),
+                        KeyCode::Digit8 => self.handle(UserEvent::SwitchTabIndex(7)),
+                        KeyCode::Digit9 => self.handle(UserEvent::SwitchTabIndex(8)),
+                        KeyCode::Backslash => self.handle(UserEvent::ToggleSplit),
                         KeyCode::KeyB => self.handle(UserEvent::ToggleSidebar),
                         KeyCode::KeyR => self.handle(UserEvent::Reload),
                         KeyCode::KeyT => self.handle(UserEvent::NewTab(None)),
@@ -1654,10 +2163,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(target_os = "linux"))]
     let event_loop = winit::event_loop::EventLoop::<UserEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
+    adblock::init();
     let extensions_list = extensions::init_extensions();
+    let settings = load_settings();
+    let layout_strip_init = settings.layout == "tabstrip";
+    let theme_dark_init = system_prefers_dark();
     let mut handler = AppWithProxy {
         app: App {
             proxy: Some(proxy.clone()),
+            settings,
+            layout_strip: layout_strip_init,
+            theme_dark: theme_dark_init,
             sidebar_mode: SidebarMode::Full,
             sidebar_anim_width: SIDEBAR_W,
             spaces: default_spaces(),

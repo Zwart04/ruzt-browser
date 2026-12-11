@@ -1,8 +1,20 @@
 <!doctype html><html><head><meta charset="utf-8">
 <style>
- html,body{margin:0;height:100%;background:#ffffff;color:#1a1a1e;
+ html,body{margin:0;height:100%;background:#ffffff;color:#1a1a1e;display:flex;flex-direction:column;
   font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
- #row{display:flex;align-items:center;gap:8px;height:100%;padding:0 14px}
+ #row{display:flex;align-items:center;gap:8px;flex:1;min-height:52px;padding:0 14px}
+ #tabstrip{display:none;align-items:center;gap:6px;padding:6px 12px 0;overflow-x:auto}
+ .tchip{display:flex;align-items:center;gap:7px;padding:5px 10px;border-radius:999px;background:rgba(0,0,0,.06);color:#3d3d44;font-size:12.5px;cursor:pointer;white-space:nowrap;max-width:220px}
+ .tchip.on{background:#111114;color:#fff}
+ .tchip .t{overflow:hidden;text-overflow:ellipsis}
+ .tchip .x{opacity:.6;padding:0 2px}
+ body.dark{background:#17171a;color:#ececf0}
+ body.dark #addr{background:rgba(255,255,255,.10);color:#fff}
+ body.dark #addr:focus{background:rgba(255,255,255,.16)}
+ body.dark .navbtn{color:#c9c9cf}
+ body.dark .navbtn:hover{background:rgba(255,255,255,.12);color:#fff}
+ body.dark .tchip{background:rgba(255,255,255,.10);color:#d7d7dc}
+ body.dark .tchip.on{background:#ececf0;color:#111114}
  .navbtn{flex:0 0 auto;width:32px;height:32px;border-radius:50%;background:transparent;border:0;transition:background .15s ease,transform .1s ease}
  .navbtn:active{transform:scale(.92)}
   color:#5a5a62;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;position:relative}
@@ -15,13 +27,17 @@
   min-width:15px;height:15px;border-radius:8px;display:none;align-items:center;justify-content:center;padding:0 4px}
  #extcount{position:absolute;top:0;right:-1px;background:#3d7bff;color:#fff;font-size:10px;font-weight:700;min-width:15px;height:15px;border-radius:8px;display:none;align-items:center;justify-content:center;padding:0 4px}
 </style></head><body>
+<div id="tabstrip"></div>
 <div id="row">
+ <span id="winleft" style="display:none;align-items:center;gap:7px"></span>
  <button class="navbtn" id="sidebtn" title="Toggle sidebar (Ctrl+B)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/></svg></button>
  <div id="addrwrap"><input id="addr" placeholder="Search or enter address" spellcheck="false"></div>
  <button class="navbtn" id="extbtn" title="Extensions"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0h6v6a2 2 0 1 0 0 4v6h-6a2 2 0 1 1-4 0H4v-6a2 2 0 1 0 0-4V4h6z"/></svg><span id="extcount"></span></button>
+ <button class="navbtn" id="splitbtn" title="Split view (Ctrl+Backslash)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></button>
  <button class="navbtn" id="dlbtn" title="Downloads"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4 20h16"/></svg><span id="dlcount"></span></button>
  <button class="navbtn" id="new" title="New tab"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
  
+<span id="winright" style="display:none;align-items:center;margin-left:2px"></span>
 </div>
 <script>
  const addr=document.getElementById('addr');
@@ -29,6 +45,7 @@
  document.getElementById('new').onclick=()=>post('newtab');
  document.getElementById('sidebtn').onclick=()=>post('toggle_sidebar');
  document.getElementById('dlbtn').onclick=()=>post('show_downloads');
+ document.getElementById('splitbtn').onclick=()=>post('split');
  document.getElementById('extbtn').onclick=()=>post('ext_menu');
  addr.addEventListener('keydown',e=>{ if(e.key==='Enter'){ const v=addr.value; addr.blur(); post('nav:'+v); }});
  function setAddress(u){ if(document.activeElement!==addr) addr.value=u; }
@@ -36,4 +53,52 @@
    e.textContent=n; e.style.display=n>0?'flex':'none'; }
  function setExt(n){ const e=document.getElementById('extcount'); e.textContent=n; e.style.display=n>0?'flex':'none'; }
  function focusAddress(){ addr.focus(); addr.select(); }
+
+ function setTheme(m){ document.body.classList.toggle('dark', m==='dark'); }
+ function setStrip(on){ document.getElementById('tabstrip').style.display = on?'flex':'none'; }
+ function renderTabsTop(list){
+   const el=document.getElementById('tabstrip'); el.innerHTML='';
+   list.forEach(function(t){
+     const c=document.createElement('div'); c.className='tchip'+(t.on?' on':'');
+     const a=document.createElement('span'); a.textContent=(t.title||t.url||'?')[0].toUpperCase();
+     const s2=document.createElement('span'); s2.className='t'; s2.textContent=t.title||t.url;
+     const x=document.createElement('span'); x.className='x'; x.textContent='\u00d7';
+     c.appendChild(a); c.appendChild(s2); c.appendChild(x);
+     c.onclick=function(){ post('tab:'+t.id); };
+     x.onclick=function(e){ e.stopPropagation(); post('close:'+t.id); };
+     el.appendChild(c); });
+   const nb=document.createElement('div'); nb.className='tchip'; nb.textContent='+';
+   nb.onclick=function(){ post('newtab'); }; el.appendChild(nb);
+ }
+ function setWinControls(style){
+   const L=document.getElementById('winleft'), R=document.getElementById('winright');
+   L.innerHTML=''; R.innerHTML=''; L.style.display='none'; R.style.display='none';
+   function dot(color, act, title){
+     const b=document.createElement('button'); b.className='navbtn'; b.title=title;
+     b.style.cssText='width:14px;height:14px;border-radius:50%;padding:0;background:'+color;
+     b.onclick=function(){ post(act); }; return b; }
+   function wbtn(svg, act, title, danger){
+     const b=document.createElement('button'); b.className='navbtn'; b.title=title;
+     b.style.cssText='width:44px;height:30px;border-radius:6px';
+     if(danger) b.onmouseover=function(){ b.style.background='#e81123'; b.style.color='#fff'; };
+     b.onmouseout=function(){ b.style.background='transparent'; b.style.color=''; };
+     b.innerHTML=svg; b.onclick=function(){ post(act); }; return b; }
+   const MIN='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12h16"/></svg>';
+   const MAX='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>';
+   const X='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>';
+   if(style==='macos'){
+     L.style.display='flex';
+     L.appendChild(dot('#ff5f57','winclose','Close'));
+     L.appendChild(dot('#febc2e','winmin','Minimise'));
+     L.appendChild(dot('#28c840','winmax','Maximise'));
+   } else if(style==='windows'){
+     R.style.display='flex';
+     R.appendChild(wbtn(MIN,'winmin','Minimise'));
+     R.appendChild(wbtn(MAX,'winmax','Maximise'));
+     R.appendChild(wbtn(X,'winclose','Close',true));
+   }
+ }
+ document.getElementById('row').addEventListener('mousedown', function(e){
+   if(!e.target.closest('button,input,#tabstrip')) post('drag_window');
+ });
 </script></body></html>

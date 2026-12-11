@@ -3,124 +3,290 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Welcome to Ruzt Browser</title>
 <style>
-  :root { color-scheme: dark; }
+  :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
   body { margin:0; background:#ffffff; color:#111114;
     font:16px/1.55 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif; }
-  .wrap { max-width:680px; margin:0 auto; padding:48px 24px 64px; text-align:center; }
-  h1 { font-size:30px; font-weight:650; margin:14px 0 8px; letter-spacing:-.01em; }
-  .sub { color:#9a9aa2; max-width:520px; margin:0 auto; }
-  /* Walking crab: quiet line-art, silver on black — no fills, no gradients. */
-  .crabstage { height:118px; display:flex; align-items:flex-end; justify-content:center; }
+  .wrap { max-width:640px; margin:0 auto; padding:44px 24px 90px; }
+  .step { display:none; }
+  .step.on { display:block; animation: rise .35s ease; }
+  @keyframes rise { from { opacity:0; transform: translateY(6px); } to { opacity:1; transform:none; } }
+  /* Walking crab: quiet line-art echoing the Ruzt swirl mark. */
+  .crabstage { display:flex; justify-content:center; padding:10px 0 2px; }
   .crab { animation: scuttle 3.4s ease-in-out infinite alternate; }
-  .crab .bob { animation: bob 0.85s ease-in-out infinite alternate; }
+  .crab .bob { animation: bob .85s ease-in-out infinite alternate; }
   .crab .leg { transform-origin: 50% 0%; animation: step .85s ease-in-out infinite alternate; }
   .crab .leg.l2 { animation-delay:.28s } .crab .leg.l3 { animation-delay:.56s }
   .crab .leg.r1 { animation-delay:.14s } .crab .leg.r2 { animation-delay:.42s } .crab .leg.r3 { animation-delay:.7s }
-  @keyframes scuttle { from { transform: translateX(-16px); } to { transform: translateX(16px); } }
+  @keyframes scuttle { from { transform: translateX(-14px); } to { transform: translateX(14px); } }
   @keyframes bob { from { transform: translateY(0); } to { transform: translateY(-2.5px); } }
   @keyframes step { from { transform: rotate(-7deg); } to { transform: rotate(7deg); } }
-  .card { background:#ffffff; border:1px solid #e4e4e8; border-radius:14px;
-    padding:20px 22px; margin:22px 0 0; text-align:left;
-    opacity:0; animation: rise .5s ease forwards; }
-  .card:nth-of-type(2) { animation-delay:.08s } .card:nth-of-type(3) { animation-delay:.16s }
-  @keyframes rise { from { opacity:0; transform: translateY(6px); } to { opacity:1; transform:none; } }
-  .steplabel { font-size:12px; font-weight:650; letter-spacing:.07em; color:#8a8a92; margin:0 0 10px; }
-  .pills { display:flex; gap:8px; flex-wrap:wrap; }
+  .mark { width:64px; height:40px; margin:16px auto 14px; background:#111114; color:#fff;
+    border-radius:999px; display:flex; align-items:center; justify-content:center;
+    font-size:22px; font-weight:650; }
+  h1 { font-size:30px; font-weight:600; text-align:center; margin:0 0 10px; letter-spacing:-.01em; }
+  h2 { font-size:24px; font-weight:600; margin:26px 0 8px; letter-spacing:-.01em; }
+  .sub { color:#55565c; text-align:center; max-width:480px; margin:0 auto; }
+  .sub.left { text-align:left; margin:0 0 16px; }
+  .choices { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:18px; }
+  @media (max-width:560px) { .choices { grid-template-columns:1fr; } }
+  .choice { border:1.5px solid #e4e4e8; border-radius:14px; padding:14px; cursor:pointer; background:#fff; transition:border-color .15s, background .15s; }
+  .choice:hover { border-color:#b9b9c0; }
+  .choice.on { border-color:#111114; }
+  .choice h3 { margin:8px 0 0; font-size:15px; font-weight:600; }
+  .choice p { margin:3px 0 0; color:#82828b; font-size:13px; }
+  .mock { height:86px; border-radius:9px; border:1px solid #e4e4e8; display:flex; overflow:hidden; background:#f7f7f8; }
+  .mock .mbar { height:14px; border-bottom:1px solid #e4e4e8; background:#fff; display:flex; align-items:center; padding:0 7px; gap:3px; }
+  .mock .dot3 { width:6px; height:6px; border-radius:50%; }
+  .mock .mside { width:34%; background:#eef1f6; border-right:1px solid #e4e4e8; padding:8px 6px; }
+  .mock .mline { height:5px; border-radius:3px; background:#c9cfdb; margin-bottom:6px; }
+  .mock .mmain { flex:1; padding:10px; }
+  .mock .mtitle { height:8px; width:55%; border-radius:4px; background:#d4d4da; margin-bottom:8px; }
+  .mock .mstrip { display:flex; gap:5px; padding:6px; }
+  .mock .mtab { height:12px; flex:1; border-radius:5px; background:#dfe3ec; }
+  .seg { display:inline-flex; background:#f4f4f6; border-radius:999px; padding:3px; margin-top:16px; }
+  .seg button { border:0; background:transparent; padding:6px 14px; border-radius:999px; font-size:13px; cursor:pointer; color:#55565c; }
+  .seg button.on { background:#111114; color:#fff; font-weight:600; }
+  .seglabel { color:#82828b; font-size:13px; margin-right:10px; }
+  .pills { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
   .pill { border:1px solid #dcdce0; background:#f4f4f6; color:#2c2c32; border-radius:999px;
-    padding:8px 16px; font-size:14px; cursor:pointer; transition: background .15s, border-color .15s; }
+    padding:8px 16px; font-size:14px; cursor:pointer; transition:background .15s,border-color .15s; }
   .pill:hover { border-color:#b9b9c0; }
-  .pill.on { background:#111114; color:#ffffff; border-color:#111114; font-weight:600; }
-  .hint { color:#9a9aa2; font-size:14px; margin:0; }
-  .hint kbd { background:#f4f4f6; border:1px solid #dcdce0; border-bottom-width:2px;
-    border-radius:6px; padding:1px 6px; font:12px ui-monospace,monospace; color:#2c2c32; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
-  @media (max-width:560px) { .grid { grid-template-columns:1fr; } }
-  .feat { border:1px solid #e4e4e8; border-radius:12px; padding:14px 16px; background:#fafafa; }
-  .feat h3 { margin:0 0 4px; font-size:15px; font-weight:620; }
-  .feat p { margin:0; color:#9a9aa2; font-size:13.5px; }
-  .actions { margin-top:26px; display:flex; gap:10px; justify-content:center; align-items:center; }
-  #start { background:#111114; color:#ffffff; border:0; border-radius:999px;
-    padding:12px 26px; font-size:15px; font-weight:620; cursor:pointer; transition: background .15s, transform .15s; }
-  #start:hover { background:#000000; } #start:active { transform: scale(.98); }
-  #skip { background:transparent; border:0; color:#8a8a92; font-size:14px; cursor:pointer; padding:10px; }
-  #skip:hover { color:#111114; }
-  .keys { color:#6d6d75; font-size:12.5px; margin-top:22px; }
+  .pill.on { background:#111114; color:#fff; border-color:#111114; font-weight:600; }
+  .winmock { height:52px; border-radius:9px; border:1px solid #e4e4e8; background:#fff; display:flex; align-items:center; padding:0 10px; gap:6px; }
+  .wdot { width:11px; height:11px; border-radius:50%; }
+  .wbtn { width:22px; height:16px; border-radius:4px; background:#ececf0; }
+  .keys-card { border:1px solid #e4e4e8; border-radius:14px; padding:16px 18px; margin-top:18px; background:#fafafa; }
+  .keys-card .kh { font-size:11px; font-weight:650; letter-spacing:.08em; color:#82828b; margin:0 0 10px; }
+  .krow { display:flex; gap:12px; padding:5px 0; font-size:13.5px; color:#3d3d44; align-items:baseline; }
+  .krow kbd { flex:0 0 auto; min-width:64px; text-align:center; background:#fff; border:1px solid #dcdce0;
+    border-bottom-width:2px; border-radius:7px; padding:2px 7px; font:12px ui-monospace,monospace; color:#111114; }
+  .foot { position:fixed; left:0; right:0; bottom:0; padding:16px 26px 20px;
+    display:flex; align-items:center; background:inherit; }
+  .dots { display:flex; gap:7px; margin:0 auto; }
+  .dots i { width:6px; height:6px; border-radius:50%; background:#c9c9cf; display:block; }
+  .dots i.on { background:#111114; }
+  .footbtns { margin-left:auto; display:flex; gap:14px; align-items:center; }
+  #backbtn { background:none; border:0; color:#82828b; font-size:14.5px; cursor:pointer; padding:8px 4px; }
+  #backbtn:hover { color:#111114; }
+  #backbtn[disabled] { visibility:hidden; }
+  #skipbtn { background:none; border:0; color:#82828b; font-size:14.5px; cursor:pointer; padding:8px 4px; }
+  #skipbtn:hover { color:#111114; }
+  #nextbtn { background:#111114; color:#fff; border:0; border-radius:999px; padding:10px 22px; font-size:14.5px; font-weight:600; cursor:pointer; transition:background .15s,transform .1s; }
+  #nextbtn:hover { background:#000; }
+  #nextbtn:active { transform:scale(.97); }
+  #defaultbtn { background:#f4f4f6; border:1px solid #dcdce0; color:#111114; border-radius:999px; padding:9px 18px; font-size:14px; font-weight:550; cursor:pointer; }
+  #defaultbtn:hover { background:#ececf0; }
+  #defaultresult { color:#137a3a; font-size:13.5px; margin-top:10px; min-height:20px; }
+  @media (prefers-color-scheme: dark) {
+    body { background:#0a0a0c; color:#ececf0; }
+    .sub,.choice p,.seglabel,.keys-card .kh { color:#9a9aa2; }
+    .mark { background:#ececf0; color:#0a0a0c; }
+    .choice { background:#141417; border-color:#26262b; }
+    .choice:hover { border-color:#4a4a54; }
+    .choice.on { border-color:#ececf0; }
+    .mock { background:#101012; border-color:#26262b; }
+    .mock .mbar { background:#17171a; border-color:#26262b; }
+    .mock .mside { background:#1b2331; border-color:#26262b; }
+    .mock .mline { background:#3d4a63; }
+    .mock .mtitle { background:#3a3a42; }
+    .mock .mtab { background:#2e3444; }
+    .seg { background:#1d1d21; }
+    .seg button { color:#9a9aa2; }
+    .seg button.on { background:#ececf0; color:#0a0a0c; }
+    .pill { background:#1d1d21; border-color:#33333a; color:#d7d7dc; }
+    .pill.on { background:#ececf0; color:#0a0a0c; border-color:#ececf0; }
+    .winmock { background:#17171a; border-color:#26262b; }
+    .wbtn { background:#26262c; }
+    .keys-card { background:#101012; border-color:#242429; }
+    .krow { color:#b9b9c0; }
+    .krow kbd { background:#1d1d21; border-color:#33333a; color:#ececf0; }
+    #nextbtn { background:#ececf0; color:#0a0a0c; }
+    #nextbtn:hover { background:#fff; }
+    #defaultbtn { background:#1d1d21; border-color:#33333a; color:#ececf0; }
+    #defaultbtn:hover { background:#26262c; }
+    #defaultresult { color:#7ee2a0; }
+    .dots i { background:#3a3a42; } .dots i.on { background:#ececf0; }
+    .crab path, .crab circle { stroke:#d9d9de; }
+    .crab circle[fill] { fill:#d9d9de; }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .crab, .crab .bob, .crab .leg, .card { animation: none; }
-    .card { opacity:1; }
+    .crab, .crab .bob, .crab .leg, .step.on { animation: none; }
   }
 </style></head><body>
 <div class="wrap">
-  <div class="crabstage" aria-hidden="true">
-    <svg class="crab" width="190" height="104" viewBox="0 0 220 104" fill="none"
-         stroke="#2c2c32" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-      <g class="bob">
-        <!-- eye stalks -->
-        <path d="M100 22 L96 8"/><path d="M120 22 L124 8"/>
-        <circle cx="96" cy="7" r="2.6" fill="#2c2c32" stroke="none"/>
-        <circle cx="124" cy="7" r="2.6" fill="#2c2c32" stroke="none"/>
-        <!-- claws raised -->
-        <path d="M76 30 C58 22 50 12 52 2 C60 6 66 4 68 2 C70 10 76 16 84 18"/>
-        <path d="M144 30 C162 22 170 12 168 2 C160 6 154 4 152 2 C150 10 144 16 136 18"/>
-        <!-- body: wide carapace echoing the logo swirl -->
-        <path d="M62 44 C62 30 84 22 110 22 C136 22 158 30 158 44 C158 58 136 66 110 66 C84 66 62 58 62 44 Z"/>
-        <path d="M78 44 C92 38 128 38 142 44" stroke-width="1.8" opacity=".65"/>
-        <!-- mouth -->
-        <path d="M100 56 C106 60 114 60 120 56" stroke-width="1.8" opacity=".8"/>
-      </g>
-      <!-- legs: three per side, stepping in sequence -->
-      <g class="leg l1"><path d="M70 60 L52 74 L40 72"/></g>
-      <g class="leg l2"><path d="M76 64 L62 82 L50 82"/></g>
-      <g class="leg l3"><path d="M86 66 L78 86 L66 88"/></g>
-      <g class="leg r1"><path d="M150 60 L168 74 L180 72"/></g>
-      <g class="leg r2"><path d="M144 64 L158 82 L170 82"/></g>
-      <g class="leg r3"><path d="M134 66 L142 86 L154 88"/></g>
-    </svg>
-  </div>
 
-  <h1>Welcome to Ruzt</h1>
-  <p class="sub">A fast, private browser built on your system&rsquo;s own engine.
-     No account, no tracking, nothing bundled you don&rsquo;t need. Setup takes a few seconds.</p>
+  <!-- Step 0: welcome -->
+  <section class="step on" data-step="0">
+    <div class="crabstage" aria-hidden="true">
+      <svg class="crab" width="170" height="92" viewBox="0 0 220 104" fill="none"
+           stroke="#2c2c32" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <g class="bob">
+          <path d="M100 22 L96 8"/><path d="M120 22 L124 8"/>
+          <circle cx="96" cy="7" r="2.6" fill="#2c2c32" stroke="none"/>
+          <circle cx="124" cy="7" r="2.6" fill="#2c2c32" stroke="none"/>
+          <path d="M76 30 C58 22 50 12 52 2 C60 6 66 4 68 2 C70 10 76 16 84 18"/>
+          <path d="M144 30 C162 22 170 12 168 2 C160 6 154 4 152 2 C150 10 144 16 136 18"/>
+          <path d="M62 44 C62 30 84 22 110 22 C136 22 158 30 158 44 C158 58 136 66 110 66 C84 66 62 58 62 44 Z"/>
+          <path d="M78 44 C92 38 128 38 142 44" stroke-width="1.8" opacity=".65"/>
+          <path d="M100 56 C106 60 114 60 120 56" stroke-width="1.8" opacity=".8"/>
+        </g>
+        <g class="leg l1"><path d="M70 60 L52 74 L40 72"/></g>
+        <g class="leg l2"><path d="M76 64 L62 82 L50 82"/></g>
+        <g class="leg l3"><path d="M86 66 L78 86 L66 88"/></g>
+        <g class="leg r1"><path d="M150 60 L168 74 L180 72"/></g>
+        <g class="leg r2"><path d="M144 64 L158 82 L170 82"/></g>
+        <g class="leg r3"><path d="M134 66 L142 86 L154 88"/></g>
+      </svg>
+    </div>
+    <div class="mark">R</div>
+    <h1>Ruzt</h1>
+    <p class="sub">A browser with nothing in the way. A few megabytes, the
+       engine already in your system, and as little around the page as we
+       could manage.</p>
+  </section>
 
-  <div class="card">
-    <p class="steplabel">START PAGE</p>
+  <!-- Step 1: layout -->
+  <section class="step" data-step="1">
+    <h2 style="text-align:center">Two ways to hold it.</h2>
+    <p class="sub">Titles down the side, or across the top. You can change
+       your mind any time with <b>Ctrl+B</b> for the sidebar.</p>
+    <div class="choices">
+      <div class="choice on" data-layout="sidebar">
+        <div class="mock"><div class="mside"><div class="mline" style="width:80%"></div><div class="mline" style="width:65%"></div><div class="mline" style="width:75%"></div><div class="mline" style="width:50%"></div></div><div class="mmain"><div class="mtitle"></div><div class="mline" style="width:90%;background:#dcdce2"></div><div class="mline" style="width:80%;background:#dcdce2"></div></div></div>
+        <h3>Sidebar</h3><p>Tabs down the side, spaces as dots below.</p>
+      </div>
+      <div class="choice" data-layout="tabstrip">
+        <div class="mock" style="flex-direction:column"><div class="mbar"><span class="dot3" style="background:#ff5f57"></span><span class="dot3" style="background:#febc2e"></span><span class="dot3" style="background:#28c840"></span></div><div class="mstrip"><div class="mtab"></div><div class="mtab"></div><div class="mtab"></div></div><div class="mmain"><div class="mtitle"></div></div></div>
+        <h3>Tab strip</h3><p>Tabs across the top, like classic browsers.</p>
+      </div>
+    </div>
+    <div style="text-align:center;margin-top:18px">
+      <span class="seglabel">Tabs wear</span>
+      <span class="seg" id="iconseg">
+        <button class="on" data-icons="letters">Letters</button><button data-icons="site">Site icons</button>
+      </span>
+    </div>
+  </section>
+
+  <!-- Step 2: yours (controls + start page) -->
+  <section class="step" data-step="2">
+    <h2 style="text-align:center">Make it yours.</h2>
+    <p class="sub">Window buttons where you expect them, and a start page
+       that feels like home. Theme follows your system automatically.</p>
+    <div class="choices">
+      <div class="choice" data-controls="native">
+        <div class="winmock"><span class="wbtn"></span><span style="flex:1"></span><span class="wbtn"></span><span class="wbtn"></span><span class="wbtn"></span></div>
+        <h3>System style</h3><p>Whatever your OS uses by default.</p>
+      </div>
+      <div class="choice on" data-controls="macos">
+        <div class="winmock"><span class="wdot" style="background:#ff5f57"></span><span class="wdot" style="background:#febc2e"></span><span class="wdot" style="background:#28c840"></span></div>
+        <h3>Buttons on the left</h3><p>Close, minimise, fullscreen — macOS style.</p>
+      </div>
+      <div class="choice" data-controls="windows">
+        <div class="winmock"><span style="flex:1"></span><span class="wbtn"></span><span class="wbtn"></span><span class="wbtn"></span></div>
+        <h3>Buttons on the right</h3><p>Minimise, maximise, close — Windows style.</p>
+      </div>
+      <div class="choice" data-controls="native2" style="display:none"></div>
+    </div>
+    <p class="hint" style="margin-top:14px">Window button style applies from next launch. Theme follows your system.</p>
+    <p class="steplabel" style="margin-top:26px">START PAGE</p>
     <div class="pills" id="startpills">
       <button class="pill on" data-choice="duckduckgo">DuckDuckGo</button>
       <button class="pill" data-choice="google">Google</button>
       <button class="pill" data-choice="bing">Bing</button>
     </div>
-  </div>
+  </section>
 
-  <div class="card">
-    <p class="steplabel">SIDEBAR &amp; SPACES</p>
-    <p class="hint">Tabs live in the right sidebar, organised into Spaces (the coloured
-       dots). Press <kbd>Ctrl</kbd>+<kbd>B</kbd> any time to hide or show it.</p>
-    <div class="grid">
-      <div class="feat"><h3>Downloads</h3><p>Files save to <b>Downloads/Ruzt</b>. The sidebar tracks every download.</p></div>
-      <div class="feat"><h3>Torrents</h3><p>Paste a magnet link in the sidebar&rsquo;s Downloads section to start a torrent.</p></div>
-      <div class="feat"><h3>Extensions</h3><p>Unpacked desktop extensions in the Ruzt extensions folder load automatically.</p></div>
-      <div class="feat"><h3>Private by default</h3><p>No telemetry, no sign-in, no background services. Tabs you leave idle are discarded to save memory.</p></div>
+  <!-- Step 3: default browser + shortcuts -->
+  <section class="step" data-step="3">
+    <h2>Links from other apps.</h2>
+    <p class="sub left">A click in Mail, in Slack, in a PDF — your system sends
+       it to whichever browser is the default. It can be this one.</p>
+    <button id="defaultbtn">Make Ruzt the default</button>
+    <div id="defaultresult"></div>
+    <div class="keys-card">
+      <p class="kh">A FEW THINGS WORTH KNOWING</p>
+      <div class="krow"><kbd>Ctrl+T</kbd><span>New tab. Type a place, or words to search.</span></div>
+      <div class="krow"><kbd>Ctrl+L</kbd><span>Jump to the address field.</span></div>
+      <div class="krow"><kbd>Ctrl+B</kbd><span>Sidebar: full, icons only, or hidden.</span></div>
+      <div class="krow"><kbd>Ctrl+1–9</kbd><span>Switch to that tab in this space.</span></div>
+      <div class="krow"><kbd>Ctrl+\</kbd><span>Split view — a second page beside this one.</span></div>
+      <div class="krow"><kbd>Ctrl+R</kbd><span>Reload. <kbd>Ctrl+W</kbd> closes the tab.</span></div>
     </div>
-  </div>
-
-  <div class="actions">
-    <button id="start">Start browsing</button>
-    <button id="skip">Skip setup</button>
-  </div>
-  <p class="keys"><kbd>Ctrl</kbd>+<kbd>L</kbd> address &nbsp;·&nbsp; <kbd>Ctrl</kbd>+<kbd>T</kbd> new tab &nbsp;·&nbsp; <kbd>Ctrl</kbd>+<kbd>B</kbd> sidebar &nbsp;·&nbsp; <kbd>Ctrl</kbd>+<kbd>W</kbd> close tab</p>
+  </section>
 </div>
+
+<div class="foot">
+  <span style="width:150px"></span>
+  <div class="dots" id="dots"><i class="on"></i><i></i><i></i><i></i></div>
+  <div class="footbtns">
+    <button id="backbtn" disabled>Back</button>
+    <button id="skipbtn">Skip</button>
+    <button id="nextbtn">Continue</button>
+  </div>
+</div>
+
 <script>
-  var choice = 'duckduckgo';
-  var pills = document.querySelectorAll('#startpills .pill');
-  pills.forEach(function (p) {
-    p.addEventListener('click', function () {
-      pills.forEach(function (x) { x.classList.remove('on'); });
-      p.classList.add('on'); choice = p.getAttribute('data-choice');
+  var step = 0, LAST = 3;
+  var choice = { start: 'duckduckgo', layout: 'sidebar', icons: 'letters', controls: 'macos' };
+  var steps = document.querySelectorAll('.step');
+  var dots = document.querySelectorAll('#dots i');
+  var backbtn = document.getElementById('backbtn');
+  var nextbtn = document.getElementById('nextbtn');
+  function show(n) {
+    step = Math.max(0, Math.min(LAST, n));
+    steps.forEach(function (el, i) { el.classList.toggle('on', i === step); });
+    dots.forEach(function (el, i) { el.classList.toggle('on', i === step); });
+    backbtn.disabled = step === 0;
+    nextbtn.textContent = step === LAST ? 'Start browsing' : 'Continue';
+    window.scrollTo(0, 0);
+  }
+  function post(m) { window.ipc.postMessage(m); }
+  backbtn.onclick = function () { show(step - 1); };
+  document.getElementById('skipbtn').onclick = function () { show(LAST); };
+  nextbtn.onclick = function () {
+    if (step < LAST) { show(step + 1); return; }
+    post('welcome:' + JSON.stringify(choice));
+  };
+  document.querySelectorAll('[data-layout]').forEach(function (el) {
+    el.addEventListener('click', function () {
+      document.querySelectorAll('[data-layout]').forEach(function (x) { x.classList.remove('on'); });
+      el.classList.add('on'); choice.layout = el.getAttribute('data-layout');
     });
   });
-  function done(c) { window.ipc.postMessage('welcome:' + c); }
-  document.getElementById('start').addEventListener('click', function () { done(choice); });
-  document.getElementById('skip').addEventListener('click', function () { done('duckduckgo'); });
+  document.querySelectorAll('[data-controls]').forEach(function (el) {
+    el.addEventListener('click', function () {
+      document.querySelectorAll('[data-controls]').forEach(function (x) { x.classList.remove('on'); });
+      el.classList.add('on'); choice.controls = el.getAttribute('data-controls');
+    });
+  });
+  document.querySelectorAll('#iconseg button').forEach(function (el) {
+    el.addEventListener('click', function () {
+      document.querySelectorAll('#iconseg button').forEach(function (x) { x.classList.remove('on'); });
+      el.classList.add('on'); choice.icons = el.getAttribute('data-icons');
+    });
+  });
+  document.querySelectorAll('#startpills .pill').forEach(function (el) {
+    el.addEventListener('click', function () {
+      document.querySelectorAll('#startpills .pill').forEach(function (x) { x.classList.remove('on'); });
+      el.classList.add('on'); choice.start = el.getAttribute('data-choice');
+    });
+  });
+  document.getElementById('defaultbtn').addEventListener('click', function () {
+    post('welcome_default');
+    var r = document.getElementById('defaultresult');
+    r.textContent = 'Asking your system…';
+    setTimeout(function () {
+      if (r.textContent.indexOf('Asking') === 0) {
+        r.textContent = 'If nothing changed, set Ruzt as default in your system Settings → Default applications.';
+      }
+    }, 2500);
+  });
+  function setDefaultResult(ok) {
+    var r = document.getElementById('defaultresult');
+    r.textContent = ok ? 'Ruzt is now your default browser.' :
+      'Could not change it automatically — use system Settings → Default applications.';
+  }
 </script>
 </body></html>

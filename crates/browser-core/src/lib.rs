@@ -154,6 +154,8 @@ pub struct TabRecord {
     pub state: TabLifecycle,
     pub renderer: Option<RendererHandle>,
     pub pinned: bool,
+    /// Media muted by the user for this tab (applied to HTML media elements).
+    pub muted: bool,
     /// Explicit user protection ("keep this tab alive"). Never auto-evicted.
     pub protected: bool,
     pub has_active_media: bool,
@@ -189,6 +191,7 @@ impl TabRecord {
             state: TabLifecycle::Unloaded,
             renderer: None,
             pinned: false,
+            muted: false,
             protected: false,
             has_active_media: false,
             has_download_or_upload: false,

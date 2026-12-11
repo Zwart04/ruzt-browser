@@ -33,6 +33,9 @@
   box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
  .tab .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .tab .x{opacity:0;color:#82828b;padding:0 3px}
+ .tab .mutebtn{opacity:0;color:#82828b;padding:0 2px;display:inline-flex}
+ .tab:hover .mutebtn{opacity:1}
+ .tab .mutebtn.ismuted{opacity:1;color:#b3261e}
  .tab:hover .x{opacity:1}
  #newtab{margin-top:4px;padding:6px 8px;cursor:pointer;color:#6d6d75}
  #newtab:hover{color:#111114}
@@ -54,6 +57,23 @@
  #foot .sp{flex:1}
  #foot .hint{color:#82828b;font-size:11px}
  ::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:rgba(0,0,0,.18);border-radius:4px}
+
+ body.dark{background:#101013;color:#ececf0}
+ body.dark .tab{color:#b9b9c0}
+ body.dark .tab:hover{background:rgba(255,255,255,.08)}
+ body.dark .tab.on{background:rgba(255,255,255,.14);color:#fff}
+ body.dark .tile{background:rgba(255,255,255,.10);color:#ececf0}
+ body.dark .tile.on{outline-color:#ececf0}
+ body.dark .dlrow .n{color:#d7d7dc}
+ body.dark #dl{border-top-color:rgba(255,255,255,.10)}
+ body.dark #foot{border-top-color:rgba(255,255,255,.10)}
+ body.dark #magnet{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.12);color:#fff}
+ body.dark #magnetadd{background:#ececf0;color:#0a0a0c}
+ body.dark .iconbtn{color:#9a9aa2}
+ body.dark .iconbtn:hover{background:rgba(255,255,255,.12);color:#fff}
+ body.dark .dot{background:rgba(255,255,255,.55)}
+ body.dark .dot.on{background:#ececf0;box-shadow:0 0 0 2px rgba(255,255,255,.25)}
+ body.dark::-webkit-scrollbar-thumb{background:#333}
 </style></head><body>
 <div id="main">
   <div id="head">
@@ -69,6 +89,10 @@
     <div id="newtab">+ New tab</div>
   </div>
   <div id="rail"></div>
+  <div id="task" style="display:none;border-top:1px solid rgba(0,0,0,.08);padding-top:2px;max-height:32%;overflow-y:auto">
+    <div class="sec">TASK MANAGER</div>
+    <div id="tasklist"></div>
+  </div>
   <div id="dl">
     <div class="sec">DOWNLOADS</div>
     <div id="downloads"><div style="color:#82828b;padding:0 8px 4px">No downloads yet</div></div>
@@ -79,6 +103,7 @@
     <button class="iconbtn on" id="homebtn" title="Home"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.8V20h13V9.8"/></svg></button>
     <button class="iconbtn" id="pinbtn" title="Pin / unpin current tab"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.2L6 21z"/></svg></button>
     <button class="iconbtn" id="dlbtn" title="Downloads"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4 20h16"/></svg></button>
+    <button class="iconbtn" id="taskbtn" title="Task manager"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></button>
     <span class="sp"></span>
     <span id="extinfo" style="color:#6d6d75;font-size:11px"></span>
     <span class="hint">Ctrl+B</span>
@@ -103,7 +128,7 @@
    if(v){ post('magnet:'+v); document.getElementById('magnet').value=''; } };
  document.getElementById('magnet').addEventListener('keydown',e=>{
    if(e.key==='Enter') document.getElementById('magnetadd').click(); });
- function renderSpaces(list){
+ function renderSpaces(list){ window.__ruzst_spaces=list;
    rail.innerHTML='';
    list.forEach(s=>{
      const d=document.createElement('div'); d.className='dot'+(s.on?' on':'');
@@ -111,15 +136,22 @@
      d.onclick=()=>post('space:'+s.id); rail.appendChild(d); });
    if(list.length){
      const on=list.find(x=>x.on);
-     if(on) document.body.style.background=on.color; } }
+     if(on){ const darkMap={'#dfe8f5':'#232c3d','#dcefdf':'#223528','#f3e0e3':'#382a2e'};
+     document.body.style.background = window.__ruzst_dark ? (darkMap[on.color]||'#17171a') : on.color; } } }
  function tabRow(t){
    const d=document.createElement('div'); d.className='tab'+(t.on?' on':'');
    const g=document.createElement('span'); g.className='grip'; g.textContent='\u22ee';
-   const a=document.createElement('span'); a.className='av'; a.textContent=(t.title||t.url||'?')[0].toUpperCase();
+   const a=document.createElement('span'); a.className='av'; avatarInto(a,t);
    const s=document.createElement('span'); s.className='t'; s.textContent=t.title||t.url;
    const x=document.createElement('span'); x.className='x'; x.textContent='\u00d7';
-   d.appendChild(g); d.appendChild(a); d.appendChild(s); d.appendChild(x);
-   d.onclick=()=>post('tab:'+t.id);
+   const mb=document.createElement('span'); mb.className='mutebtn'+(t.muted?' ismuted':'');
+   mb.title=t.muted?'Unmute tab':'Mute tab';
+   mb.innerHTML=t.muted
+     ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>'
+     : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>';
+   mb.onclick=e=>{ e.stopPropagation(); post('mute:'+t.id); };
+   d.appendChild(g); d.appendChild(a); d.appendChild(s); d.appendChild(mb); d.appendChild(x);
+   d.onclick=e=>{ if(e.shiftKey){ post('peek:'+t.id); return; } post('tab:'+t.id); };
    x.onclick=e=>{ e.stopPropagation(); post('close:'+t.id); };
    return d; }
  function renderTabs(pinned,today){
@@ -127,8 +159,8 @@
    if(!pinned.length){ pinEl.style.display='none'; } else { pinEl.style.display=''; }
    pinned.forEach(t=>{
      const d=document.createElement('div'); d.className='tile'+(t.on?' on':'');
-     d.title=t.title||t.url; d.textContent=(t.title||t.url||'?')[0].toUpperCase();
-     d.onclick=()=>post('tab:'+t.id); pinEl.appendChild(d); });
+     d.title=t.title||t.url; avatarInto(d,t);
+     d.onclick=e=>{ if(e.shiftKey){ post('peek:'+t.id); return; } post('tab:'+t.id); }; pinEl.appendChild(d); });
    today.forEach(t=>tabsEl.appendChild(tabRow(t))); }
  function renderDownloads(list){
    dlEl.innerHTML='';
@@ -139,10 +171,57 @@
      const s=document.createElement('div'); s.className='s'; s.textContent=d.status+(d.detail?' · '+d.detail:'');
      r.appendChild(n); r.appendChild(s); r.onclick=()=>post('dl:'+d.id); dlEl.appendChild(r); }); }
   function setMode(m){ document.body.classList.toggle('icons', m==='icons'); }
+ document.getElementById('taskbtn').onclick=function(){
+   const t=document.getElementById('task');
+   const opening = t.style.display==='none';
+   t.style.display = opening ? '' : 'none';
+   if(opening) post('task'); };
+ function renderTask(list){
+   const el=document.getElementById('tasklist'); if(!el) return;
+   el.innerHTML='';
+   const live=list.filter(function(x){return x.live;}).length;
+   const known=list.reduce(function(a,x){return a+(x.est||0);},0);
+   const hdr=document.createElement('div');
+   hdr.style.cssText='padding:0 8px 4px;color:#82828b;font-size:11.5px';
+   hdr.textContent=list.length+' tabs · '+live+' live'+(known?(' · ~'+known+' MiB known'):'');
+   el.appendChild(hdr);
+   list.forEach(function(t){
+     const r=document.createElement('div'); r.className='dlrow';
+     r.style.display='flex'; r.style.alignItems='center'; r.style.gap='8px';
+     const n=document.createElement('div'); n.className='n'; n.style.flex='1';
+     n.textContent=(t.title||t.url)+' — '+t.state+(t.live?'':' (no renderer)');
+     r.appendChild(n);
+     if(t.state==='Background' && t.live){
+       const b=document.createElement('button'); b.textContent='Discard';
+       b.style.cssText='background:rgba(0,0,0,.07);border:0;border-radius:7px;padding:3px 8px;font-size:11px;cursor:pointer';
+       b.onclick=function(ev){ ev.stopPropagation(); post('discard:'+t.id); };
+       r.appendChild(b);
+     }
+     el.appendChild(r); }); }
  function setExtInfo(t){ const e=document.getElementById('extinfo'); if(e) e.textContent=t; }
   let dragging=false;
   const rz=document.getElementById('resizer');
   rz.addEventListener('mousedown',function(e){ dragging=true; e.preventDefault(); });
   window.addEventListener('mousemove',function(e){ if(dragging) post('resize:'+e.clientX); });
   window.addEventListener('mouseup',function(){ dragging=false; });
+
+ let __iconStyle='letters';
+ function setTheme(m){
+   document.body.classList.toggle('dark', m==='dark');
+   window.__ruzst_dark = (m==='dark');
+   if(window.__ruzst_spaces) renderSpaces(window.__ruzst_spaces);
+ }
+ function hostOf(u){ try { return new URL(u).hostname; } catch(e){ return ''; } }
+ function avatarInto(span, t){
+   span.textContent=(t.title||t.url||'?')[0].toUpperCase();
+   if(window.__iconStyle==='site'){
+     const h=hostOf(t.url); if(!h) return;
+     const img=document.createElement('img');
+     img.src='https://www.google.com/s2/favicons?domain='+encodeURIComponent(h)+'&sz=32';
+     img.width=14; img.height=14; img.alt='';
+     img.onerror=function(){ img.remove(); span.textContent=(h[0]||'?').toUpperCase(); };
+     span.textContent=''; span.appendChild(img);
+   }
+ }
+ function setIconStyle(s){ window.__iconStyle=s; }
 </script></body></html>

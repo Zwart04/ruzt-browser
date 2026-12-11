@@ -77,7 +77,9 @@ jobs:
           distribution: temurin
           java-version: 17
       - name: Set ANDROID_HOME
-        run: echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+        run: |
+          echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
       - name: Install Android command-line tools (pinned, proven locally)
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools/latest"

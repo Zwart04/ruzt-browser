@@ -884,6 +884,7 @@ impl App {
 struct AppWithProxy {
     app: App,
     proxy: Option<EventLoopProxy<UserEvent>>,
+    views_ready: bool,
 }
 
 impl AppWithProxy {
@@ -1056,35 +1057,15 @@ impl AppWithProxy {
     }
 }
 
-impl ApplicationHandler<UserEvent> for AppWithProxy {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        // Proxy was created before run_app() in main() (winit's
-        // ActiveEventLoop has no create_proxy in 0.30).
+impl AppWithProxy {
+    /// Create sidebar/topbar/tab webviews. Called on the first Resized
+    /// event (window mapped): creating GtkSocket plugs before the X11
+    /// window is mapped leaves them at 200x200 black boxes.
+    fn init_views(&mut self) {
+        let Some(window) = self.app.window.as_ref() else { return };
+        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let proxy = self.proxy.clone().expect("proxy created in main()");
         self.app.proxy = Some(proxy.clone());
-
-        let mut attrs = WindowAttributes::default();
-        attrs.title = "Ruzt Browser".to_string();
-        attrs.inner_size = Some(LogicalSize::new(1280.0, 800.0).into());
-        attrs.window_icon = window_icon();
-        let window = match event_loop.create_window(attrs) {
-            Ok(w) => w,
-            Err(e) => {
-                eprintln!("failed to create window: {e}");
-                event_loop.exit();
-                return;
-            }
-        };
-        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-        #[cfg(target_os = "linux")]
-        {
-            use raw_window_handle::HasWindowHandle;
-            match window.window_handle() {
-                Ok(h) => eprintln!("[ruzt] native window handle: {:?}", h.as_raw()),
-                Err(e) => eprintln!("[ruzt] window_handle() error: {e:?}"),
-            }
-        }
-
         // Sidebar view (Arc-style, left, full height).
         let sidebar_proxy = proxy.clone();
         let sidebar = WebViewBuilder::new()
@@ -1123,13 +1104,6 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
             Err(e) => eprintln!("failed to create topbar view: {e}"),
         }
 
-        self.app.window = Some(window);
-        self.app.budget = Some(MemoryBudget::for_system(
-            total_ram_mib(),
-            PerformanceMode::Balanced,
-        ));
-        self.app.next_tab_id = 1;
-        self.app.next_handle = 1;
         if welcome_needed() {
             eprintln!("[ruzt] first run: opening welcome setup tab");
             if let Err(e) = self.app.add_tab(Some(WELCOME_SENTINEL.to_string())) {
@@ -1142,6 +1116,46 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
         self.app.sync_chrome();
     }
 
+}
+
+impl ApplicationHandler<UserEvent> for AppWithProxy {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        // Proxy was created before run_app() in main() (winit's
+        // ActiveEventLoop has no create_proxy in 0.30).
+        let proxy = self.proxy.clone().expect("proxy created in main()");
+        self.app.proxy = Some(proxy.clone());
+
+        let mut attrs = WindowAttributes::default();
+        attrs.title = "Ruzt Browser".to_string();
+        attrs.inner_size = Some(LogicalSize::new(1280.0, 800.0).into());
+        attrs.window_icon = window_icon();
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("failed to create window: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
+        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+        #[cfg(target_os = "linux")]
+        {
+            use raw_window_handle::HasWindowHandle;
+            match window.window_handle() {
+                Ok(h) => eprintln!("[ruzt] native window handle: {:?}", h.as_raw()),
+                Err(e) => eprintln!("[ruzt] window_handle() error: {e:?}"),
+            }
+        }
+
+        self.app.window = Some(window);
+        self.app.budget = Some(MemoryBudget::for_system(
+            total_ram_mib(),
+            PerformanceMode::Balanced,
+        ));
+        self.app.next_tab_id = 1;
+        self.app.next_handle = 1;
+    }
+
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
         self.handle(event);
     }
@@ -1149,7 +1163,13 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(_) => self.app.layout_all(),
+            WindowEvent::Resized(_) => {
+                self.app.layout_all();
+                if !self.views_ready {
+                    self.views_ready = true;
+                    self.init_views();
+                }
+            }
             WindowEvent::ModifiersChanged(m) => self.app.modifiers = m.state(),
             WindowEvent::KeyboardInput {
                 event:
@@ -1267,6 +1287,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..App::default()
         },
         proxy: Some(proxy),
+        views_ready: false,
     };
     event_loop.run_app(&mut handler)?;
     Ok(())

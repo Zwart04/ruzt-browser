@@ -34,8 +34,8 @@ row (back / forward / reload / address), a tab strip, and the content taking
 the rest of the window.
 
 <p align="center">
-  <img src="docs/images/android.png" alt="Ruzt Browser on Android" width="300"><br>
-  <sub>Ruzt Browser on Android (emulator, Android 15) — content-first, one address row.</sub>
+  <img src="docs/images/desktop.png" alt="Ruzt Browser desktop interface" width="100%"><br>
+  <sub>Ruzt Browser on the desktop — Arc-style sidebar (Spaces rail, Favorites, Pinned/Today tabs), pill address bar, Downloads with magnet support.</sub>
 </p>
 
 ## Highlights
@@ -167,6 +167,18 @@ Skeleton only — see [`apps/ios/README.md`](apps/ios/README.md). Needs Xcode
 on macOS to build.
 
 ## CI & releases
+
+**Downloads (v0.1.0):**
+[Linux .deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser_0.1.0_amd64.deb) ·
+[Linux tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser-0.1.0-linux-x86_64.tar.gz) ·
+[Windows .zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser-0.1.0-windows-x86_64.zip) ·
+[macOS .dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser-0.1.0-macos.dmg) ·
+[Android .apk](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser-android.apk) ·
+[All releases](https://github.com/Zwart04/ruzt-browser/releases)
+
+Install notes: the macOS DMG is unsigned (right-click → Open on first
+launch); the Windows build is unsigned (SmartScreen → More info → Run);
+the Android APK is debug-signed for sideloading.
 
 GitHub Actions (`.github/workflows/ci.yml`) tests the Rust core and builds
 the desktop app on real **Ubuntu / Windows / macOS** runners and packages the

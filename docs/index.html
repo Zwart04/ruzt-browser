@@ -19,7 +19,7 @@
   .btn { display:inline-block; padding:11px 22px; border-radius:10px; background:#fff; color:#000; font-weight:600; text-decoration:none; margin:4px; }
   .btn.ghost { background:#1c1c20; color:#e8e8ea; border:1px solid #333; }
   .shot { text-align:center; margin:34px 0 6px; }
-  .shot img { max-width:380px; width:100%; border-radius:18px; border:1px solid #26262c; }
+  .shot img { max-width:100%; width:100%; border-radius:18px; border:1px solid #26262c; }
   .cap { color:#8a8a92; font-size:13px; margin-top:8px; }
   h2 { font-size:26px; margin:52px 0 14px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
@@ -50,8 +50,8 @@
   </header>
 
   <div class="shot">
-    <img src="images/android.png" alt="Ruzt Browser on Android">
-    <div class="cap">Ruzt on Android — one compact address row, content first. Driven by the Rust core over JNI.</div>
+    <img src="images/desktop.png" alt="Ruzt Browser desktop interface">
+    <div class="cap">Ruzt on the desktop — Arc-style sidebar (Spaces rail, Favorites, Pinned/Today tabs), pill address bar, Downloads with magnet support.</div>
   </div>
 
   <h2>Why it stays light</h2>
@@ -72,6 +72,16 @@
     <tr><td>iOS</td><td>WKWebView</td><td class="no">None — by platform design</td><td class="warn">Skeleton source; needs Xcode</td></tr>
   </table>
   <p style="color:#8a8a92;font-size:13.5px;margin-top:10px">Background/service-worker execution is not supported by the injected desktop runtime and is reported as such — never faked.</p>
+
+  <h2>Downloads — v0.1.0</h2>
+  <div class="grid">
+    <div class="card"><h3>Linux (.deb)</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser_0.1.0_amd64.deb">ruzt-browser_0.1.0_amd64.deb</a><br>Install: <code>sudo apt install ./ruzt-browser_0.1.0_amd64.deb</code></p></div>
+    <div class="card"><h3>Linux (tarball)</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser-0.1.0-linux-x86_64.tar.gz">ruzt-browser-0.1.0-linux-x86_64.tar.gz</a><br>Extract, then run <code>./ruzt-browser</code> (needs WebKitGTK 4.1 libraries).</p></div>
+    <div class="card"><h3>Windows (.zip)</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser-0.1.0-windows-x86_64.zip">ruzt-browser-0.1.0-windows-x86_64.zip</a><br>Unzip and run <code>ruzt-browser.exe</code> (needs WebView2 Runtime, preinstalled on Windows 11).</p></div>
+    <div class="card"><h3>macOS (.dmg)</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser-0.1.0-macos.dmg">ruzt-browser-0.1.0-macos.dmg</a><br>Unsigned build: right-click the app → Open on first launch.</p></div>
+    <div class="card"><h3>Android (.apk)</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.0/ruzt-browser-android.apk">ruzt-browser-android.apk</a><br>Sideload and allow installs from your browser/file manager.</p></div>
+    <div class="card"><h3>All releases</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases">github.com/Zwart04/ruzt-browser/releases</a><br>Checksums and source are on the GitHub release page.</p></div>
+  </div>
 
   <h2>Build from source</h2>
   <pre>cargo test -p browser-core -p engine-api   # shared core

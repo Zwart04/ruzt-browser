@@ -7,6 +7,11 @@ REA Evidence `ev_2040b1b2…`, binary SHA-256 `ab779910…` +
 proprietary assets, artwork, or copy are reproduced** — only layout
 behaviour and structure were studied; all visuals below are Ruzt's own.
 
+> **Status:** the current implementation follows the light, tinted-sidebar
+> direction in this document and follows the system light/dark preference.
+> Per-feature verification and the active Linux GTK/Wayland fix are tracked
+> in [`progres.md`](progres.md).
+
 ## Layout (Search-faithful, desktop)
 
 Observed Search behaviour (strings + screenshots on searchbrowser.app):
@@ -57,39 +62,44 @@ iOS: same skeleton as macOS.
 ## Visual tokens
 
 Flat only. **No gradients, no blur, no shadows-as-decoration, no emoji.**
+Ruzt follows the desktop light/dark preference; both variants use the same
+flat tokens.
 
-| Token | Value | Use |
-|---|---|---|
-| `--bg-app` | `#0a0a0c` | welcome page background |
-| `--bg-sidebar` | `#141417` | sidebar |
-| `--bg-rail` | `#101013` | spaces rail |
-| `--bg-topbar` | `#17171a` | address row |
-| `--bg-field` | `#26262c` | address pill, rows on hover |
-| `--bg-field-focus` | `#2e2e36` | focused pill |
-| `--border` | `#222228` / `#26262b` | hairlines |
-| `--text` | `#ececf0` / `#e8e8ea` | primary text |
-| `--text-dim` | `#9a9aa2` / `#8a8a92` | secondary text |
-| `--text-faint` | `#6d6d75` | hints, section labels |
-| `--accent-blue` | `#8fbcff` | badges, Personal space |
-| `--accent-green` | `#7ee2a0` | Work space |
-| `--accent-amber` | `#ffd479` | Study space |
-| radius | rows 8px, pills 999px, cards 12–14px | |
-| type | system-ui stack; 13px UI, 11px section labels (600, tracking .08em uppercase) | |
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| app / page | `#ffffff` | `#17171a` | content and topbar base |
+| sidebar | space tint: `#dfe8f5` (Personal), `#dcefdf` (Work), `#f3e0e3` (Study) | `#232c3d`, `#223528`, `#382a2e` | tinted by active space |
+| active row | `rgba(255,255,255,.85)` | `rgba(255,255,255,.12)` | selected tab |
+| hover row | `rgba(255,255,255,.45)` | `rgba(255,255,255,.07)` | tab hover |
+| address pill | `rgba(0,0,0,.06)` | `rgba(255,255,255,.10)` | `#addr` |
+| address focus | `rgba(0,0,0,.09)` | `rgba(255,255,255,.16)` | focused pill |
+| primary text | `#1a1a1e` | `#ececf0` | labels |
+| secondary text | `#5a5a62` | `#c9c9cf` | hints |
+| faint text | `#82828b` | `#8a8a92` | section labels |
+| accent blue | `#3d7bff` | `#3d7bff` | badges, active pin, toggle |
+| radii | rows 8px, tiles 9px, pills 999px | same | |
+| type | system-ui stack; 13px UI, 10.5px section labels (600, tracking .08em uppercase) | same | |
 
-Space dot colours are the only saturated fills, and they are small (27px).
+Space tints and the blue accent are the only saturated fills, and they are
+small (dots, badges, active icons).
 
 ## Welcome / first-run page
 
-- Shown once (marker `<config>/Ruzt/welcome.done`); skipped when
-  `RUZT_START_URL` is set.
+- Shown once. Marker: `<config>/welcome.done`
+  (Linux: `~/.config/ruzt/welcome.done`); skipped when `RUZT_START_URL`
+  is set. The wizard saves layout, tab-icon style, window-control style and
+  start page to `<config>/settings.json`.
+- Multi-step setup: welcome + crab, sidebar vs tab strip, letter vs site
+  icons, macOS-left vs Windows-right window controls, start page and
+  shortcut list, with Back / Skip / Continue / Start browsing.
 - Walking crab: original line-art SVG echoing the Ruzt logo swirl (carapace
-  curve, raised claws, three stepping legs per side). Silver stroke
-  `#d9d9de` on near-black, no fill. Legs step with staggered rotation,
-  body bobs, whole crab scuttles ±16px — alive but quiet.
-- Setup is functional, not decorative: start-page pills (DuckDuckGo /
-  Google / Bing) choose the real first navigation; feature explanations
-  match shipped behaviour exactly (Downloads/Ruzt folder, magnet torrents,
-  extension folders, idle-tab discarding).
+  curve, raised claws, three stepping legs per side). Legs step with
+  staggered rotation, body bobs, whole crab scuttles ±16px — alive but
+  quiet. This animation must remain in every future edit.
+- Setup is functional, not decorative: choices change the real chrome and
+  the real first navigation; feature explanations match shipped behaviour
+  exactly (Downloads/Ruzt folder, magnet torrents, extension folders,
+  idle-tab discarding).
 - Motion respects `prefers-reduced-motion` (all animation disabled).
 
 ## Motion rules

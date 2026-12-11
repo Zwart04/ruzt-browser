@@ -23,19 +23,32 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use browser_core::*;
-use winit::application::ApplicationHandler;
-use winit::event::{KeyEvent, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{Window, WindowAttributes, WindowId};
+#[cfg(target_os = "linux")]
+use tao::{
+    event::{ElementState, Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    keyboard::{KeyCode, ModifiersState},
+    window::WindowBuilder,
+};
+#[cfg(not(target_os = "linux"))]
+use winit::{
+    application::ApplicationHandler,
+    event::{ElementState, KeyEvent, WindowEvent},
+    event_loop::{ActiveEventLoop, EventLoopProxy},
+    keyboard::{KeyCode, ModifiersState, PhysicalKey},
+    window::{WindowAttributes, WindowId},
+};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, WebView, WebViewBuilder};
 
 mod adblock;
 mod extensions;
+mod platform_window;
 mod security;
 mod session;
 mod torrent;
+
+use platform_window::PlatformWindow;
 
 const SIDEBAR_W: f64 = 252.0;
 const TOPBAR_H: f64 = 52.0;
@@ -49,6 +62,17 @@ fn home_url() -> String {
 }
 
 /// Window/taskbar icon from the bundled Ruzt logo.
+#[cfg(target_os = "linux")]
+fn window_icon() -> Option<tao::window::Icon> {
+    const LOGO: &[u8] = include_bytes!("../../../assets/logo-square.png");
+    let img = image::load_from_memory(LOGO).ok()?;
+    let rgba = img.to_rgba8();
+    let (w, h) = (rgba.width(), rgba.height());
+    tao::window::Icon::from_rgba(rgba.into_raw(), w, h).ok()
+}
+
+/// Window/taskbar icon from the bundled Ruzt logo.
+#[cfg(not(target_os = "linux"))]
 fn window_icon() -> Option<winit::window::Icon> {
     const LOGO: &[u8] = include_bytes!("../../../assets/logo-square.png");
     let img = image::load_from_memory(LOGO).ok()?;
@@ -66,7 +90,10 @@ enum UserEvent {
     NewTab(Option<String>),
     SwitchTab(u64),
     CloseTab(u64),
-    NavigateMain(String), // main view reports its current URL (address bar sync)
+    NavigateMain {
+        tab_id: u64,
+        url: String,
+    }, // a tab view reports its committed main-frame URL
     ExtMessage {
         tab_id: u64,
         body: String,
@@ -95,8 +122,19 @@ enum UserEvent {
     },
     OpenDownload(u64),
     ResizeSidebar(f64),
-    RetryTab { tab_id: u64, url: String },
-    PageTitle { tab_id: u64, title: String },
+    RetryTab {
+        tab_id: u64,
+        url: String,
+    },
+    PageTitle {
+        tab_id: u64,
+        title: String,
+    },
+    LoadFailed {
+        tab_id: u64,
+        tls: bool,
+        uri: String,
+    },
     Wakeup,
     WinClose,
     WinMin,
@@ -232,12 +270,13 @@ enum SidebarMode {
 
 #[derive(Default)]
 struct App {
-    window: Option<Window>,
+    window: Option<PlatformWindow>,
     chrome: Option<WebView>, // sidebar view (kept name from Phase-1 chrome)
     topbar: Option<WebView>,
     settings: Settings,
     layout_strip: bool,
     theme_dark: bool,
+    last_theme_check: Option<Instant>,
     sidebar_mode: SidebarMode,
     sidebar_width_override: Option<f64>,
     sidebar_anim_width: f64,
@@ -268,11 +307,13 @@ struct App {
 /// X11 input-focus handling into a GLXBadWindow panic on this host.
 /// A 1x1 view far offscreen keeps the surface alive (cheap) until the
 /// memory manager discards the renderer entirely.
-fn hide_view_offscreen(v: &WebView) {
+fn hide_view_offscreen(window: &PlatformWindow, v: &WebView) {
     let _ = v.set_bounds(Rect {
         position: LogicalPosition::new(-10000.0, -10000.0).into(),
         size: LogicalSize::new(1.0, 1.0).into(),
     });
+    window.move_view(v, -10000, -10000);
+    window.request_size(v, 1, 1);
 }
 
 fn now_s() -> u64 {
@@ -394,7 +435,11 @@ fn startup_log(msg: &str) {
     }
     let line = format!("{} {msg}\n", now_s());
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         let _ = f.write_all(line.as_bytes());
     }
 }
@@ -467,11 +512,18 @@ fn start_url_for(choice: &str) -> String {
 }
 
 /// Does the OS currently prefer a dark appearance?
-/// Linux: gsettings color-scheme/gtk-theme. macOS: AppleInterfaceStyle.
-/// Windows: AppsUseLightTheme registry value. Falls back to light.
+/// Linux: freedesktop portal color-scheme, then gsettings/GTK fallback.
+/// macOS: AppleInterfaceStyle. Windows: AppsUseLightTheme registry value.
+/// Falls back to light.
 fn system_prefers_dark() -> bool {
     #[cfg(target_os = "linux")]
     {
+        // xdg-desktop-portal is the cross-desktop source of truth (GNOME,
+        // KDE, etc.). `gsettings` only reflects GNOME and returned light
+        // on KDE even when the desktop was dark.
+        if let Some(dark) = portal_prefers_dark() {
+            return dark;
+        }
         if let Ok(out) = std::process::Command::new("gsettings")
             .args(["get", "org.gnome.desktop.interface", "color-scheme"])
             .output()
@@ -490,6 +542,15 @@ fn system_prefers_dark() -> bool {
         {
             let v = String::from_utf8_lossy(&out.stdout).to_lowercase();
             return v.contains("dark");
+        }
+        use gtk::prelude::*;
+        if let Some(settings) = gtk::Settings::default() {
+            if settings.is_gtk_application_prefer_dark_theme() {
+                return true;
+            }
+            if let Some(theme) = settings.gtk_theme_name() {
+                return theme.to_ascii_lowercase().contains("dark");
+            }
         }
         false
     }
@@ -537,16 +598,70 @@ fn welcome_needed() -> bool {
 
 const ERROR_HTML: &str = include_str!("../assets/error.html");
 
+/// Escape text/attribute values before inserting them into the local
+/// error page. The URL comes from the web and must never become markup or
+/// executable script inside Ruzt's privileged error page.
+fn html_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Local error page shown when the engine reports a TLS/ load failure.
 /// Certificate validation is NEVER disabled; this page only explains
 /// the failure and offers an explicit user retry (or insecure HTTP).
-fn error_html_for(url: &str) -> String {
+fn error_html_kind(url: &str, tls: bool) -> String {
     let host = url
         .split("://")
         .nth(1)
         .map(|rest| rest.split('/').next().unwrap_or(rest))
         .unwrap_or(url);
-    ERROR_HTML.replace("__HOST__", host).replace("__URL__", url)
+    let http = url
+        .strip_prefix("https://")
+        .map(|rest| format!("http://{rest}"))
+        .unwrap_or_default();
+    let host_esc = html_escape(host);
+    let (heading, detail) = if tls {
+        (
+            "This site can&rsquo;t be reached securely",
+            format!(
+                "Ruzt stopped loading <code>{host_esc}</code> because the connection&rsquo;s certificate could not be verified. This can happen on networks that intercept encrypted traffic (some ISPs and public Wi-Fi do this). Ruzt will not silently ignore certificate errors."
+            ),
+        )
+    } else {
+        (
+            "This site can&rsquo;t be reached",
+            format!(
+                "Ruzt could not load <code>{host_esc}</code>. Check the address and your connection, then try again."
+            ),
+        )
+    };
+    ERROR_HTML
+        .replace("__HEADING__", heading)
+        .replace("__DETAIL__", &detail)
+        .replace("__HOST__", &host_esc)
+        .replace("__URL_ATTR__", &html_escape(url))
+        .replace("__HTTP_ATTR__", &html_escape(&http))
+        .replace("__URL_TEXT__", &html_escape(url))
+}
+
+/// TLS/certificate failure page (certificate validation is never bypassed).
+fn error_html_for(url: &str) -> String {
+    error_html_kind(url, true)
+}
+
+/// Generic load-failure page (DNS, connection refused, server error, ...).
+fn error_html_generic(url: &str) -> String {
+    error_html_kind(url, false)
 }
 
 fn is_tls_error_title(title: &str) -> bool {
@@ -584,11 +699,20 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::ToggleSplit)
     } else if body == "task" {
         Some(UserEvent::TaskToggle)
-    } else if let Some(id) = body.strip_prefix("peek:").and_then(|s| s.parse::<u64>().ok()) {
+    } else if let Some(id) = body
+        .strip_prefix("peek:")
+        .and_then(|s| s.parse::<u64>().ok())
+    {
         Some(UserEvent::PeekTab(id))
-    } else if let Some(id) = body.strip_prefix("mute:").and_then(|s| s.parse::<u64>().ok()) {
+    } else if let Some(id) = body
+        .strip_prefix("mute:")
+        .and_then(|s| s.parse::<u64>().ok())
+    {
         Some(UserEvent::ToggleMute(id))
-    } else if let Some(id) = body.strip_prefix("discard:").and_then(|s| s.parse::<u64>().ok()) {
+    } else if let Some(id) = body
+        .strip_prefix("discard:")
+        .and_then(|s| s.parse::<u64>().ok())
+    {
         Some(UserEvent::DiscardTab(id))
     } else if body == "show_downloads" {
         Some(UserEvent::ShowDownloads)
@@ -617,7 +741,10 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::SwitchSpace(id))
     } else if let Some(m) = body.strip_prefix("magnet:") {
         Some(UserEvent::TorrentAdd(m.to_string()))
-    } else if let Some(w) = body.strip_prefix("resize:").and_then(|s| s.parse::<f64>().ok()) {
+    } else if let Some(w) = body
+        .strip_prefix("resize:")
+        .and_then(|s| s.parse::<f64>().ok())
+    {
         Some(UserEvent::ResizeSidebar(w))
     } else if let Some(id) = body.strip_prefix("dl:").and_then(|s| s.parse::<u64>().ok()) {
         Some(UserEvent::OpenDownload(id))
@@ -659,7 +786,6 @@ impl App {
         true
     }
 
-
     /// Search layout (screenshots on searchbrowser.app + REA strings):
     /// sidebar on the LEFT tinted by the active space, address row across
     /// the top of the content column, spaces as dots in the sidebar.
@@ -671,7 +797,11 @@ impl App {
     }
 
     fn topbar_h(&self) -> f64 {
-        if self.layout_strip { 92.0 } else { TOPBAR_H }
+        if self.layout_strip {
+            92.0
+        } else {
+            TOPBAR_H
+        }
     }
 
     fn topbar_bounds(&self, w: f64, _h: f64) -> Rect {
@@ -693,11 +823,22 @@ impl App {
     fn layout_all(&self) {
         let Some(window) = &self.window else { return };
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+        let scale = window.scale_factor();
         if let Some(sidebar) = &self.chrome {
-            let _ = sidebar.set_bounds(self.sidebar_bounds(size.width, size.height));
+            let b = self.sidebar_bounds(size.width, size.height);
+            let p = b.position.to_logical::<i32>(scale);
+            let s = b.size.to_logical::<i32>(scale);
+            let _ = sidebar.set_bounds(b);
+            window.move_view(sidebar, p.x, p.y);
+            window.request_size(sidebar, s.width, s.height);
         }
         if let Some(topbar) = &self.topbar {
-            let _ = topbar.set_bounds(self.topbar_bounds(size.width, size.height));
+            let b = self.topbar_bounds(size.width, size.height);
+            let p = b.position.to_logical::<i32>(scale);
+            let s = b.size.to_logical::<i32>(scale);
+            let _ = topbar.set_bounds(b);
+            window.move_view(topbar, p.x, p.y);
+            window.request_size(topbar, s.width, s.height);
         }
         let cx = self.sidebar_width();
         let cy = self.topbar_h();
@@ -712,16 +853,25 @@ impl App {
         let left_w = if split_active { cw * 0.55 } else { cw };
         for t in &self.tabs {
             if let Some(v) = &t.view {
-                if Some(t.record.id) == self.active_tab {
-                    let _ = v.set_bounds(Rect {
+                let rect = if Some(t.record.id) == self.active_tab {
+                    Some(Rect {
                         position: LogicalPosition::new(cx, cy).into(),
                         size: LogicalSize::new(left_w, ch).into(),
-                    });
+                    })
                 } else if split_active && Some(t.record.id) == self.split_tab {
-                    let _ = v.set_bounds(Rect {
+                    Some(Rect {
                         position: LogicalPosition::new(cx + left_w, cy).into(),
                         size: LogicalSize::new((cw - left_w).max(1.0), ch).into(),
-                    });
+                    })
+                } else {
+                    None
+                };
+                if let Some(rect) = rect {
+                    let p = rect.position.to_logical::<i32>(scale);
+                    let s = rect.size.to_logical::<i32>(scale);
+                    let _ = v.set_bounds(rect);
+                    window.move_view(v, p.x, p.y);
+                    window.request_size(v, s.width, s.height);
                 }
             }
         }
@@ -730,10 +880,15 @@ impl App {
             let ph = ch * 0.72;
             let px = cx + (cw - pw) / 2.0;
             let py = cy + (ch - ph) / 2.0;
-            let _ = peek.set_bounds(Rect {
+            let rect = Rect {
                 position: LogicalPosition::new(px, py).into(),
                 size: LogicalSize::new(pw.max(1.0), ph.max(1.0)).into(),
-            });
+            };
+            let p = rect.position.to_logical::<i32>(scale);
+            let s = rect.size.to_logical::<i32>(scale);
+            let _ = peek.set_bounds(rect);
+            window.move_view(peek, p.x, p.y);
+            window.request_size(peek, s.width, s.height);
         }
     }
 
@@ -757,16 +912,33 @@ impl App {
         // (navigation fires many times per page load).
         {
             let mut sig = String::new();
-            sig.push_str(&format!("{:?}|{:?}|{}|", self.sidebar_mode, self.active_tab, self.active_space));
+            sig.push_str(&format!(
+                "{:?}|{:?}|{}|",
+                self.sidebar_mode, self.active_tab, self.active_space
+            ));
             for t in &self.tabs {
-                sig.push_str(&format!("{}:{}:{}:{}:{}:{}:{:?};", t.record.id.0, t.record.url, t.record.title, t.record.pinned, t.record.space_id.0, t.record.muted, t.record.state));
+                sig.push_str(&format!(
+                    "{}:{}:{}:{}:{}:{}:{:?};",
+                    t.record.id.0,
+                    t.record.url,
+                    t.record.title,
+                    t.record.pinned,
+                    t.record.space_id.0,
+                    t.record.muted,
+                    t.record.state
+                ));
             }
             for d in &self.downloads {
                 sig.push_str(&format!("D{}:{}:{};", d.id, d.label, d.status));
             }
-            sig.push_str(&format!("|ext{}|strip={}|dark={}|icons={}|ctl={}",
-                self.extensions_list.len(), self.layout_strip, self.theme_dark,
-                self.settings.tab_icons, self.settings.controls));
+            sig.push_str(&format!(
+                "|ext{}|strip={}|dark={}|icons={}|ctl={}",
+                self.extensions_list.len(),
+                self.layout_strip,
+                self.theme_dark,
+                self.settings.tab_icons,
+                self.settings.controls
+            ));
             if *self.sync_signature.borrow() == sig {
                 return;
             }
@@ -790,18 +962,31 @@ impl App {
             let _ = sidebar.evaluate_script(&format!("renderSpaces([{}])", spaces.join(",")));
             let blocked = adblock::blocked_count();
             let extinfo = if self.extensions_list.is_empty() {
-                if blocked > 0 { format!("ads blocked {blocked}") } else { "no extensions".to_string() }
+                if blocked > 0 {
+                    format!("ads blocked {blocked}")
+                } else {
+                    "no extensions".to_string()
+                }
             } else if blocked > 0 {
-                format!("ext {} · ads blocked {}", self.extensions_list.len(), blocked)
+                format!(
+                    "ext {} · ads blocked {}",
+                    self.extensions_list.len(),
+                    blocked
+                )
             } else {
                 format!("ext {}", self.extensions_list.len())
             };
             let _ = sidebar.evaluate_script(&format!("setExtInfo({})", js_str(&extinfo)));
-            let mode_js = if self.sidebar_mode == SidebarMode::Icons { "icons" } else { "full" };
+            let mode_js = if self.sidebar_mode == SidebarMode::Icons {
+                "icons"
+            } else {
+                "full"
+            };
             let _ = sidebar.evaluate_script(&format!("setMode('{mode_js}')"));
             let theme_js = if self.theme_dark { "dark" } else { "light" };
             let _ = sidebar.evaluate_script(&format!("setTheme('{theme_js}')"));
-            let _ = sidebar.evaluate_script(&format!("setIconStyle('{}')", self.settings.tab_icons));
+            let _ =
+                sidebar.evaluate_script(&format!("setIconStyle('{}')", self.settings.tab_icons));
             let pinned: Vec<String> = self
                 .tabs
                 .iter()
@@ -842,7 +1027,8 @@ impl App {
             let _ = topbar.evaluate_script(&format!("setDlCount({})", self.downloads.len()));
             let theme_js2 = if self.theme_dark { "dark" } else { "light" };
             let _ = topbar.evaluate_script(&format!("setTheme('{theme_js2}')"));
-            let _ = topbar.evaluate_script(&format!("setWinControls('{}')", self.settings.controls));
+            let _ =
+                topbar.evaluate_script(&format!("setWinControls('{}')", self.settings.controls));
             let _ = topbar.evaluate_script(&format!("setStrip({})", self.layout_strip));
             if self.layout_strip {
                 let strip_tabs: Vec<String> = self
@@ -851,10 +1037,8 @@ impl App {
                     .filter(|t| t.record.space_id.0 == self.active_space)
                     .map(|t| self.tab_json(t))
                     .collect();
-                let _ = topbar.evaluate_script(&format!(
-                    "renderTabsTop([{}])",
-                    strip_tabs.join(",")
-                ));
+                let _ =
+                    topbar.evaluate_script(&format!("renderTabsTop([{}])", strip_tabs.join(",")));
             }
             let _ = topbar.evaluate_script(&format!("setExt({})", self.extensions_list.len()));
             if let Some(active) = self
@@ -877,17 +1061,34 @@ impl App {
         let tab_id = self.tabs[idx].record.id.0;
         let mut builder = WebViewBuilder::new()
             .with_bounds(self.main_bounds(size.width, size.height))
-            .with_navigation_handler({
-                let proxy = proxy.clone();
-                move |u: String| {
-                    let _ = proxy.send_event(UserEvent::NavigateMain(u));
-                    true
-                }
+            .with_navigation_handler(move |_u: String| {
+                // Deliberately do not sync the address bar from here: on
+                // Linux this fires for subframe navigations too (observed:
+                // Google Earth/gapi proxy iframes) and for provisional
+                // about:blank documents. The committed main-frame URI
+                // arrives via with_on_page_load_handler.
+                true
             })
             .with_document_title_changed_handler({
                 let proxy = proxy.clone();
                 move |title: String| {
                     let _ = proxy.send_event(UserEvent::PageTitle { tab_id, title });
+                }
+            })
+            .with_on_page_load_handler({
+                let proxy = proxy.clone();
+                move |event, url: String| {
+                    // Only the committed (Started) main-frame URI is
+                    // authoritative: it is the post-redirect address, and
+                    // navigation reports also carry intermediate
+                    // about:blank documents and subframe proxy URLs
+                    // (observed on YouTube/Google Earth). Finished must
+                    // not be used: it also fires for failed provisional
+                    // loads, where uri() still reports the previous
+                    // document and would clobber the LoadFailed address.
+                    if matches!(event, wry::PageLoadEvent::Started) {
+                        let _ = proxy.send_event(UserEvent::NavigateMain { tab_id, url });
+                    }
                 }
             })
             .with_new_window_req_handler({
@@ -940,7 +1141,8 @@ impl App {
                 let body = req.body().clone();
                 if let Some(n) = body.strip_prefix("adx:") {
                     if let Ok(count) = n.parse::<u64>() {
-                        adblock::BLOCKED_COUNT.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+                        adblock::BLOCKED_COUNT
+                            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
                     }
                 } else if let Some(url) = body.strip_prefix("retry:") {
                     let _ = ipc_proxy.send_event(UserEvent::RetryTab {
@@ -979,12 +1181,50 @@ impl App {
                 builder = builder.with_initialization_script(wrapped);
             }
         }
-        let view = extensions::apply_extension_config(builder).build_as_child(&window)?;
+        let view = window.build_view(extensions::apply_extension_config(builder))?;
         // Built-in adblock application (per-platform engine hooks).
         #[cfg(target_os = "linux")]
         adblock::apply_linux();
         #[cfg(target_os = "windows")]
         adblock::apply_windows(&view);
+        // Linux: native load-failure signals. WebKitGTK's built-in error
+        // pages do not reliably fire document-title-changed (so the
+        // PageTitle fallback below never sees them) and are unthemed
+        // white pages; intercept here and show Ruzt's own error page.
+        // Returning true marks the failure handled, suppressing the
+        // default WebKit error page.
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt as _;
+            use wry::WebViewExtUnix;
+            let raw = view.webview();
+            let tls_proxy = proxy.clone();
+            raw.connect_load_failed_with_tls_errors(move |_wv, uri, _cert, _flags| {
+                let _ = tls_proxy.send_event(UserEvent::LoadFailed {
+                    tab_id,
+                    tls: true,
+                    uri: uri.to_string(),
+                });
+                true
+            });
+            let fail_proxy = proxy.clone();
+            raw.connect_load_failed(move |_wv, _event, uri, error| {
+                // A cancelled load was superseded by a newer navigation;
+                // never replace the page the user actually asked for.
+                if matches!(
+                    error.kind::<webkit2gtk::NetworkError>(),
+                    Some(webkit2gtk::NetworkError::Cancelled)
+                ) {
+                    return false;
+                }
+                let _ = fail_proxy.send_event(UserEvent::LoadFailed {
+                    tab_id,
+                    tls: false,
+                    uri: uri.to_string(),
+                });
+                true
+            });
+        }
         let handle = RendererHandle(self.next_handle);
         self.next_handle += 1;
         let tab = &mut self.tabs[idx];
@@ -994,16 +1234,7 @@ impl App {
     }
 
     fn add_tab(&mut self, url: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
-        // Background the current tab (metadata stays; renderer stays alive
-        // until the memory manager reclaims it).
-        if let Some(active) = self.active_tab {
-            if let Some(t) = self.tabs.iter_mut().find(|t| t.record.id == active) {
-                let _ = t.record.transition_to(TabLifecycle::Background);
-                if let Some(v) = &t.view {
-                    hide_view_offscreen(v);
-                }
-            }
-        }
+        let previous = self.active_tab;
         let id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
         let start = url.as_deref().map(normalize).unwrap_or_else(home_url);
@@ -1021,10 +1252,28 @@ impl App {
         self.create_tab_view(idx, &start)?;
         self.tabs[idx].record.mark_active(now_s())?;
         self.tabs[idx].record.title = start.clone();
+        // Background the previous tab only once the new renderer exists,
+        // so a creation failure leaves the current page untouched.
+        // (Metadata stays; renderer stays alive until the memory manager
+        // reclaims it.)
+        if let Some(prev) = previous {
+            if let Some(t) = self.tabs.iter_mut().find(|t| t.record.id == prev) {
+                let _ = t.record.transition_to(TabLifecycle::Background);
+                if let Some(v) = &t.view {
+                    if let Some(window) = &self.window {
+                        hide_view_offscreen(window, v);
+                    }
+                }
+            }
+        }
         if let Some(v) = self.tabs[idx].view.as_ref() {
             let _ = v.set_visible(true);
         }
         self.active_tab = Some(id);
+        // Force GtkFixed allocation for the new view now: builder bounds
+        // alone do not allocate a mid-run child on Linux, so without this
+        // the previous tab's page stays on screen.
+        self.layout_all();
         self.sync_chrome();
         self.save_session_if_changed();
         Ok(())
@@ -1039,7 +1288,9 @@ impl App {
                 let _ = t.record.transition_to(TabLifecycle::Background);
                 if self.split_tab != Some(cur) {
                     if let Some(v) = &t.view {
-                        hide_view_offscreen(v);
+                        if let Some(window) = &self.window {
+                            hide_view_offscreen(window, v);
+                        }
                     }
                 }
             }
@@ -1074,11 +1325,16 @@ impl App {
             self.tabs.remove(pos); // drops the WebView -> renderer freed
         }
         if self.active_tab == Some(id) {
-            self.active_tab = self.tabs.last().map(|t| t.record.id);
-            if let Some(new_active) = self.active_tab {
-                let _ = self.switch_tab(new_active);
-                self.save_session_if_changed();
-                return;
+            // Do not pre-set active_tab: switch_tab early-returns when the
+            // target is already active, which would leave the new tab's
+            // view offscreen and the window showing nothing.
+            match self.tabs.last().map(|t| t.record.id) {
+                Some(new_active) => {
+                    let _ = self.switch_tab(new_active);
+                    self.save_session_if_changed();
+                    return;
+                }
+                None => self.active_tab = None,
             }
         }
         self.sync_chrome();
@@ -1170,16 +1426,25 @@ impl App {
         if let Some(st) = self.split_tab.take() {
             if let Some(t) = self.tabs.iter().find(|t| t.record.id == st) {
                 if let Some(v) = &t.view {
-                    hide_view_offscreen(v);
+                    if let Some(window) = &self.window {
+                        hide_view_offscreen(window, v);
+                    }
                 }
             }
             self.layout_all();
             self.sync_chrome();
+            eprintln!("[ruzt] split: off");
             return Ok(());
         }
-        let Some(orig) = self.active_tab else { return Ok(()) };
-        self.add_tab(None)?;
+        let Some(orig) = self.active_tab else {
+            return Ok(());
+        };
+        if let Err(e) = self.add_tab(None) {
+            eprintln!("[ruzt] split: failed to open pane: {e}");
+            return Err(e);
+        }
         let new_id = self.active_tab.expect("new split tab active");
+        eprintln!("[ruzt] split: pane {new_id:?} beside {orig:?}");
         self.split_tab = Some(new_id);
         // Restore original as the active (left) pane; the new tab becomes
         // the right pane in Background state but stays visible via layout.
@@ -1219,9 +1484,7 @@ impl App {
             return Ok(());
         }
         let window = self.window.as_ref().expect("window before peek");
-        let view = WebViewBuilder::new()
-            .with_url(&url)
-            .build_as_child(window)?;
+        let view = window.build_view(WebViewBuilder::new().with_url(&url))?;
         self.peek_view = Some(view);
         self.peek_tab = Some(TabId(tab_id));
         self.layout_all();
@@ -1230,7 +1493,9 @@ impl App {
 
     fn toggle_mute(&mut self, tab_id: u64) {
         let (muted, view_js) = {
-            let Some(t) = self.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) else { return };
+            let Some(t) = self.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) else {
+                return;
+            };
             t.record.muted = !t.record.muted;
             let m = t.record.muted;
             let js = format!(
@@ -1297,7 +1562,9 @@ impl App {
         if data.tabs.is_empty() {
             return; // never overwrite a good session with an empty startup state
         }
-        let Ok(text) = serde_json::to_string(&data) else { return };
+        let Ok(text) = serde_json::to_string(&data) else {
+            return;
+        };
         if text != self.last_session_json && session::save(&data).is_ok() {
             self.last_session_json = text;
         }
@@ -1306,7 +1573,9 @@ impl App {
     /// Restore tabs from the session file (lazy: only the active tab gets
     /// a renderer now). Returns true when a session was restored.
     fn restore_session_data(&mut self) -> bool {
-        let Some(data) = session::load() else { return false };
+        let Some(data) = session::load() else {
+            return false;
+        };
         if data.tabs.is_empty() {
             return false;
         }
@@ -1324,7 +1593,10 @@ impl App {
             );
             rec.title = st.title.clone();
             rec.pinned = st.pinned;
-            self.tabs.push(TabView { record: rec, view: None });
+            self.tabs.push(TabView {
+                record: rec,
+                view: None,
+            });
             if id.0 >= self.next_tab_id {
                 self.next_tab_id = id.0 + 1;
             }
@@ -1340,7 +1612,11 @@ impl App {
                 if self.create_tab_view(idx, &url).is_ok() {
                     let _ = self.tabs[idx].record.mark_active(now_s());
                     self.active_tab = Some(active);
-                    eprintln!("[ruzt] session restored: {} tabs ({} live)", self.tabs.len(), 1);
+                    eprintln!(
+                        "[ruzt] session restored: {} tabs ({} live)",
+                        self.tabs.len(),
+                        1
+                    );
                     return true;
                 }
             }
@@ -1475,7 +1751,33 @@ struct AppWithProxy {
     proxy: Option<EventLoopProxy<UserEvent>>,
     views_ready: bool,
     ready_deadline: Option<Instant>,
+    ready_retries: u8,
     relayouts: u32,
+    /// Keys currently held down, used to ignore duplicate key-press
+    /// deliveries (GTK delivers a press to both the window and the
+    /// focused web view on Linux) and X11 auto-repeat.
+    pressed_keys: std::collections::HashSet<KeyCode>,
+    /// When each accepted press started. Used with `tap_released_at` to
+    /// recognise GTK's duplicate press delivery: after a shortcut moves
+    /// focus to a new web view, the same physical press is delivered
+    /// again — after an almost-instant release. A genuine human repeat
+    /// holds the key measurably longer, so it is never suppressed.
+    press_started_at: std::collections::HashMap<KeyCode, Instant>,
+    /// Release time of the last near-instant tap (<40 ms hold) per key.
+    /// A re-press within 2500 ms of such a tap is the duplicate delivery
+    /// (focus-change replay can arrive seconds later on slow hosts).
+    /// Human repeats hold the key longer, so they never land here.
+    tap_released_at: std::collections::HashMap<KeyCode, Instant>,
+    /// Last accepted press per key. Handler execution time inflates the
+    /// apparent hold of the first delivery, so a duplicate arriving
+    /// right after the handler can look like a long hold; this short
+    /// press-to-press window catches that case.
+    last_accepted_at: std::collections::HashMap<KeyCode, Instant>,
+    /// Total key releases seen; paired with `last_accepted_counter` to
+    /// tell a stuck held-key (release lost when a shortcut moved focus)
+    /// apart from auto-repeat while a key is held.
+    key_release_counter: u64,
+    last_accepted_counter: std::collections::HashMap<KeyCode, u64>,
 }
 
 impl AppWithProxy {
@@ -1509,28 +1811,33 @@ impl AppWithProxy {
                 let _ = app.switch_tab(TabId(id));
             }
             UserEvent::CloseTab(id) => app.close_tab(TabId(id)),
-            UserEvent::NavigateMain(url) => {
-                let is_web = url.starts_with("http://") || url.starts_with("https://");
-                if let (Some(id), Some(t)) = (
-                    app.active_tab,
-                    app.tabs
-                        .iter_mut()
-                        .find(|t| Some(t.record.id) == app.active_tab),
-                ) {
-                    let _ = id;
-                    t.record.url = url.clone();
-                    if t.record.title.is_empty() || t.record.title.starts_with("http") {
-                        t.record.title = url.clone();
+            UserEvent::NavigateMain { tab_id, url } => {
+                // Ignore provisional blank reports (WebKitGTK emits an
+                // intermediate about:blank during redirected loads); they
+                // must never overwrite the real address or saved session.
+                // Updates are scoped to the reporting tab, not whichever
+                // tab happens to be active.
+                if !url.is_empty() && url != "about:blank" {
+                    if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
+                        t.record.url = url.clone();
+                        if t.record.title.is_empty() || t.record.title.starts_with("http") {
+                            t.record.title = url.clone();
+                        }
                     }
                 }
-                let _ = is_web; // title/TLS detection now via native handler
                 app.sync_chrome();
             }
             UserEvent::WelcomeDone(payload) => {
                 // Payload is wizard JSON {"start":..,"layout":..,"icons":..,"controls":..}
                 // (legacy plain start-page keys still accepted).
                 let parsed: Option<serde_json::Value> = serde_json::from_str(&payload).ok();
-                let get = |k: &str| parsed.as_ref().and_then(|v| v.get(k)).and_then(|x| x.as_str()).map(|x| x.to_string());
+                let get = |k: &str| {
+                    parsed
+                        .as_ref()
+                        .and_then(|v| v.get(k))
+                        .and_then(|x| x.as_str())
+                        .map(|x| x.to_string())
+                };
                 let start_key = get("start").unwrap_or_else(|| payload.clone());
                 let layout = get("layout").unwrap_or_else(|| "sidebar".to_string());
                 let icons = get("icons").unwrap_or_else(|| "letters".to_string());
@@ -1552,7 +1859,10 @@ impl AppWithProxy {
                     _ => start_url_for(&app.settings.start_page),
                 };
                 let _ = std::fs::write(&marker, format!("{start_key}\n{start_url}\n"));
-                eprintln!("[ruzt] welcome done: start={start_url} layout={layout} marker={}", marker.display());
+                eprintln!(
+                    "[ruzt] welcome done: start={start_url} layout={layout} marker={}",
+                    marker.display()
+                );
                 if let Some(id) = app.active_tab {
                     if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id == id) {
                         t.record.url = start_url.to_string();
@@ -1593,7 +1903,49 @@ impl AppWithProxy {
                     }
                 } else if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
                     t.record.title = title;
+                    // Title changes accompany SPA route changes, which
+                    // produce no load events; re-sync the committed URL.
+                    // Skip for our own error pages: their URI is still
+                    // about:blank/previous-document here, and LoadFailed
+                    // already recorded the attempted address.
+                    if !t.record.title.contains("connection error") {
+                        if let Some(v) = &t.view {
+                            if let Ok(cur) = v.url() {
+                                if !cur.is_empty() && cur != "about:blank" {
+                                    t.record.url = cur;
+                                }
+                            }
+                        }
+                    }
                     app.sync_chrome();
+                }
+            }
+            UserEvent::LoadFailed { tab_id, tls, uri } => {
+                if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
+                    let url = if uri.is_empty() {
+                        t.record.url.clone()
+                    } else {
+                        uri.clone()
+                    };
+                    // Skip if this tab already shows our error page for the
+                    // same address (a TLS failure may report through more
+                    // than one signal on some WebKit versions).
+                    let already =
+                        t.record.url == url && t.record.title.contains("connection error");
+                    if !already {
+                        // Failed loads never reach on_page_load, so record
+                        // the attempted address here (address bar + session).
+                        t.record.url = url.clone();
+                        if let Some(v) = &t.view {
+                            let html = if tls {
+                                error_html_for(&url)
+                            } else {
+                                error_html_generic(&url)
+                            };
+                            let _ = v.load_html(&html);
+                        }
+                        eprintln!("[ruzt] load failed tab={tab_id} tls={tls} url={url}");
+                    }
                 }
             }
             UserEvent::ExtMessage { tab_id, body } => {
@@ -1612,10 +1964,11 @@ impl AppWithProxy {
                     w.set_maximized(!now_max);
                 }
             }
-            UserEvent::DragWindow => {
+            UserEvent::DragWindow =>
+            {
                 #[cfg(not(target_os = "macos"))]
                 if let Some(w) = &app.window {
-                    let _ = w.drag_window();
+                    w.drag_window();
                 }
             }
             UserEvent::MakeDefault => {
@@ -1783,9 +2136,9 @@ impl AppWithProxy {
 }
 
 impl AppWithProxy {
-    /// Create sidebar/topbar/tab webviews. Called on the first Resized
-    /// event (window mapped): creating GtkSocket plugs before the X11
-    /// window is mapped leaves them at 200x200 black boxes.
+    /// Create sidebar/topbar/tab webviews once GTK has allocated the
+    /// window content. Creating WebKit views into a 1x1 GtkFixed wedges
+    /// the whole layout at 1x1, so `maybe_init_views` waits for that.
     fn init_views(&mut self) {
         let Some(window) = self.app.window.as_ref() else {
             return;
@@ -1795,7 +2148,7 @@ impl AppWithProxy {
         self.app.proxy = Some(proxy.clone());
         // Sidebar view (Arc-style, left, full height).
         let sidebar_proxy = proxy.clone();
-        let sidebar = WebViewBuilder::new()
+        let sidebar_builder = WebViewBuilder::new()
             .with_bounds(Rect {
                 position: LogicalPosition::new(0.0, 0.0).into(),
                 size: LogicalSize::new(SIDEBAR_W, size.height).into(),
@@ -1805,8 +2158,8 @@ impl AppWithProxy {
                 if let Some(ev) = chrome_ipc_event(req.body()) {
                     let _ = sidebar_proxy.send_event(ev);
                 }
-            })
-            .build_as_child(&window);
+            });
+        let sidebar = window.build_view(sidebar_builder);
         match sidebar {
             Ok(c) => self.app.chrome = Some(c),
             Err(e) => eprintln!("failed to create sidebar view: {e}"),
@@ -1814,7 +2167,7 @@ impl AppWithProxy {
 
         // Topbar view (address pill over the content column).
         let topbar_proxy = proxy.clone();
-        let topbar = WebViewBuilder::new()
+        let topbar_builder = WebViewBuilder::new()
             .with_bounds(Rect {
                 position: LogicalPosition::new(SIDEBAR_W, 0.0).into(),
                 size: LogicalSize::new((size.width - SIDEBAR_W).max(1.0), TOPBAR_H).into(),
@@ -1824,8 +2177,8 @@ impl AppWithProxy {
                 if let Some(ev) = chrome_ipc_event(req.body()) {
                     let _ = topbar_proxy.send_event(ev);
                 }
-            })
-            .build_as_child(&window);
+            });
+        let topbar = window.build_view(topbar_builder);
         match topbar {
             Ok(c) => self.app.topbar = Some(c),
             Err(e) => eprintln!("failed to create topbar view: {e}"),
@@ -1847,6 +2200,7 @@ impl AppWithProxy {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 impl ApplicationHandler<UserEvent> for AppWithProxy {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         // Proxy was created before run_app() in main() (winit's
@@ -1854,10 +2208,10 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
         let proxy = self.proxy.clone().expect("proxy created in main()");
         self.app.proxy = Some(proxy.clone());
         // Safety net: if no Resized event arrives promptly, initialize
-        // views anyway (see about_to_wait) so the window is never empty.
+        // views anyway (see tick) so the window is never empty.
         self.ready_deadline = Some(Instant::now() + std::time::Duration::from_millis(700));
         // Wake the loop at the deadline even if no native event arrives
-        // (about_to_wait alone never runs while the loop is asleep).
+        // (the wait loop alone never runs while it is asleep).
         if let Some(wake_proxy) = self.proxy.clone() {
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(750));
@@ -1878,16 +2232,8 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
                 return;
             }
         };
-        #[cfg(target_os = "linux")]
-        {
-            use raw_window_handle::HasWindowHandle;
-            match window.window_handle() {
-                Ok(h) => eprintln!("[ruzt] native window handle: {:?}", h.as_raw()),
-                Err(e) => eprintln!("[ruzt] window_handle() error: {e:?}"),
-            }
-        }
 
-        self.app.window = Some(window);
+        self.app.window = Some(PlatformWindow::new(window));
         self.app.budget = Some(MemoryBudget::for_system(
             total_ram_mib(),
             PerformanceMode::Balanced,
@@ -1903,19 +2249,17 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(true) => {
+            WindowEvent::Focused(true) | WindowEvent::Resized(_) => {
                 self.app.layout_all();
-                if !self.views_ready {
-                    self.views_ready = true;
-                    self.init_views();
-                }
+                self.maybe_init_views();
             }
-            WindowEvent::Resized(_) => {
-                self.app.layout_all();
-                if !self.views_ready {
-                    self.views_ready = true;
-                    self.init_views();
-                }
+            WindowEvent::Focused(false) => {
+                self.pressed_keys.clear();
+                self.press_started_at.clear();
+                self.tap_released_at.clear();
+                self.last_accepted_at.clear();
+                self.key_release_counter = 0;
+                self.last_accepted_counter.clear();
             }
             WindowEvent::ModifiersChanged(m) => self.app.modifiers = m.state(),
             WindowEvent::KeyboardInput {
@@ -1926,51 +2270,139 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
                         ..
                     },
                 ..
-            } => {
-                use winit::event::ElementState;
-                if state != ElementState::Pressed {
-                    return;
+            } => match state {
+                ElementState::Pressed => self.key_pressed(code),
+                ElementState::Released => self.key_released(code),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        self.tick();
+    }
+}
+
+impl AppWithProxy {
+    /// Create the chrome views only once GTK has allocated the container.
+    /// On X11/Wayland the first `Resized` event arrives before GtkFixed has
+    /// a real size; creating WebKit views into a 1x1 fixed wedges the whole
+    /// layout at 1x1, so wait for the allocation instead.
+    fn maybe_init_views(&mut self) {
+        if self.views_ready {
+            return;
+        }
+        let ready = self
+            .app
+            .window
+            .as_ref()
+            .map(|w| w.content_ready())
+            .unwrap_or(false);
+        if ready {
+            self.views_ready = true;
+            self.init_views();
+        }
+    }
+
+    /// Apply a key press once. GTK can deliver the same X event to the
+    /// window twice (window and focused view propagation); auto-repeat
+    /// also arrives as press events without a release. Tracking held keys
+    /// keeps shortcuts to one action per physical press.
+    fn key_pressed(&mut self, code: KeyCode) {
+        let now = Instant::now();
+        if !self.pressed_keys.insert(code) {
+            // Already held: duplicate delivery, auto-repeat, or a release
+            // lost when an earlier shortcut moved focus to a new web
+            // view. Recover only when the last accept is old and other
+            // keys have cycled since — auto-repeat while holding this
+            // key satisfies neither.
+            let recover = self
+                .last_accepted_at
+                .get(&code)
+                .map(|t| now.duration_since(*t) > std::time::Duration::from_millis(4000))
+                .unwrap_or(false)
+                && self
+                    .last_accepted_counter
+                    .get(&code)
+                    .map(|c| self.key_release_counter.saturating_sub(*c) >= 2)
+                    .unwrap_or(false);
+            if !recover {
+                return;
+            }
+        }
+        let duplicate = self
+            .tap_released_at
+            .get(&code)
+            .map(|t| now.duration_since(*t) < std::time::Duration::from_millis(2500))
+            .unwrap_or(false)
+            || self
+                .last_accepted_at
+                .get(&code)
+                .map(|t| now.duration_since(*t) < std::time::Duration::from_millis(250))
+                .unwrap_or(false);
+        if !duplicate {
+            self.press_started_at.insert(code, now);
+            self.last_accepted_at.insert(code, now);
+            self.last_accepted_counter
+                .insert(code, self.key_release_counter);
+            self.shortcut(code);
+        }
+    }
+
+    fn key_released(&mut self, code: KeyCode) {
+        self.key_release_counter = self.key_release_counter.wrapping_add(1);
+        self.pressed_keys.remove(&code);
+        if let Some(start) = self.press_started_at.remove(&code) {
+            let now = Instant::now();
+            if now.duration_since(start) < std::time::Duration::from_millis(40) {
+                self.tap_released_at.insert(code, now);
+            } else {
+                self.tap_released_at.remove(&code);
+            }
+        }
+    }
+
+    /// Keyboard shortcuts shared by both event-loop backends.
+    fn shortcut(&mut self, code: KeyCode) {
+        if code == KeyCode::Escape {
+            self.app.close_peek();
+            return;
+        }
+        let ctrl_or_cmd = self.app.modifiers.control_key() || self.app.modifiers.super_key();
+        if !ctrl_or_cmd {
+            return;
+        }
+        match code {
+            KeyCode::KeyL => {
+                if let Some(c) = &self.app.topbar {
+                    let _ = c.evaluate_script("focusAddress()");
                 }
-                if code == KeyCode::Escape {
-                    self.app.close_peek();
-                    return;
-                }
-                let ctrl_or_cmd =
-                    self.app.modifiers.control_key() || self.app.modifiers.super_key();
-                if ctrl_or_cmd {
-                    match code {
-                        KeyCode::KeyL => {
-                            if let Some(c) = &self.app.topbar {
-                                let _ = c.evaluate_script("focusAddress()");
-                            }
-                        }
-                        KeyCode::Digit1 => self.handle(UserEvent::SwitchTabIndex(0)),
-                        KeyCode::Digit2 => self.handle(UserEvent::SwitchTabIndex(1)),
-                        KeyCode::Digit3 => self.handle(UserEvent::SwitchTabIndex(2)),
-                        KeyCode::Digit4 => self.handle(UserEvent::SwitchTabIndex(3)),
-                        KeyCode::Digit5 => self.handle(UserEvent::SwitchTabIndex(4)),
-                        KeyCode::Digit6 => self.handle(UserEvent::SwitchTabIndex(5)),
-                        KeyCode::Digit7 => self.handle(UserEvent::SwitchTabIndex(6)),
-                        KeyCode::Digit8 => self.handle(UserEvent::SwitchTabIndex(7)),
-                        KeyCode::Digit9 => self.handle(UserEvent::SwitchTabIndex(8)),
-                        KeyCode::Backslash => self.handle(UserEvent::ToggleSplit),
-                        KeyCode::KeyB => self.handle(UserEvent::ToggleSidebar),
-                        KeyCode::KeyR => self.handle(UserEvent::Reload),
-                        KeyCode::KeyT => self.handle(UserEvent::NewTab(None)),
-                        KeyCode::KeyW => {
-                            if let Some(id) = self.app.active_tab {
-                                self.handle(UserEvent::CloseTab(id.0));
-                            }
-                        }
-                        _ => {}
-                    }
+            }
+            KeyCode::Digit1 => self.handle(UserEvent::SwitchTabIndex(0)),
+            KeyCode::Digit2 => self.handle(UserEvent::SwitchTabIndex(1)),
+            KeyCode::Digit3 => self.handle(UserEvent::SwitchTabIndex(2)),
+            KeyCode::Digit4 => self.handle(UserEvent::SwitchTabIndex(3)),
+            KeyCode::Digit5 => self.handle(UserEvent::SwitchTabIndex(4)),
+            KeyCode::Digit6 => self.handle(UserEvent::SwitchTabIndex(5)),
+            KeyCode::Digit7 => self.handle(UserEvent::SwitchTabIndex(6)),
+            KeyCode::Digit8 => self.handle(UserEvent::SwitchTabIndex(7)),
+            KeyCode::Digit9 => self.handle(UserEvent::SwitchTabIndex(8)),
+            KeyCode::Backslash => self.handle(UserEvent::ToggleSplit),
+            KeyCode::KeyB => self.handle(UserEvent::ToggleSidebar),
+            KeyCode::KeyR => self.handle(UserEvent::Reload),
+            KeyCode::KeyT => self.handle(UserEvent::NewTab(None)),
+            KeyCode::KeyW => {
+                if let Some(id) = self.app.active_tab {
+                    self.handle(UserEvent::CloseTab(id.0));
                 }
             }
             _ => {}
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    /// Periodic work shared by both event-loop backends.
+    fn tick(&mut self) {
         // Sidebar slide animation: step toward target width; keep the
         // loop waking briefly so the animation actually plays.
         if self.views_ready && self.app.step_sidebar_animation() {
@@ -1978,18 +2410,25 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
                 let _ = proxy.send_event(UserEvent::Wakeup);
             }
         }
-        if !self.views_ready
-            && self
+        if !self.views_ready {
+            self.maybe_init_views();
+            let deadline_passed = self
                 .ready_deadline
                 .map(|t| Instant::now() >= t)
-                .unwrap_or(false)
-        {
-            self.views_ready = true;
-            self.init_views();
+                .unwrap_or(false);
+            if !self.views_ready && deadline_passed && self.ready_retries < 30 {
+                self.ready_retries += 1;
+                if let Some(proxy) = self.proxy.clone() {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        let _ = proxy.send_event(UserEvent::Wakeup);
+                    });
+                }
+            }
         }
-        // Re-apply bounds a few times early on (spread over ~2s):
-        // GtkSocket plugs embed asynchronously and an early size can
-        // otherwise stick at 200x200.
+        // Re-apply bounds a few times early on (spread over ~2s) so a
+        // late GTK/WebKit allocation cannot leave a view at its default
+        // 1x1 or an intermediate size.
         if self.views_ready && self.relayouts < 3 {
             let due = self
                 .app
@@ -2002,10 +2441,20 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
                 self.app.layout_all();
             }
         }
-        #[cfg(target_os = "linux")]
-        {
-            while gtk::events_pending() {
-                gtk::main_iteration_do(false);
+        // Follow live desktop light/dark switches (portal/gsettings may
+        // change while Ruzt is running).
+        let theme_due = self
+            .app
+            .last_theme_check
+            .map(|t| t.elapsed().as_secs() >= 10)
+            .unwrap_or(true);
+        if theme_due {
+            self.app.last_theme_check = Some(Instant::now());
+            let dark = system_prefers_dark();
+            if dark != self.app.theme_dark {
+                self.app.theme_dark = dark;
+                self.app.apply_system_appearance();
+                self.app.sync_chrome();
             }
         }
         let due = self
@@ -2020,86 +2469,110 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn run_linux(
+    event_loop: tao::event_loop::EventLoop<UserEvent>,
+    mut state: AppWithProxy,
+    window: PlatformWindow,
+) -> ! {
+    state.app.window = Some(window);
+    state.app.budget = Some(MemoryBudget::for_system(
+        total_ram_mib(),
+        PerformanceMode::Balanced,
+    ));
+    state.app.next_tab_id = 1;
+    state.app.next_handle = 1;
+    state.ready_deadline = Some(Instant::now() + std::time::Duration::from_millis(700));
+    if let Some(wake_proxy) = state.proxy.clone() {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(750));
+            let _ = wake_proxy.send_event(UserEvent::Wakeup);
+        });
+    }
+    event_loop.run(move |event, _event_loop, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent { event, .. } => match event {
+                WindowEvent::CloseRequested => *control_flow = ControlFlow::Exit,
+                WindowEvent::Focused(true) | WindowEvent::Resized(_) => {
+                    state.app.layout_all();
+                    state.maybe_init_views();
+                }
+                WindowEvent::Focused(false) => {
+                    state.pressed_keys.clear();
+                    state.press_started_at.clear();
+                    state.tap_released_at.clear();
+                    state.last_accepted_at.clear();
+                    state.key_release_counter = 0;
+                    state.last_accepted_counter.clear();
+                }
+                WindowEvent::ModifiersChanged(m) => state.app.modifiers = m,
+                WindowEvent::KeyboardInput { event, .. } => match event.state {
+                    ElementState::Pressed => state.key_pressed(event.physical_key),
+                    ElementState::Released => state.key_released(event.physical_key),
+                    _ => {}
+                },
+                _ => {}
+            },
+            Event::UserEvent(ev) => state.handle(ev),
+            Event::MainEventsCleared => state.tick(),
+            _ => {}
+        }
+    })
+}
+
 // `App` needs to hand its proxy to create_tab_view without a field on the
 // public struct literal dance; store it in a thread-local-free way via a
 // small extension: we add the field through a wrapper below.
-impl App {}
+impl App {
+    /// Keep native widgets and WebKit content in the same appearance as
+    /// the Ruzt chrome (WebKitGTK derives prefers-color-scheme from GTK).
+    fn apply_system_appearance(&self) {
+        #[cfg(target_os = "linux")]
+        apply_gtk_dark_preference(self.theme_dark);
+    }
+}
 
-/// Linux: make sure an X11 display is reachable before GTK/winit start.
-/// wry's Linux backend needs an Xlib window. On Wayland sessions that
-/// normally comes from the session's Xwayland (DISPLAY=:0). If DISPLAY is
-/// unset/stale (e.g. pure-Wayland session without a running Xwayland),
-/// spawn `Xwayland :N` ourselves (it is a Wayland client, so this works
-/// under GNOME/KDE/sway with Xwayland installed) and point DISPLAY at it.
-/// If that also fails, callers surface a clear FATAL message instead of
-/// a blank window or a panic deep inside wry.
 #[cfg(target_os = "linux")]
-fn ensure_x11_display() {
-    fn socket_exists(display: &str) -> bool {
-        let Some(tail) = display.rsplit(':').next() else {
-            return false;
-        };
-        let n = tail.split('.').next().unwrap_or("");
-        !n.is_empty() && std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+fn apply_gtk_dark_preference(dark: bool) {
+    use gtk::prelude::*;
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(dark);
     }
-    if let Ok(d) = std::env::var("DISPLAY") {
-        if socket_exists(&d) {
-            return;
-        }
-        eprintln!("[ruzt] DISPLAY={d} tidak aktif; mencoba menjalankan Xwayland…");
+}
+
+/// Ask the freedesktop portal for `org.freedesktop.appearance color-scheme`.
+/// Returns None when the portal (or gdbus) is unavailable, so callers can
+/// fall back to desktop-specific settings.
+#[cfg(target_os = "linux")]
+fn portal_prefers_dark() -> Option<bool> {
+    let out = std::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.portal.Desktop",
+            "--object-path",
+            "/org/freedesktop/portal/desktop",
+            "--method",
+            "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
     }
-    if std::env::var("WAYLAND_DISPLAY").is_err() {
-        eprintln!("[ruzt] WAYLAND_DISPLAY tidak ada; tidak bisa menjalankan Xwayland.");
-        return;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // 1 = prefer dark, 2 = prefer light, 0 = no preference.
+    if text.contains("uint32 1") {
+        Some(true)
+    } else if text.contains("uint32 2") {
+        Some(false)
+    } else {
+        None
     }
-    let Some(xw) = find_in_path("Xwayland") else {
-        eprintln!("[ruzt] binary Xwayland tidak ditemukan di PATH; instal paket xwayland untuk sesi Wayland.");
-        return;
-    };
-    let mut failures = 0u32;
-    for n in 99..120u32 {
-        let name = n.to_string();
-        if socket_exists(&format!(":{name}")) {
-            continue;
-        }
-        let spawned = std::process::Command::new(&xw)
-            .arg(format!(":{name}"))
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        let mut child = match spawned {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let mut ready = false;
-        for _ in 0..30 {
-            if socket_exists(&format!(":{name}")) {
-                ready = true;
-                break;
-            }
-            match child.try_wait() {
-                Ok(Some(_)) => break, // exited early (e.g. cannot connect)
-                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
-                Err(_) => break,
-            }
-        }
-        if ready {
-            std::env::set_var("DISPLAY", format!(":{name}"));
-            eprintln!("[ruzt] Xwayland berjalan di :{name}");
-            // Intentionally leaked: must outlive startup for the whole
-            // session. When Ruzt exits, Xwayland loses its client and
-            // terminates by itself on normal setups.
-            Box::leak(Box::new(child));
-            return;
-        }
-        let _ = child.kill();
-        failures += 1;
-        if failures >= 3 {
-            break;
-        }
-    }
-    eprintln!("[ruzt] gagal menjalankan Xwayland (perlu X11/Xwayland aktif untuk Linux saat ini)");
 }
 
 #[cfg(target_os = "linux")]
@@ -2114,53 +2587,86 @@ fn find_in_path(prog: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Linux: a real GTK window with every WebKit view in one `GtkFixed`.
+/// GTK negotiates Wayland or X11 by itself, so no Xwayland or
+/// `GDK_BACKEND=x11` is forced.
+#[cfg(target_os = "linux")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "linux")]
-    {
-        use gtk::prelude::DisplayExtManual;
-        ensure_x11_display();
-        // wry's Linux backend parents WebViews into an X11 window. On GNOME
-        // Wayland sessions GTK would otherwise pick the Wayland backend and
-        // wry would panic downcasting the display. Force X11 (Xwayland)
-        // before GTK reads the environment — this is what made the app
-        // "not open" when launched without GDK_BACKEND preset.
-        std::env::set_var("GDK_BACKEND", "x11");
-        if let Err(e) = gtk::init() {
-            fatal_exit(&format!("GTK initialization failed ({e}). Ruzt on Linux currently requires X11/Xwayland (WebKitGTK 4.1 via wry)."));
-        }
-        startup_log("starting (linux)");
-        let backend = gtk::gdk::Display::default().map(|d| format!("{:?}", d.backend()));
-        eprintln!("[ruzt] GTK backend: {backend:?}");
-        winit::platform::x11::register_xlib_error_hook(Box::new(|_display, error| {
-            let error = error as *mut x11_dl::xlib::XErrorEvent;
-            // 170 = BadWindow, 168/169 = GLXBadDrawable/GLXBadContext:
-            // all can occur transiently while views are created/destroyed
-            // under Xwayland; ignoring them prevents winit focus panics.
-            matches!(unsafe { (*error).error_code }, 168..=170)
-        }));
+    if let Err(e) = gtk::init() {
+        fatal_exit(&format!(
+            "GTK initialization failed ({e}). Ruzt needs GTK 3 and WebKitGTK 4.1."
+        ));
     }
-
-    // wry's Linux backend parents WebViews into an X11 window, so on Linux
-    // we ask winit for its X11 backend explicitly (WINIT_UNIX_BACKEND is
-    // not honoured by winit 0.30). If X11 is unavailable (pure Wayland),
-    // fall back to the default backend; webview creation will then fail
-    // with a clear log line — the WebKitGTK 6.0 adapter is a later phase.
-    #[cfg(target_os = "linux")]
-    let event_loop = {
-        use winit::platform::x11::EventLoopBuilderExtX11;
-        let mut builder = winit::event_loop::EventLoop::<UserEvent>::with_user_event();
-        builder.with_x11();
-        match builder.build() {
-            Ok(el) => el,
-            Err(e) => {
-                // No X11/Xwayland: continuing on Wayland would panic inside
-                // wry (it requires an Xlib window handle on Linux). Fail
-                // fast with an actionable message instead of a blank window.
-                fatal_exit(&format!("X11 event loop unavailable ({e:?}). Ruzt on Linux currently requires X11 or Xwayland; the Wayland-native WebKitGTK 6.0 adapter is tracked in MASTER_PROMPT §5.3."));
-            }
-        }
+    startup_log("starting (linux, gtk)");
+    if let Some(display) = gtk::gdk::Display::default() {
+        eprintln!("[ruzt] GTK backend: {:?}", display.backend());
+    }
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    adblock::init();
+    let extensions_list = extensions::init_extensions();
+    let settings = load_settings();
+    let layout_strip_init = settings.layout == "tabstrip";
+    let theme_dark_init = system_prefers_dark();
+    apply_gtk_dark_preference(theme_dark_init);
+    let win = match WindowBuilder::new()
+        .with_title("Ruzt Browser")
+        .with_inner_size(LogicalSize::new(1280.0, 800.0))
+        .with_decorations(settings.controls == "native")
+        .with_window_icon(window_icon())
+        .build(&event_loop)
+    {
+        Ok(w) => w,
+        Err(e) => fatal_exit(&format!("failed to create window: {e}")),
     };
-    #[cfg(not(target_os = "linux"))]
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+    let fixed = gtk::Fixed::new();
+    let Some(vbox) = win.default_vbox() else {
+        fatal_exit("GTK window has no default vbox; cannot host the browser views.");
+    };
+    vbox.pack_start(&fixed, true, true, 0);
+    fixed.show_all();
+    // tao shows the window (and its still-empty vbox) before we add the
+    // GtkFixed. GTK3 keeps the empty box at 1x1 unless it is shown/queued
+    // again, which would leave the whole chrome laid out in a 1x1
+    // container. Show the tree once more and force a resize pass.
+    fixed.set_hexpand(true);
+    fixed.set_vexpand(true);
+    vbox.show_all();
+    vbox.queue_resize();
+    win.gtk_window().queue_resize();
+    let window = PlatformWindow::new(win, fixed);
+    let handler = AppWithProxy {
+        app: App {
+            proxy: Some(proxy.clone()),
+            settings,
+            layout_strip: layout_strip_init,
+            theme_dark: theme_dark_init,
+            sidebar_mode: SidebarMode::Full,
+            sidebar_anim_width: SIDEBAR_W,
+            spaces: default_spaces(),
+            active_space: 1,
+            extensions_list,
+            ..App::default()
+        },
+        proxy: Some(proxy),
+        views_ready: false,
+        ready_deadline: None,
+        ready_retries: 0,
+        relayouts: 0,
+        pressed_keys: std::collections::HashSet::new(),
+        press_started_at: std::collections::HashMap::new(),
+        tap_released_at: std::collections::HashMap::new(),
+        last_accepted_at: std::collections::HashMap::new(),
+        key_release_counter: 0,
+        last_accepted_counter: std::collections::HashMap::new(),
+    };
+    run_linux(event_loop, handler, window)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = winit::event_loop::EventLoop::<UserEvent>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     adblock::init();
@@ -2184,8 +2690,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         proxy: Some(proxy),
         views_ready: false,
         ready_deadline: None,
+        ready_retries: 0,
         relayouts: 0,
+        pressed_keys: std::collections::HashSet::new(),
+        press_started_at: std::collections::HashMap::new(),
+        tap_released_at: std::collections::HashMap::new(),
+        last_accepted_at: std::collections::HashMap::new(),
+        key_release_counter: 0,
+        last_accepted_counter: std::collections::HashMap::new(),
     };
     event_loop.run_app(&mut handler)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_page_escapes_hostile_url() {
+        let html = error_html_for("https://exa<mple.test/\"><script>alert(1)</script>");
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains("&quot;"));
+    }
+
+    #[test]
+    fn error_page_offers_http_only_for_https() {
+        let secure = error_html_for("https://example.com/path");
+        assert!(secure.contains("data-http=\"http://example.com/path\""));
+        let plain = error_html_for("http://example.com/");
+        assert!(plain.contains("data-http=\"\""));
+    }
+
+    #[test]
+    fn error_page_host_has_no_scheme() {
+        let html = error_html_for("https://example.com/a/b");
+        assert!(html.contains("<code>example.com</code>"));
+    }
 }

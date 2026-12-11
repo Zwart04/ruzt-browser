@@ -113,7 +113,13 @@ impl RuleSet {
 
 pub fn host_of_url(url: &str) -> Option<String> {
     let rest = url.split("://").nth(1)?;
-    let host = rest.split('/').next()?.split(':').next()?.split('?').next()?;
+    let host = rest
+        .split('/')
+        .next()?
+        .split(':')
+        .next()?
+        .split('?')
+        .next()?;
     if host.is_empty() {
         None
     } else {
@@ -131,10 +137,7 @@ pub fn parse_list(text: &str, into: &mut RuleSet) {
         }
         if let Some(host) = line.strip_prefix("||") {
             let host = host.split('^').next().unwrap_or(host).trim_matches('/');
-            if !host.is_empty()
-                && !host.contains('*')
-                && !host.contains('/')
-                && !host.contains(' ')
+            if !host.is_empty() && !host.contains('*') && !host.contains('/') && !host.contains(' ')
             {
                 into.hosts.insert(host.to_lowercase());
             }
@@ -174,7 +177,29 @@ fn valid_selector(sel: &str) -> bool {
         && sel.len() <= 200
         && sel.chars().all(|c| {
             c.is_ascii_alphanumeric()
-                || matches!(c, '-' | '_' | '#' | '.' | ':' | '[' | ']' | '=' | '"' | '\'' | '^' | '$' | '*' | '~' | '|' | '>' | '+' | ' ' | '(' | ')' | ',')
+                || matches!(
+                    c,
+                    '-' | '_'
+                        | '#'
+                        | '.'
+                        | ':'
+                        | '['
+                        | ']'
+                        | '='
+                        | '"'
+                        | '\''
+                        | '^'
+                        | '$'
+                        | '*'
+                        | '~'
+                        | '|'
+                        | '>'
+                        | '+'
+                        | ' '
+                        | '('
+                        | ')'
+                        | ','
+                )
         })
 }
 
@@ -265,7 +290,10 @@ pub fn init() {
     if let Some((cached, fetched_at)) = load_cache() {
         initial = cached;
         stale = now_epoch().saturating_sub(fetched_at) > 7 * 24 * 3600;
-        eprintln!("[ruzt] adblock: loaded {} cached hosts (stale={stale})", initial.hosts.len());
+        eprintln!(
+            "[ruzt] adblock: loaded {} cached hosts (stale={stale})",
+            initial.hosts.len()
+        );
     }
     let cell = RULES.get_or_init(|| RwLock::new(Arc::new(RuleSet::seed())));
     if let Ok(mut guard) = cell.write() {
@@ -282,7 +310,10 @@ pub fn init() {
             for url in LIST_URLS {
                 match agent
                     .get(url)
-                    .header("User-Agent", "RuztBrowser/0.1 (+https://github.com/Zwart04/ruzt-browser)")
+                    .header(
+                        "User-Agent",
+                        "RuztBrowser/0.1 (+https://github.com/Zwart04/ruzt-browser)",
+                    )
                     .call()
                 {
                     Ok(resp) => {
@@ -351,17 +382,16 @@ pub fn apply_linux() {
 
 #[cfg(target_os = "windows")]
 pub fn apply_windows(webview: &wry::WebView) {
-    use wry::WebViewExtWindows;
     use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
     use webview2_com::{take_pwstr, WebResourceRequestedEventHandler};
     use windows::core::{HSTRING, PWSTR};
+    use wry::WebViewExtWindows;
 
     let core = webview.webview();
     let filter = HSTRING::from("http*://*/*");
     if let Err(e) = unsafe {
         core.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
-    }
-    {
+    } {
         eprintln!("[ruzt] adblock: AddWebResourceRequestedFilter failed: {e:?}");
         return;
     }
@@ -376,16 +406,14 @@ pub fn apply_windows(webview: &wry::WebView) {
         if rules.should_block_url(&uri_str) {
             BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
             // Block by answering with an empty 204 response ourselves.
-            let Some(stream) =
-                (unsafe { windows::Win32::UI::Shell::SHCreateMemStream(None) })
+            let Some(stream) = (unsafe { windows::Win32::UI::Shell::SHCreateMemStream(None) })
             else {
                 return Ok(());
             };
             let reason = HSTRING::from("No Content");
             let headers = HSTRING::from("");
-            let response = unsafe {
-                env.CreateWebResourceResponse(&stream, 204, &reason, &headers)?
-            };
+            let response =
+                unsafe { env.CreateWebResourceResponse(&stream, 204, &reason, &headers)? };
             unsafe { args.SetResponse(Some(&response))? };
         }
         Ok(())

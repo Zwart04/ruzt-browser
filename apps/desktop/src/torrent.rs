@@ -14,9 +14,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use librqbit::{AddTorrent, Session};
-use winit::event_loop::EventLoopProxy;
 
-use crate::UserEvent;
+use crate::{EventLoopProxy, UserEvent};
 
 pub enum TorrentCmd {
     AddMagnet { id: u64, magnet: String },

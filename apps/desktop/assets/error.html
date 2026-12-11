@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__HOST__ — connection error</title>
 <style>
+  :root { color-scheme: light dark; }
   body { margin:0; background:#ffffff; color:#111114;
     font:16px/1.55 -apple-system,system-ui,"Segoe UI",sans-serif; }
   .wrap { max-width:560px; margin:0 auto; padding:72px 24px; text-align:left; }
@@ -15,27 +16,38 @@
   #retry:hover { background:#000; }
   #http { background:#f4f4f6; color:#111114; border:1px solid #e4e4e8; }
   #http:hover { background:#ececf0; }
-  .fine { color:#82828b; font-size:13px; margin-top:26px; }
+  .fine { color:#82828b; font-size:13px; margin-top:26px; overflow-wrap:anywhere; }
+  @media (prefers-color-scheme: dark) {
+    body { background:#17171a; color:#ececf0; }
+    p { color:#b9b9c1; }
+    p code { background:#26262c; }
+    #retry { background:#ececf0; color:#111114; }
+    #retry:hover { background:#ffffff; }
+    #http { background:#26262c; color:#ececf0; border-color:#383840; }
+    #http:hover { background:#303038; }
+    .fine { color:#8a8a92; }
+  }
 </style></head><body>
-<div class="wrap">
-  <h1>This site can&rsquo;t be reached securely</h1>
-  <p>Ruzt stopped loading <code>__HOST__</code> because the connection&rsquo;s
-  certificate could not be verified. This can happen on networks that
-  intercept encrypted traffic (some ISPs and public Wi-Fi do this).
-  Ruzt will not silently ignore certificate errors.</p>
+<div class="wrap" id="errmeta"
+     data-url="__URL_ATTR__"
+     data-http="__HTTP_ATTR__">
+  <h1>__HEADING__</h1>
+  <p>__DETAIL__</p>
   <div class="row">
     <button id="retry">Try again</button>
     <button id="http">Continue via HTTP (insecure)</button>
   </div>
-  <p class="fine">Original address: __URL__</p>
+  <p class="fine">Original address: __URL_TEXT__</p>
 </div>
 <script>
   function post(m){ window.ipc.postMessage(m); }
-  document.getElementById('retry').onclick = function(){ post('retry:__URL__'); };
+  var meta = document.getElementById('errmeta');
+  var u = meta.getAttribute('data-url') || '';
+  var http = meta.getAttribute('data-http') || '';
+  document.getElementById('retry').onclick = function(){ post('retry:' + u); };
   var httpBtn = document.getElementById('http');
-  var u = '__URL__';
-  if (u.indexOf('https://') === 0) {
-    httpBtn.onclick = function(){ post('retry:http://' + u.slice(8)); };
+  if (http) {
+    httpBtn.onclick = function(){ post('retry:' + http); };
   } else {
     httpBtn.style.display = 'none';
   }

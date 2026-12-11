@@ -12,6 +12,14 @@ Built on the web engines already in Windows, macOS, Linux and Android, so it sta
 
 [![CI](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
+> **Development status (2026-12-11):** `v0.1.3` is the latest published
+> release. The Linux GTK-native shell on `main` (which fixes the floating
+> WebKit error view / unclickable address bar on Wayland) has been built
+> and verified headless: a full Xvfb X11 interaction regression passes, and
+> a nested-Weston Wayland check shows a single composited window with no
+> floating views. A real GNOME Wayland session is the one environment not
+> yet checked — see [progres.md](progres.md) for evidence and release gates.
+
 <br clear="all">
 
 <img src="docs/images/desktop.png" alt="Ruzt Browser on the desktop: spaces, pins, tab rows in a tinted sidebar, and a page beside them" width="100%">
@@ -33,8 +41,14 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
 - **Lazy tabs** — a saved tab is metadata, not a live WebView. Restoring
   100 tabs creates renderers only for visible ones; idle background tabs
   are discarded first-in-last-out under memory pressure.
-- **First-run welcome** — a clean setup page (walking-crab animation from
-  the Ruzt logo mark, start-page choice) shown only on first launch.
+- **First-run welcome** — a multi-step setup wizard (walking-crab
+  animation, sidebar vs tab-strip, letter vs site icons, window-control
+  style, start page, shortcuts) shown only on first launch.
+- **Built-in adblock** — EasyList/EasyPrivacy rule engine with a blocked
+  counter. Windows filters at the network layer through WebView2; Linux
+  currently injects cosmetic rules only because WebKitGTK 4.1 lacks the
+  network content-filter symbols; macOS network filtering is not
+  implemented and is not claimed.
 - **Downloads & torrents** — HTTP downloads are tracked in the sidebar
   (saved to `Downloads/Ruzt`); paste a `magnet:` link to torrent via the
   embedded librqbit engine.
@@ -43,17 +57,20 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
   (injected content scripts + `chrome.storage`/`chrome.tabs` subset).
   Android and iOS have no extension runtime by platform design — Ruzt
   does not pretend otherwise.
-- **Privacy-first** — no telemetry, no mandatory account, no cloud sync.
-  Unsupported capabilities return explicit errors instead of fake success.
+- **Privacy-first** — no telemetry, no mandatory account, no cloud
+  service. Session sync is explicit folder sync (`RUZT_SYNC_DIR`,
+  last-write-wins), so the user chooses the transport (Syncthing,
+  Dropbox, iCloud Drive, a USB folder). Unsupported capabilities return
+  explicit errors instead of fake success.
 
 ## Platform support
 
 | Platform | Engine | Extensions | Status |
 |---|---|---|---|
-| Windows | WebView2 Evergreen (system runtime) | Native WebView2 (unpacked folders) | ✅ Built & cross-linked (GUI `.exe`, ~1.7 MB); runtime verified via CI |
-| macOS | WKWebView (system) | Ruzt Extension Runtime (injected subset) | ✅ Compiles for arm64; linking/runtime via CI on macOS runners |
-| Linux | WebKitGTK 4.1 (system) | Ruzt Extension Runtime (injected subset) | ✅ Runs on X11; content-script + storage IPC round-trip tested. Wayland: tracked (wry parents into X11) |
-| Android | System WebView | — (none, by platform design) | ✅ Runs on Android 15 emulator: navigation, rendering, JS, JNI Rust budget |
+| Windows | WebView2 Evergreen (system runtime) | Native WebView2 (unpacked folders) | ✅ Build + link green in CI (`.exe` shipped); GUI runtime not exercised by CI |
+| macOS | WKWebView (system) | Ruzt Extension Runtime (injected subset) | ✅ Build + link green in CI (`.dmg` shipped); GUI runtime not exercised by CI |
+| Linux | WebKitGTK 4.1 (system) | Ruzt Extension Runtime (injected subset) | ✅ X11 verified (full Xvfb regression, 2026-12-11). 🚧 Wayland: GTK-native shell verified under nested Weston (single composited window, no floating views); real GNOME Wayland not yet verified — experimental until checked on hardware. (`v0.1.3` was X11/Xwayland-only.) |
+| Android | System WebView | — (none, by platform design) | ✅ Runs on Android 15 emulator: navigation, rendering, JS, JNI Rust budget; physical device not tested |
 | iOS | WKWebView | — (none, by platform design) | 🚧 Skeleton source (`apps/ios/`), needs Xcode to build |
 
 Extension details: background/service-worker execution is **not** supported
@@ -68,7 +85,8 @@ crates/
   engine-api/     EngineBackend trait, capability registry, honest Unavailable errors
   core-ffi/       JNI bridge exposing the Rust core to Android (libruzt_core.so)
 apps/
-  desktop/        winit + wry shell — WebView2 / WKWebView / WebKitGTK, simple Chrome UI
+  desktop/        winit + wry on Windows/macOS; native GTK3 window (tao) +
+                  wry WebKit views on Linux — WebView2 / WKWebView / WebKitGTK
                   src/extensions.rs  Ruzt Extension Runtime (content scripts, chrome.storage/tabs)
   android/        Kotlin shell on system WebView + Gradle wrapper
   ios/            SwiftUI + WKWebView skeleton
@@ -99,8 +117,14 @@ libsoup-3.0-dev` (other distros: the WebKitGTK 4.1 / GTK 3 equivalents).
 
 ```bash
 cargo build --release -p ruzt-desktop
-GDK_BACKEND=x11 ./target/release/ruzt-browser   # X11 for now (see Platform support)
+./target/release/ruzt-browser
 ```
+
+- `main` (GTK-native): GTK picks **Wayland or X11** itself; do not force
+  `GDK_BACKEND`. Verified on X11 (Xvfb) and under nested Weston; GNOME
+  Wayland on real hardware is still unchecked — if anything looks off
+  there, `GDK_BACKEND=x11 ./ruzt-browser` falls back to Xwayland.
+- See [progres.md](progres.md) for what has actually been tested.
 
 > Rust ≥ 1.100 note (Linux dev hosts): if linking fails with
 > “unable to find dynamic system library”, add
@@ -178,14 +202,27 @@ subset. See `MASTER_PROMPT.md` §19 and `AGENTS.md`.
 
 ## Roadmap
 
-MVP (done/in progress): native shells, tabs + lazy restore, adaptive memory
-policy, desktop extensions subset. Next: SQLite session persistence,
-per-profile data stores, private tabs UI, downloads/permissions, native
-Wayland (WebKitGTK 6.0) adapter, signed packages and updates. Full tiers in
-[`MASTER_PROMPT.md` §4.1](MASTER_PROMPT.md).
+MVP is implemented and tested to the degree recorded in
+[progres.md](progres.md): native shells, tabs + lazy restore, adaptive
+memory policy, session persistence + folder sync, desktop extensions
+subset, built-in adblock engine, split/peek/mute/task manager, setup
+wizard and system light/dark chrome.
+
+Next, in order:
+
+1. Verify the Linux GTK shell on a real GNOME Wayland session (nested-Weston
+   check passed; hardware check pending).
+2. macOS/Windows runtime verification on real hardware; network adblock on
+   macOS where the engine exposes it.
+3. Per-profile data stores, private tabs UI, find-in-page, permissions UI.
+4. Signed packages and an opt-in signed update path.
+5. iOS build on Xcode (skeleton currently only).
+
+Full tiers in [`MASTER_PROMPT.md` §4.1](MASTER_PROMPT.md).
 
 ## Documentation
 
+- [progres.md](progres.md) — **live progress, verification evidence and release gates**
 - [DESIGN.md](DESIGN.md) — layout specification & design tokens (Search/Arc-derived)
 - [SECURITY.md](SECURITY.md) — PQ encryption, extension boundaries, supply chain
 - [MASTER_PROMPT.md](MASTER_PROMPT.md) — governing development prompt

@@ -1,5 +1,10 @@
 # MASTER DEVELOPMENT PROMPT — LUMEN (v2, diperbaiki dari v1)
 
+> **Status live:** [`progres.md`](progres.md). Dokumen ini adalah arah
+> jangka panjang dan aturan kerja; untuk status verifikasi per fitur dan
+> gerbang rilis, `progres.md` yang berlaku. Jangan mengklaim status dari
+> dokumen ini tanpa bukti yang dicatat di sana.
+
 > Prompt ini adalah versi perbaikan dari prompt v1 yang diberikan pengguna.
 > Perubahan utama terdokumentasi di §0. Prompt ini dipakai untuk memandu
 > agen/pengembang melanjutkan repo ini secara bertahap dan terverifikasi.
@@ -130,13 +135,21 @@ arm64 + x86_64.
 
 ### 5.3 Linux — WebKitGTK
 
-Preferred: WebKitGTK 6.0 (GTK4). Proven fallback in this repo: WebKitGTK
-4.1 (GTK3) via wry — see the X11-parenting limitation below.
-`WebKitNetworkSession` per profile, content filters where available,
-Wayland + X11. **Known constraint:** wry's Linux backend parents views
-into an X11 window (`build_as_child` needs an Xlib handle); on Wayland the
-current wry path fails explicitly — the GTK4/WebKitGTK6 adapter is the
-tracked fix, not a workaround hack. Crash recovery for web processes.
+Current path on `main` (verified headless 2026-12-11): WebKitGTK 4.1
+(GTK3) inside a real GTK window (`tao`), with every WebView placed in one
+`GtkFixed` through wry's `build_gtk`. This is the combination wry
+documents for **Wayland and X11**; there is no X11 plug/socket and no
+detached child window. Full Xvfb X11 interaction regression passes; a
+nested-Weston check shows a single composited window. The published
+`v0.1.3` used `winit` + `build_as_child` (X11-only) and is broken on
+GNOME Wayland — see `progres.md`.
+
+Long-term preference: WebKitGTK 6.0 (GTK4) where the distro baseline
+allows. `WebKitNetworkSession` per profile, content filters where the
+engine exposes them, crash recovery for web processes. Full Wayland
+support is not claimed until the GTK shell is verified on a real GNOME
+Wayland session (nested-Weston verification only so far; see
+`progres.md` §3.4/§5.1/§6).
 
 ### 5.4 Android — android.webkit.WebView (system WebView component)
 
@@ -172,15 +185,16 @@ user approval.
 - Rust stable, Cargo workspace.
 - Shared: `browser-core` (zero-dependency policy/state logic),
   `engine-api` (capability/error model), `core-ffi` (JNI).
-- Desktop shell prototype: `wry` 0.57 + `winit` 0.30 (WebView2/WKWebView/
-  WebKitGTK-4.1 abstraction). Hand-rolled bindings per OS remain an
-  evaluation track (windows-rs, objc2-web-kit, webkit6) — decide with
-  Phase-0 prototypes measuring embedding, resize/clipping, focus, DPI,
-  accessibility, IME, and crash behaviour. **Do not maintain a second
-  WebView solely for browser chrome in the final architecture** unless the
-  prototype proves the simple chrome (address row) cannot be native —
-  the current HTML-chrome prototype is Phase-1 scaffolding, with the
-  native-chrome decision recorded as an ADR task.
+- Desktop shell prototype: `wry` 0.57 with `winit` 0.30 on Windows/macOS
+  and `tao` 0.37 + GTK3 (`build_gtk` + `GtkFixed`) on Linux
+  (WebView2/WKWebView/WebKitGTK-4.1 abstraction). Hand-rolled bindings per
+  OS remain an evaluation track (windows-rs, objc2-web-kit, webkit6) —
+  decide with Phase-0 prototypes measuring embedding, resize/clipping,
+  focus, DPI, accessibility, IME, and crash behaviour. **Do not maintain a
+  second WebView solely for browser chrome in the final architecture**
+  unless the prototype proves the simple chrome (address row) cannot be
+  native — the current HTML-chrome prototype is Phase-1 scaffolding, with
+  the native-chrome decision recorded as an ADR task.
 - Android shell: Kotlin, framework UI first (no AndroidX required for MVP),
   Gradle wrapper committed.
 - Storage: SQLite via rusqlite with versioned migrations (P1); settings in
@@ -396,14 +410,18 @@ audit/deny` in CI.
 
 - **Phase 0 — Reference & feasibility (done for Search.dmg):**
   `docs/REFERENCE_ANALYSIS.md`.
-- **Phase 1 — Foundation (in progress, §29.1):** workspace, core, engine-api,
-  desktop shell (wry), Android shell + JNI, lazy tabs, memory policy v1.
-- **Phase 2 — Memory hardening:** OS pressure signals per platform,
-  WebView2 suspend, task manager, benchmarks on CI runners.
-- **Phase 3 — Compatibility:** profiles/persistence (SQLite), downloads,
-  permissions, per-platform adblock, extension adapters per §14.1.
-- **Phase 4 — Simple-plus UI:** sidebar/spaces/command palette (P1/P2).
-- **Phase 5 — Customization & productivity modules.**
+- **Phase 1 — Foundation (mostly done; evidence in `progres.md`):**
+  workspace, core, engine-api, desktop shell (wry), Android shell + JNI,
+  lazy tabs, memory policy v1.
+- **Phase 2 — Memory hardening (in progress):** OS pressure signals per
+  platform, WebView2 suspend, task manager, benchmarks on CI runners.
+- **Phase 3 — Compatibility (partly done):** session persistence + folder
+  sync, downloads, adblock engine (network on Windows, cosmetic on Linux),
+  extension adapters per §14.1. Still open: SQLite, permissions,
+  per-profile stores, macOS network adblock.
+- **Phase 4 — Simple-plus UI (mostly done):** left sidebar/spaces,
+  split view, peek, mute, task manager, setup wizard.
+- **Phase 5 — Customization & productivity modules (partly done).**
 - **Phase 6 — Hardening:** signing, updater, soak, security review, docs.
 
 ## 26. Agent Execution Rules
@@ -436,38 +454,44 @@ Blocked/Experimental. Never weaken security or secretly add an engine.
 
 ## 29. First Implementation Task (status at time of writing)
 
-### 29.1 Already implemented & verified in this repo (Linux dev host)
+### 29.1 Current snapshot (2026-12-11)
 
-- `browser-core` + `engine-api` + `core-ffi`: `cargo test` green (9 tests),
-  `cargo check` green for `aarch64-linux-android`, `x86_64-linux-android`,
-  `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, Linux.
-- `apps/core-demo`: lazy restore (100 tabs → 1 renderer) + eviction demo.
-- `apps/desktop` (wry+winit): **builds and runs on Linux/X11** (WebKitGTK
-  processes spawn; tabs/back/fwd/reload/address + core memory pass wired).
-  **Cross-builds:** Windows x86_64 `.exe` linked via mingw-w64 (GUI
-  subsystem, ~977 KB stripped); macOS `cargo check` green (final link
-  needs a Mac/CI runner). Known: Wayland wry path unsupported (X11 forced
-  on Linux); one flaky Xwayland focus panic observed in winit (upstream).
-- `apps/android`: Gradle/Kotlin shell + Rust JNI →
-  **APK builds (1.4 MB), installs and runs on Android 15 emulator**:
-  navigation, rendering, JS tap test, tab titles, Rust budget via JNI
-  (`nativeLoaded=true`). HTTPS sites failed in that emulator with TLS
-  `net_error -200` (emulator CA/environment) — retest on physical device.
-- Toolchains installed user-locally for the above: JDK 17, Android SDK
-  (platform 35, build-tools 35, NDK 27, emulator + google_apis x86_64),
-  Gradle 8.9, mingw-w64 (extracted), rust targets android/windows-gnu.
+Live detail and evidence: [`progres.md`](progres.md). Summary:
+
+- `browser-core` + `engine-api` + `core-ffi`: tests green; cross-checks
+  green.
+- `apps/desktop` `v0.1.3`: runs on Linux **X11/Xwayland** (verified via
+  Xvfb). Windows/macOS are built and linked in CI, but the GUI runtime has
+  not been exercised there. Linux **Wayland is broken in `v0.1.3`** (a
+  detached WebKit error view covers the chrome). The GTK-native shell on
+  `main` is built and verified headless (full Xvfb X11 regression +
+  nested-Weston Wayland check, 2026-12-11); a real GNOME Wayland session
+  remains unchecked.
+- Release `v0.1.3`: Linux tarball + `.deb`, macOS `.dmg`, Windows `.zip`,
+  Android `.apk`, `SHA256SUMS.txt`; all checksums re-verified; Linux
+  binary needs GLIBC ≤ 2.39.
+- `apps/android`: APK installs and runs on an Android 15 emulator
+  (navigation, rendering, JS, JNI budget); physical device not tested.
+- `apps/ios`: skeleton source only, never compiled.
+- Honest limits: Linux network adblock is unavailable in WebKitGTK 4.1
+  (cosmetic only); macOS network adblock is not implemented.
 
 ### 29.2 Next tasks (in order)
 
-1. Wire CI (§23.1) and get green runs on windows/macos runners; publish
-   baseline memory per OS from those runners.
-2. SQLite persistence + session restore (metadata) on desktop + Android.
-3. Per-profile data stores (WebView2 user-data-folder / WKWebsiteDataStore /
-   WebKitNetworkSession; Android model decision documented).
-4. Native-chrome decision ADR (replace HTML chrome bar if warranted).
-5. WebKitGTK 6.0/Wayland adapter track; WebView2 suspend wiring
-   (replace wry where it lacks APIs) per Phase-0 prototype results.
-6. P1 features: private tabs, downloads, permissions, find, adblock v1.
+1. ~~Build and fix the GTK-native Linux shell on `main` (`tao` + `GtkFixed`).~~
+   Done and verified headless (2026-12-11).
+2. Full interactive regression on X11 (Xvfb) and Wayland (headless if
+   available), then on the user's GNOME Wayland host. (Xvfb + nested
+   Weston done; GNOME host pending.)
+3. ~~Dark error page + freedesktop portal theme detection; verify chrome
+   and content together.~~ Done.
+4. ~~Regenerate `docs/images/desktop.png`; update README/Pages/progres.md.~~
+   Done.
+5. `fmt`, `clippy -D warnings`, all tests, CI green. (Local gates done;
+   CI run for the release commit pending.)
+6. Only then publish a new release; verify checksums and GLIBC.
+7. After that: macOS runtime verification, macOS network adblock where the
+   engine supports it, profiles/private tabs/find/permissions.
 
 ## 30. Final Vision
 

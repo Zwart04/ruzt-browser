@@ -6,7 +6,7 @@
 //! `{"v":1,"alg":"ML-KEM-768+A256GCM","ct":…,"nonce":…,"data":…}` (base64).
 //!
 //! Key management: the 64-byte ML-KEM seed lives in
-//! `<config>/Ruzt/security/device-seed.key` with owner-only permissions
+//! `<config>/security/device-seed.key` with owner-only permissions
 //! (0600 on Unix). This protects stored data against casual file access
 //! and future quantum adversaries harvesting now/decrypt-later; it does
 //! NOT protect against malware already running as the user (same-user

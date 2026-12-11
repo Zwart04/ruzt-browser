@@ -23,9 +23,11 @@ runtime) is encrypted at rest with a **hybrid post-quantum scheme**:
 - Wire format: `{"v":1,"alg":"ML-KEM-768+A256GCM","ct":…,"nonce":…,"data":…}`
   (base64 fields), written to the storage file instead of plaintext.
 - The 64-byte ML-KEM seed is generated on first use and stored at
-  `<config>/Ruzt/security/device-seed.key` with owner-only permissions
-  (0600 on Unix). Legacy plaintext storage files are migrated
-  transparently on next save.
+  `<config>/security/device-seed.key` with owner-only permissions
+  (0600 on Unix). `<config>` is `~/.config/ruzt` on Linux,
+  `%APPDATA%\Ruzt` on Windows and
+  `~/Library/Application Support/Ruzt` on macOS. Legacy plaintext storage
+  files are migrated transparently on next save.
 - Verified by unit tests: round-trip, tamper detection, wrong-key failure.
 
 Honest limitations:

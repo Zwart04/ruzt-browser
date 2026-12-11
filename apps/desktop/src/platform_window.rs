@@ -1,0 +1,133 @@
+//! Thin window abstraction so the rest of the shell is toolkit-agnostic.
+//!
+//! Linux uses tao (a real GTK window) and parents every WebKit view into a
+//! `GtkFixed`. This is the combination wry documents for X11 *and* Wayland:
+//! `build_as_child` only supports X11 and creates a detached GTK window on
+//! Xwayland, which is what produced a floating white error page over the
+//! browser chrome. Windows and macOS keep the winit shell.
+
+use wry::{WebView, WebViewBuilder};
+
+#[cfg(target_os = "linux")]
+pub struct PlatformWindow {
+    win: tao::window::Window,
+    fixed: gtk::Fixed,
+}
+
+#[cfg(not(target_os = "linux"))]
+pub struct PlatformWindow {
+    win: winit::window::Window,
+}
+
+impl PlatformWindow {
+    #[cfg(target_os = "linux")]
+    pub fn new(win: tao::window::Window, fixed: gtk::Fixed) -> Self {
+        Self { win, fixed }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn new(win: winit::window::Window) -> Self {
+        Self { win }
+    }
+
+    pub fn inner_size(&self) -> wry::dpi::PhysicalSize<u32> {
+        self.win.inner_size()
+    }
+
+    pub fn scale_factor(&self) -> f64 {
+        self.win.scale_factor()
+    }
+
+    /// True once GTK has actually allocated the GtkFixed inside the window.
+    ///
+    /// WebViews must not be created before this: creating them into a
+    /// still-unallocated (1x1) GtkFixed leaves the whole container at 1x1
+    /// and WebKit lays its page out at the wrong scale.
+    pub fn content_ready(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::*;
+            let a = self.fixed.allocation();
+            a.width() > 1 && a.height() > 1
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            true
+        }
+    }
+
+    /// Start a compositor-side window drag (custom title bar).
+    pub fn drag_window(&self) {
+        let _ = self.win.drag_window();
+    }
+
+    pub fn set_minimized(&self, minimized: bool) {
+        self.win.set_minimized(minimized);
+    }
+
+    pub fn set_maximized(&self, maximized: bool) {
+        self.win.set_maximized(maximized);
+    }
+
+    /// Update a child view's stored position inside the GtkFixed.
+    ///
+    /// `WebView::set_bounds` only size-allocates the widget; GtkFixed
+    /// reallocates children at their `put()` positions on the next
+    /// container pass (triggered e.g. when a new tab view is realized),
+    /// silently undoing the move. Moving through the container updates
+    /// its stored position too, so layout survives reallocations.
+    pub fn move_view(&self, view: &WebView, x: i32, y: i32) {
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::*;
+            use wry::WebViewExtUnix;
+            let raw = view.webview();
+            if let Some(parent) = raw.parent() {
+                if let Some(fixed) = parent.downcast_ref::<gtk::Fixed>() {
+                    fixed.move_(&raw, x, y);
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (view, x, y);
+        }
+    }
+
+    pub fn is_maximized(&self) -> bool {
+        self.win.is_maximized()
+    }
+
+    /// Update a child view's size request (Linux). GtkFixed reallocates
+    /// children at their requested size on container passes, so the
+    /// request must track the intended bounds alongside move_view.
+    pub fn request_size(&self, view: &WebView, width: i32, height: i32) {
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::*;
+            use wry::WebViewExtUnix;
+            view.webview().set_size_request(width, height);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (view, width, height);
+        }
+    }
+
+    /// Build a WebView as a child of this window.
+    ///
+    /// Linux: normal GTK widget inside the window's GtkFixed, positioned by
+    /// `WebView::set_bounds`. No X11 plug/socket, no child toplevel, works on
+    /// Wayland. Windows/macOS: native child view as before.
+    pub fn build_view(&self, builder: WebViewBuilder<'_>) -> wry::Result<WebView> {
+        #[cfg(target_os = "linux")]
+        {
+            use wry::WebViewBuilderExtUnix;
+            builder.build_gtk(&self.fixed)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            builder.build_as_child(&self.win)
+        }
+    }
+}

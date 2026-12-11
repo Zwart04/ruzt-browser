@@ -32,6 +32,7 @@ use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, WebView, WebViewBuilder};
 
 mod extensions;
+mod security;
 mod torrent;
 
 const SIDEBAR_W: f64 = 252.0;
@@ -359,6 +360,8 @@ fn welcome_needed() -> bool {
 }
 
 /// Map one chrome IPC message (sidebar or topbar) to a UserEvent.
+/// The if-chain reads better than combinator maps for protocol dispatch.
+#[allow(clippy::manual_map)]
 fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
     if body == "back" {
         Some(UserEvent::Back)
@@ -405,26 +408,29 @@ impl App {
         }
     }
 
-    fn sidebar_bounds(&self, _w: f64, h: f64) -> Rect {
+    /// Search layout (REA evidence): sidebar on the RIGHT, address row
+    /// across the top of the content column, spaces as dots on the rail.
+    fn sidebar_bounds(&self, w: f64, h: f64) -> Rect {
+        let sw = self.sidebar_width();
         Rect {
-            position: LogicalPosition::new(0.0, 0.0).into(),
-            size: LogicalSize::new(self.sidebar_width(), h).into(),
+            position: LogicalPosition::new((w - sw).max(0.0), 0.0).into(),
+            size: LogicalSize::new(sw, h).into(),
         }
     }
 
     fn topbar_bounds(&self, w: f64, _h: f64) -> Rect {
-        let x = self.sidebar_width();
+        let cw = (w - self.sidebar_width()).max(1.0);
         Rect {
-            position: LogicalPosition::new(x, 0.0).into(),
-            size: LogicalSize::new((w - x).max(1.0), TOPBAR_H).into(),
+            position: LogicalPosition::new(0.0, 0.0).into(),
+            size: LogicalSize::new(cw, TOPBAR_H).into(),
         }
     }
 
     fn main_bounds(&self, w: f64, h: f64) -> Rect {
-        let x = self.sidebar_width();
+        let cw = (w - self.sidebar_width()).max(1.0);
         Rect {
-            position: LogicalPosition::new(x, TOPBAR_H).into(),
-            size: LogicalSize::new((w - x).max(1.0), (h - TOPBAR_H).max(1.0)).into(),
+            position: LogicalPosition::new(0.0, TOPBAR_H).into(),
+            size: LogicalSize::new(cw, (h - TOPBAR_H).max(1.0)).into(),
         }
     }
 
@@ -508,11 +514,11 @@ impl App {
                 })
                 .collect();
             let _ = sidebar.evaluate_script(&format!("renderDownloads([{}])", dls.join(",")));
-            let _ = sidebar.evaluate_script(&format!("setExt({})", self.extensions_list.len()));
         }
         // Topbar (address pill + download badge)
         if let Some(topbar) = &self.topbar {
             let _ = topbar.evaluate_script(&format!("setDlCount({})", self.downloads.len()));
+            let _ = topbar.evaluate_script(&format!("setExt({})", self.extensions_list.len()));
             if let Some(active) = self
                 .active_tab
                 .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
@@ -524,7 +530,7 @@ impl App {
     }
 
     fn create_tab_view(&mut self, idx: usize, url: &str) -> Result<(), Box<dyn std::error::Error>> {
-        let window = self.window.as_ref().expect("window before views").clone();
+        let window = self.window.as_ref().expect("window before views");
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let proxy = self
             .proxy
@@ -790,7 +796,7 @@ impl App {
                     }
                 }
                 extensions::storage_apply(
-                    &extid,
+                    extid,
                     area,
                     &serde_json::Value::Object(payload).to_string(),
                 )
@@ -1142,7 +1148,6 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
                 return;
             }
         };
-        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         #[cfg(target_os = "linux")]
         {
             use raw_window_handle::HasWindowHandle;
@@ -1215,15 +1220,14 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
     }
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if !self.views_ready {
-            if self
+        if !self.views_ready
+            && self
                 .ready_deadline
                 .map(|t| Instant::now() >= t)
                 .unwrap_or(false)
-            {
-                self.views_ready = true;
-                self.init_views();
-            }
+        {
+            self.views_ready = true;
+            self.init_views();
         }
         #[cfg(target_os = "linux")]
         {
@@ -1359,7 +1363,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // 170 = BadWindow, 168/169 = GLXBadDrawable/GLXBadContext:
             // all can occur transiently while views are created/destroyed
             // under Xwayland; ignoring them prevents winit focus panics.
-            matches!((unsafe { (*error).error_code }), 168 | 169 | 170)
+            matches!(unsafe { (*error).error_code }, 168..=170)
         }));
     }
 

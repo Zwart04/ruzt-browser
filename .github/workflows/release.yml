@@ -148,7 +148,12 @@ jobs:
           cp target/x86_64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/x86_64/
       - name: Build APK (debug-signed for sideloading; release keystore is a release task)
         working-directory: apps/android
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :app:assembleDebug --no-daemon && break
+            echo "Gradle attempt $attempt failed; retrying in 20s…"
+            sleep 20
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: release-android
@@ -163,10 +168,11 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Rename Android APK
+      - name: Rename Android APK and generate checksums
         run: |
           if [ -f artifacts/app-debug.apk ]; then mv artifacts/app-debug.apk artifacts/ruzt-browser-android.apk; fi
           ls -lh artifacts/
+          (cd artifacts && sha256sum ruzt-browser* > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}

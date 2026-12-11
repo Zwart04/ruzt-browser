@@ -466,8 +466,8 @@ pub fn apply_eviction(
 /// every restored tab stays metadata-only except the active tab (and any
 /// explicitly visible split-view panels), which the caller then attaches
 /// real renderers to. Returns the ids that need a renderer now.
-pub fn restore_session<'a>(
-    tabs: &'a mut [TabRecord],
+pub fn restore_session(
+    tabs: &mut [TabRecord],
     active_tab: TabId,
     visible_tab_ids: &[TabId],
 ) -> Vec<TabId> {

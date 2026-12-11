@@ -88,7 +88,7 @@ pub fn discover_extensions(dir: &std::path::Path) -> Vec<ExtensionInfo> {
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .filter(|p| p.join("manifest.json").is_file())
-        .map(|p| parse_extension_dir(p))
+        .map(parse_extension_dir)
         .collect();
     out.sort_by(|a, b| a.dir_name.cmp(&b.dir_name));
     out
@@ -300,7 +300,20 @@ fn load_storage(ext_id: &str) -> serde_json::Map<String, serde_json::Value> {
     let Ok(text) = std::fs::read_to_string(&path) else {
         return serde_json::Map::new();
     };
-    serde_json::from_str::<serde_json::Value>(&text)
+    // Encrypted (ML-KEM-768 hybrid) at rest; legacy plaintext files are
+    // read transparently and re-encrypted on the next save (migration).
+    let plain_text: String = if crate::security::is_wrapped(&text) {
+        match crate::security::decrypt_for_device(&text) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => {
+                eprintln!("[ruzt] security: cannot decrypt storage for {ext_id}: {e}");
+                return serde_json::Map::new();
+            }
+        }
+    } else {
+        text
+    };
+    serde_json::from_str::<serde_json::Value>(&plain_text)
         .ok()
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default()
@@ -312,7 +325,17 @@ fn save_storage(ext_id: &str, map: &serde_json::Map<String, serde_json::Value>) 
         return;
     }
     let path = dir.join(format!("{}.json", sanitize_id(ext_id)));
-    let _ = std::fs::write(path, serde_json::Value::Object(map.clone()).to_string());
+    let plain = serde_json::Value::Object(map.clone()).to_string();
+    // Encrypt at rest (post-quantum hybrid). On crypto failure, fall back
+    // to plaintext rather than losing extension data, and log loudly.
+    let stored = match crate::security::encrypt_for_device(plain.as_bytes()) {
+        Ok(wrapped) => wrapped,
+        Err(e) => {
+            eprintln!("[ruzt] security: encryption failed ({e}); storing plaintext for {ext_id}");
+            plain
+        }
+    };
+    let _ = std::fs::write(path, stored);
 }
 
 /// Apply one storage operation (JSON payload from the JS shim) and return
@@ -404,12 +427,14 @@ pub fn init_extensions() -> Vec<ExtensionInfo> {
         found.len()
     );
     for ext in &found {
+        let css_files: usize = ext.content_scripts.iter().map(|c| c.css.len()).sum();
         eprintln!(
-            "[ruzt]   - {} ({}) v{} content_scripts={} background={:?}",
+            "[ruzt]   - {} ({}) v{} content_scripts={} css_files={} (css not injected yet) background={:?}",
             ext.dir_name,
             ext.manifest_name.as_deref().unwrap_or("unnamed"),
             ext.manifest_version.as_deref().unwrap_or("?"),
             ext.content_scripts.len(),
+            css_files,
             ext.background.as_deref().unwrap_or("-")
         );
     }
@@ -431,11 +456,6 @@ pub fn apply_extension_config(builder: wry::WebViewBuilder) -> wry::WebViewBuild
 #[cfg(not(target_os = "windows"))]
 pub fn apply_extension_config(builder: wry::WebViewBuilder) -> wry::WebViewBuilder {
     builder
-}
-
-/// Whether the injected Ruzt Extension Runtime applies on this platform.
-pub fn injected_runtime_active() -> bool {
-    !cfg!(target_os = "windows")
 }
 
 #[cfg(test)]
@@ -501,6 +521,7 @@ mod tests {
 
     #[test]
     fn storage_roundtrip_uses_temp_ext_dir() {
+        let _guard = crate::security::ENV_LOCK.lock().unwrap();
         // storage_apply honours RUZT_EXTENSIONS_DIR through extensions_dir().
         let base = std::env::temp_dir().join("ruzt-storage-test");
         let _ = std::fs::remove_dir_all(&base);

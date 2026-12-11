@@ -105,10 +105,47 @@ jobs:
           mkdir -p apps/android/app/src/main/jniLibs/arm64-v8a apps/android/app/src/main/jniLibs/x86_64
           cp target/aarch64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/arm64-v8a/
           cp target/x86_64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/x86_64/
-      - name: Build debug APK
+      - name: Build debug APK (with retry for Maven rate limits)
         working-directory: apps/android
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew :app:assembleDebug --no-daemon && break
+            echo "Gradle attempt $attempt failed; retrying in 20s…"
+            sleep 20
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: ruzt-android-debug-apk
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+
+  clippy:
+    name: clippy (linux, deny warnings)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install WebKitGTK dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev
+      - name: Clippy
+        run: cargo clippy -p browser-core -p engine-api -p ruzt-desktop -- -D warnings
+        env:
+          RUSTFLAGS: "-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"
+
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Audit lockfile (fails on vulnerabilities)
+        # RUSTSEC-2026-0293 (ringbuf 0.4 double-free on panic-in-Drop):
+        # pulled in transitively by librqbit-utp, which pins ringbuf 0.4;
+        # no fixed compatible release exists yet. Exception is explicit
+        # and must be removed once librqbit moves to ringbuf >= 0.5.
+        run: cargo audit --ignore RUSTSEC-2026-0293

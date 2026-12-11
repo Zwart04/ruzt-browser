@@ -200,6 +200,13 @@ per-profile data stores, private tabs UI, downloads/permissions, native
 Wayland (WebKitGTK 6.0) adapter, signed packages and updates. Full tiers in
 [`MASTER_PROMPT.md` §4.1](MASTER_PROMPT.md).
 
+## Documentation
+
+- [DESIGN.md](DESIGN.md) — layout specification & design tokens (Search/Arc-derived)
+- [SECURITY.md](SECURITY.md) — PQ encryption, extension boundaries, supply chain
+- [MASTER_PROMPT.md](MASTER_PROMPT.md) — governing development prompt
+- [docs/REFERENCE_ANALYSIS.md](docs/REFERENCE_ANALYSIS.md) — Search.dmg REA study
+
 ## Contributing
 
 See [`AGENTS.md`](AGENTS.md) for working rules (status honesty, no fake
@@ -217,4 +224,4 @@ reference. Engine technologies belong to their respective owners
 
 ## License
 
-GNU GPL-3.0-or-later — see [LICENSE](LICENSE).
+GNU GPL-3.0-or-later — see [LICENSE](LICENSE). Release artifacts include `SHA256SUMS.txt`.

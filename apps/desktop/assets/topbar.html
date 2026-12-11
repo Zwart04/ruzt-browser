@@ -19,6 +19,7 @@
  <button class="navbtn" id="fwd" title="Forward">&#8250;</button>
  <button class="navbtn" id="reload" title="Reload">&#10227;</button>
  <div id="addrwrap"><input id="addr" placeholder="Search or enter address" spellcheck="false"></div>
+ <span id="ext" title="Extensions loaded" style="font-size:11px;color:#8a8a92;flex:0 0 auto"></span>
  <button class="navbtn" id="dlbtn" title="Downloads">&#8595;<span id="dlcount"></span></button>
  <button class="navbtn" id="new" title="New tab">+</button>
  <button class="navbtn" id="sidebtn" title="Toggle sidebar (Ctrl+B)">&#9776;</button>
@@ -36,5 +37,6 @@
  function setAddress(u){ if(document.activeElement!==addr) addr.value=u; }
  function setDlCount(n){ const e=document.getElementById('dlcount');
    e.textContent=n; e.style.display=n>0?'flex':'none'; }
+ function setExt(n){ const e=document.getElementById('ext'); e.textContent=n>0?('ext '+n):''; }
  function focusAddress(){ addr.focus(); addr.select(); }
 </script></body></html>

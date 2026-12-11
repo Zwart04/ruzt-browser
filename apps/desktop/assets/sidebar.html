@@ -2,7 +2,7 @@
 <style>
  html,body{margin:0;height:100%;background:#141417;color:#e8e8ea;
   font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
- #wrap{display:flex;height:100%}
+ #wrap{display:flex;height:100%;flex-direction:row-reverse}
  #rail{width:46px;flex:0 0 46px;background:#101013;border-right:1px solid #222228;
   display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:8px}
  .dot{width:27px;height:27px;border-radius:50%;display:flex;align-items:center;justify-content:center;
@@ -43,7 +43,7 @@
 <div id="wrap">
  <div id="rail"></div>
  <div id="main">
-  <div id="head"><span id="wordmark">Ruzt</span><button class="iconbtn" id="collapse" title="Hide sidebar (Ctrl+B)">‹</button></div>
+  <div id="head"><span id="wordmark">Ruzt</span><button class="iconbtn" id="collapse" title="Hide sidebar (Ctrl+B)">›</button></div>
   <div id="list">
    <div class="sec">FAVORITES</div>
    <div class="favgrid" id="favs"></div>
@@ -58,7 +58,7 @@
    <div id="downloads"><div style="color:#6d6d75;padding:0 8px 4px">No downloads yet</div></div>
    <div id="magnetrow"><input id="magnet" placeholder="Paste magnet link…" spellcheck="false"><button id="magnetadd">Add</button></div>
   </div>
-  <div id="foot"><span id="ext"></span><span>Ctrl+B sidebar</span></div>
+  <div id="foot"><span></span><span>Ctrl+B sidebar</span></div>
  </div>
 </div>
 <script>
@@ -112,5 +112,4 @@
      const n=document.createElement('div'); n.className='n'; n.textContent=(d.kind==='torrent'?'Torrent: ':'')+d.label;
      const s=document.createElement('div'); s.className='s'; s.textContent=d.status+(d.detail?' · '+d.detail:'');
      r.appendChild(n); r.appendChild(s); r.onclick=()=>post('dl:'+d.id); dlEl.appendChild(r); }); }
- function setExt(n){ const e=document.getElementById('ext'); e.textContent=n>0?('ext '+n):'no extensions'; }
 </script></body></html>

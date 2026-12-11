@@ -118,6 +118,23 @@ impl PlatformWindow {
         }
     }
 
+    /// Move keyboard focus to a child view. On Linux this also sets the
+    /// window's focus widget, which persists (unlike a one-shot grab that
+    /// a later-realizing page view can steal back).
+    pub fn focus_view(&self, view: &WebView) {
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::*;
+            use tao::platform::unix::WindowExtUnix;
+            use wry::WebViewExtUnix;
+            self.win.gtk_window().set_focus(Some(&view.webview()));
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = view.focus();
+        }
+    }
+
     pub fn is_maximized(&self) -> bool {
         self.win.is_maximized()
     }

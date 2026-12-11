@@ -217,11 +217,23 @@
  function hostOf(u){ try { return new URL(u).hostname; } catch(e){ return ''; } }
  function avatarInto(span, t){
    span.textContent=(t.title||t.url||'?')[0].toUpperCase();
+   const h=hostOf(t.url);
+   const showLetter=()=>{ span.textContent=(t.title||t.url||'?')[0].toUpperCase(); };
+   const tryS2=()=>{
+     if(!h) return;
+     const img=document.createElement('img');
+     img.src='https://www.google.com/s2/favicons?domain='+encodeURIComponent(h)+'&sz=32';
+     img.alt=''; img.width=16; img.height=16;
+     img.onerror=function(){ img.remove(); showLetter(); };
+     span.textContent=''; span.appendChild(img);
+   };
    if(t.icon){
      const img=document.createElement('img');
      img.src=t.icon; img.alt='';
-     img.onerror=function(){ img.remove(); span.textContent=(t.title||t.url||'?')[0].toUpperCase(); };
+     img.onerror=function(){ img.remove(); tryS2(); };
      span.textContent=''; span.appendChild(img);
+   } else {
+     tryS2();
    }
  }
  function setIconStyle(s){ window.__iconStyle=s; }

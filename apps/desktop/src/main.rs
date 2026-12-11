@@ -461,6 +461,10 @@ fn spawn_favicon_fetch(proxy: EventLoopProxy<UserEvent>, tab_id: u64, host: Stri
 }
 
 fn fetch_favicon(host: &str) -> Option<String> {
+    fetch_favicon_scheme(host, "https").or_else(|| fetch_favicon_scheme(host, "http"))
+}
+
+fn fetch_favicon_scheme(host: &str, scheme: &str) -> Option<String> {
     use base64::Engine as _;
     use std::io::Read as _;
     let agent = ureq::Agent::config_builder()
@@ -468,7 +472,7 @@ fn fetch_favicon(host: &str) -> Option<String> {
         .build()
         .new_agent();
     let resp = agent
-        .get(&format!("https://{host}/favicon.ico"))
+        .get(&format!("{scheme}://{host}/favicon.ico"))
         .header(
             "User-Agent",
             "RuztBrowser/0.1 (+https://github.com/Zwart04/ruzt-browser)",
@@ -2282,6 +2286,9 @@ impl AppWithProxy {
                             // First attempt forces selection (fresh tab:
                             // previous text must not carry over); later
                             // retries must not reselect while typing.
+                            if let Some(w) = &app.window {
+                                w.focus_view(topbar);
+                            }
                             let _ = topbar.focus();
                             let script = if app.focus_attempts == 5 {
                                 "focusAddressForce()"
@@ -2746,6 +2753,9 @@ impl AppWithProxy {
         match code {
             KeyCode::KeyL => {
                 if let Some(c) = &self.app.topbar {
+                    if let Some(w) = &self.app.window {
+                        w.focus_view(c);
+                    }
                     let _ = c.focus();
                     let _ = c.evaluate_script("focusAddress()");
                 }
@@ -3049,12 +3059,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     vbox.show_all();
     vbox.queue_resize();
     win.gtk_window().queue_resize();
-    if settings.controls != "native" {
-        // Custom Ruzt buttons replace the stock ones: drop the titlebar
-        // contents entirely (keeps the decorated frame + resize grips).
-        let empty = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        win.gtk_window().set_titlebar(Some(&empty));
-    }
     let window = PlatformWindow::new(win, fixed);
     let handler = AppWithProxy {
         app: App {

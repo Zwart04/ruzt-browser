@@ -4,7 +4,7 @@
   font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
  #main{display:flex;flex-direction:column;height:100%;padding:8px 10px 8px;box-sizing:border-box;position:relative}
  #resizer{position:absolute;top:0;right:0;bottom:0;width:8px;cursor:ew-resize;z-index:20}
- body.icons #dl,body.icons #foot,body.icons #newtab,body.icons #wordmark{display:none}
+ body.icons #dl,body.icons #foot,body.icons #newtab,body.icons #wordmark,body.icons #task,body.icons #extpanel{display:none}
  body.icons .tab .t,body.icons .tab .x,body.icons .tab .grip{display:none}
  body.icons .tab{justify-content:center;padding:6px 0}
  body.icons #pins{flex-direction:column;align-items:center}
@@ -23,7 +23,9 @@
  .tile:hover{background:#fff}
  .tile.on{outline:2px solid rgba(26,26,30,.75);outline-offset:-1px}
  #list{flex:1;overflow-y:auto;min-height:0;padding-right:2px}
-  #head,#pins,#rail,#dl,#task,#foot{flex-shrink:0}
+  #head,#pins,#rail,#dl,#task,#extpanel,#foot{flex-shrink:0}
+  .extbtn{background:rgba(0,0,0,.07);border:0;color:inherit;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12px}
+  body.dark .extbtn{background:rgba(255,255,255,.12)}
  .tab{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;cursor:pointer;color:#3d3d44;transition:background .15s ease,color .15s ease}
  .tab:hover{background:rgba(255,255,255,.45)}
  .tab.on{background:rgba(255,255,255,.85);color:#111114}
@@ -95,6 +97,15 @@
   <div id="task" style="display:none;border-top:1px solid rgba(0,0,0,.08);padding-top:2px;max-height:32%;overflow-y:auto">
     <div class="sec">TASK MANAGER</div>
     <div id="tasklist"></div>
+  </div>
+  <div id="extpanel" style="display:none;border-top:1px solid rgba(0,0,0,.08);padding-top:2px;max-height:38%;overflow-y:auto">
+    <div class="sec">EXTENSIONS</div>
+    <div id="extlist"></div>
+    <div style="display:flex;gap:6px;padding:6px 2px 2px;flex-wrap:wrap">
+      <button id="extstore" class="extbtn">Chrome Web Store</button>
+      <button id="extdir" class="extbtn">Extensions folder</button>
+    </div>
+    <div style="color:#82828b;font-size:11px;padding:2px 8px 6px">Unpacked Chrome extensions placed in this folder run their content scripts in Ruzt (new tabs pick them up; reload pages to apply in existing tabs). Background service workers are not supported by this engine — Ruzt is not Chromium, so the store's own &quot;Add to Chrome&quot; install cannot run here.</div>
   </div>
   <div id="dl">
     <div class="sec">DOWNLOADS</div>
@@ -202,6 +213,25 @@
      }
      el.appendChild(r); }); }
  function setExtInfo(t){ const e=document.getElementById('extinfo'); if(e) e.textContent=t; }
+ function renderExtPanel(list){
+   const p=document.getElementById('extpanel');
+   p.style.display = p.style.display==='none' ? '' : 'none';
+   const el=document.getElementById('extlist'); el.innerHTML='';
+   if(!list.length){
+     const d=document.createElement('div');
+     d.style.cssText='color:#82828b;padding:0 8px 4px';
+     d.textContent='No extensions installed yet. Browse the Chrome Web Store, download a CRX, unzip it, and put its folder in the extensions folder (button below) — then reopen this panel.';
+     el.appendChild(d); return;
+   }
+   list.forEach(function(t){
+     const r=document.createElement('div'); r.className='dlrow';
+     const n=document.createElement('div'); n.className='n'; n.textContent=t.name+'  v'+t.ver;
+     const s=document.createElement('div'); s.className='s';
+     s.textContent=t.scripts+' content script(s)'+(t.bg?' · background declared (not run by this runtime)':'')+' · '+t.dir;
+     r.appendChild(n); r.appendChild(s); el.appendChild(r); });
+ }
+ document.getElementById('extstore').onclick=()=>post('extstore');
+ document.getElementById('extdir').onclick=()=>post('extdir');
   let dragging=false;
   const rz=document.getElementById('resizer');
   rz.addEventListener('mousedown',function(e){ dragging=true; e.preventDefault(); });

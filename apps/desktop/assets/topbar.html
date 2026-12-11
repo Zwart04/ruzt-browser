@@ -3,7 +3,7 @@
  html,body{margin:0;height:100%;background:#ffffff;color:#1a1a1e;display:flex;flex-direction:column;
   font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
  #row{display:flex;align-items:center;gap:8px;flex:0 0 52px;height:52px;padding:0 14px}
- #tabstrip{display:none;align-items:center;gap:6px;padding:6px 12px 0;overflow-x:auto}
+ #tabstrip{display:none;align-items:center;gap:6px;padding:6px 12px 0;overflow-x:auto;box-sizing:border-box}
  .tchip{display:flex;align-items:center;gap:7px;padding:5px 10px;border-radius:999px;background:rgba(0,0,0,.06);color:#3d3d44;font-size:12.5px;cursor:pointer;white-space:nowrap;max-width:220px}
  .tchip.on{background:#111114;color:#fff}
  .tchip .t{overflow:hidden;text-overflow:ellipsis}
@@ -88,6 +88,7 @@
      if(e.key==='ArrowDown'&&sugItems.length){ e.preventDefault(); sugSel=Math.min(sugSel+1,sugItems.length-1); sugPaint(); return; }
      if(e.key==='ArrowUp'&&sugItems.length){ e.preventDefault(); sugSel=Math.max(sugSel-1,0); sugPaint(); return; }
      if(e.key==='Escape'&&sugItems.length){ sugHide(); return; }
+     if(e.key==='F11'){ e.preventDefault(); post('winfull'); return; }
     if(e.ctrlKey||e.metaKey){
       const k=e.key.toLowerCase();
       if(k==='t'){ e.preventDefault(); post('newtab'); }
@@ -175,13 +176,35 @@
      el.appendChild(c); });
    const nb=document.createElement('div'); nb.className='tchip'; nb.textContent='+';
    nb.onclick=function(){ post('newtab'); }; el.appendChild(nb);
+   const hb=document.createElement('div'); hb.id='tabgrip'; hb.title='Drag to resize tab bar';
+   hb.textContent='\u2195';
+   hb.style.cssText='flex:0 0 auto;cursor:ns-resize;opacity:.55;padding:2px 7px;font-size:12px;user-select:none';
+   el.appendChild(hb);
  }
+ function setTabstripH(h){ document.getElementById('tabstrip').style.height=h+'px'; }
+ let stripDrag=null;
+ document.getElementById('tabstrip').addEventListener('mousedown',function(e){
+   if(e.target.id!=='tabgrip') return;
+   const el=document.getElementById('tabstrip');
+   stripDrag={y:e.clientY,h:parseFloat(el.style.height)||40};
+   e.preventDefault(); e.stopPropagation();
+ });
+ window.addEventListener('mousemove',function(e){
+   if(!stripDrag) return;
+   const h=Math.max(28,Math.min(84,stripDrag.h+(e.clientY-stripDrag.y)));
+   document.getElementById('tabstrip').style.height=h+'px';
+   post('tabbarresize:'+h.toFixed(0));
+ });
+ window.addEventListener('mouseup',function(){
+   if(stripDrag){ stripDrag=null; post('tabbarresizedone'); }
+ });
  function setWinControls(style){
    const L=document.getElementById('winleft'), R=document.getElementById('winright');
    L.innerHTML=''; R.innerHTML=''; L.style.display='none'; R.style.display='none';
-   function dot(color, act, title){
+   function dot(color, act, title, svg){
      const b=document.createElement('button'); b.className='navbtn'; b.title=title;
-     b.style.cssText='width:14px;height:14px;border-radius:50%;padding:0;background:'+color;
+     b.style.cssText='width:15px;height:15px;border-radius:50%;padding:0;background:'+color+';color:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center';
+     b.innerHTML=svg;
      b.onclick=function(){ post(act); }; return b; }
    function wbtn(svg, act, title, danger){
      const b=document.createElement('button'); b.className='navbtn'; b.title=title;
@@ -192,13 +215,20 @@
    const MIN='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12h16"/></svg>';
    const MAX='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>';
    const X='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>';
+   const FULL='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+   const sX='<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>';
+   const sMIN='<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M4 12h16"/></svg>';
+   const sMAX='<svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 4v16M4 12h16"/></svg>';
+   const sFULL='<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
    if(style==='macos'){
      L.style.display='flex';
-     L.appendChild(dot('#ff5f57','winclose','Close'));
-     L.appendChild(dot('#febc2e','winmin','Minimise'));
-     L.appendChild(dot('#28c840','winmax','Maximise'));
+     L.appendChild(dot('#ff5f57','winclose','Close',sX));
+     L.appendChild(dot('#febc2e','winmin','Minimise',sMIN));
+     L.appendChild(dot('#28c840','winmax','Maximise',sMAX));
+     L.appendChild(dot('#3d7bff','winfull','Full screen (F11)',sFULL));
    } else if(style==='windows'){
      R.style.display='flex';
+     R.appendChild(wbtn(FULL,'winfull','Full screen (F11)'));
      R.appendChild(wbtn(MIN,'winmin','Minimise'));
      R.appendChild(wbtn(MAX,'winmax','Maximise'));
      R.appendChild(wbtn(X,'winclose','Close',true));
@@ -206,5 +236,8 @@
  }
  document.getElementById('row').addEventListener('mousedown', function(e){
    if(!e.target.closest('button,input,#tabstrip')) post('drag_window');
+ });
+ document.getElementById('row').addEventListener('dblclick', function(e){
+   if(!e.target.closest('button,input,#tabstrip')) post('winmax');
  });
 </script></body></html>

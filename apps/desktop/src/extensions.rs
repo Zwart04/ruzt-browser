@@ -163,113 +163,108 @@ fn parse_extension_dir(path: PathBuf) -> ExtensionInfo {
     }
 }
 
-/// Chrome match-pattern check (subset: `*://…`, `<all_urls>`, exact scheme,
-/// `*.host` suffix hosts, `*` path glob). Deliberately conservative:
-/// anything unparsable does not match.
-pub fn match_pattern(pattern: &str, url: &str) -> bool {
-    if pattern == "<all_urls>" {
-        return url.starts_with("http://") || url.starts_with("https://");
-    }
-    let Some((p_scheme, p_rest)) = pattern.split_once("://") else {
-        return false;
-    };
-    let Some((u_scheme, u_rest)) = url.split_once("://") else {
-        return false;
-    };
-    if p_scheme != "*" && p_scheme != u_scheme {
-        return false;
-    }
-    if p_scheme == "*" && !(u_scheme == "http" || u_scheme == "https") {
-        return false;
-    }
-    let (p_host, p_path) = split_host_path(p_rest);
-    let (u_host, u_path) = split_host_path(u_rest);
-    if !host_matches(p_host, u_host) {
-        return false;
-    }
-    glob_match(p_path.unwrap_or("/*"), u_path.unwrap_or("/"))
-}
-
-fn split_host_path(rest: &str) -> (&str, Option<&str>) {
-    match rest.find('/') {
-        Some(i) => (&rest[..i], Some(&rest[i..])),
-        None => (rest, None),
-    }
-}
-
-fn host_matches(pattern_host: &str, url_host: &str) -> bool {
-    // Compare hostname parts; an explicit :port in the pattern must match
-    // the URL's port (defaulting by scheme when the URL omits it is handled
-    // by the caller-visible subset: portless URL = no port requirement
-    // mismatch only when the pattern also has no port).
-    let (p_host, p_port) = split_port(pattern_host);
-    let (u_host, u_port) = split_port(url_host);
-    if let Some(pp) = p_port {
-        if u_port != Some(pp) {
-            return false;
+fn escape_regex(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if matches!(
+            c,
+            '.' | '+' | '(' | ')' | '[' | ']' | '{' | '}' | '^' | '$' | '?' | '|' | '\\' | '*'
+        ) {
+            out.push('\\');
         }
+        out.push(c);
     }
-    if p_host == "*" {
-        return true;
-    }
-    if let Some(suffix) = p_host.strip_prefix("*.") {
-        return u_host == suffix || u_host.ends_with(&format!(".{suffix}"));
-    }
-    p_host == u_host
+    out
 }
 
-fn split_port(host: &str) -> (&str, Option<&str>) {
-    match host.rsplit_once(':') {
-        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => (h, Some(p)),
-        _ => (host, None),
+/// Convert a Chrome match pattern to an anchored JS RegExp source.
+/// Returns None for patterns we cannot translate (no `://`).
+pub fn pattern_to_regex(pattern: &str) -> Option<String> {
+    let p = pattern.trim();
+    if p == "<all_urls>" {
+        return Some("^https?://.*$".to_string());
     }
+    let (scheme, rest) = p.split_once("://")?;
+    let scheme_re = if scheme == "*" {
+        "https?".to_string()
+    } else {
+        escape_regex(scheme)
+    };
+    let (host, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/*"),
+    };
+    let host_re = if host == "*" {
+        "[^/]*".to_string()
+    } else if let Some(suffix) = host.strip_prefix("*.") {
+        format!(
+            "(?:[^/]+\\.)?{}",
+            suffix
+                .split('.')
+                .map(escape_regex)
+                .collect::<Vec<_>>()
+                .join("\\.")
+        )
+    } else {
+        host.split('.')
+            .map(|label| {
+                if label == "*" {
+                    "[^.]*".to_string()
+                } else {
+                    escape_regex(label)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\\.")
+    };
+    let path_re = escape_regex(path).replace("\\*", ".*");
+    Some(format!("^{scheme_re}://{host_re}{path_re}$"))
 }
 
-/// Wildcard match where `*` matches any sequence (path globs only).
-fn glob_match(pattern: &str, text: &str) -> bool {
-    let (p, t): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
-    let (mut pi, mut ti) = (0usize, 0usize);
-    let (mut star, mut retry) = (usize::MAX, 0usize);
-    while ti < t.len() {
-        if pi < p.len() && p[pi] == t[ti] {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = pi;
-            retry = ti;
-            pi += 1;
-        } else if star != usize::MAX {
-            pi = star + 1;
-            retry += 1;
-            ti = retry;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-/// Read JS content-script files whose match patterns apply to `url`.
-/// Returns (extension dir name, js source) pairs, in discovery order.
-pub fn content_scripts_for(url: &str, exts: &[ExtensionInfo]) -> Vec<(String, String)> {
+/// Initialization scripts for all extensions: every content script is
+/// registered on every tab, wrapped in a `location.href` guard built
+/// from its match patterns. Selecting scripts by the tab's *creation*
+/// URL (the previous approach) meant extensions never ran after
+/// in-tab navigation; the guard makes them apply per navigation.
+pub fn injected_scripts(exts: &[ExtensionInfo]) -> Vec<String> {
     let mut out = Vec::new();
     for ext in exts {
         for cs in &ext.content_scripts {
-            if !cs.matches.iter().any(|m| match_pattern(m, url)) {
+            let regexes: Vec<String> = cs
+                .matches
+                .iter()
+                .filter_map(|m| pattern_to_regex(m))
+                .collect();
+            if regexes.is_empty() {
                 continue;
             }
+            let mut src = String::new();
             for js_file in &cs.js {
                 match std::fs::read_to_string(ext.path.join(js_file)) {
-                    Ok(src) => out.push((ext.dir_name.clone(), src)),
+                    Ok(s) => {
+                        src.push_str(&s);
+                        src.push('\n');
+                    }
                     Err(e) => eprintln!(
                         "[ruzt] extension {}: cannot read content script {js_file}: {e}",
                         ext.dir_name
                     ),
                 }
             }
+            if src.trim().is_empty() {
+                continue;
+            }
+            let guard = regexes.join("|").replace('\\', "\\\\").replace('\'', "\\'");
+            // Initialization scripts run at document-start, before
+            // <body> exists; defer to DOMContentLoaded like Chrome's
+            // default run_at=document_idle so scripts can touch the DOM.
+            let mut wrapped = format!(
+                "/* ruzt-ext: {} */\n(function(){{try{{if(new RegExp('{}').test(location.href)){{var __run=function(){{",
+                ext.dir_name, guard
+            );
+            wrapped.push_str(&src);
+            wrapped.push_str("};if(document.body){__run();}else{document.addEventListener('DOMContentLoaded',__run,{once:true});}}}catch(e){console.error('[ruzt-ext]',e);}})();");
+            out.push(wrapped);
         }
     }
     out
@@ -488,35 +483,18 @@ mod tests {
     }
 
     #[test]
-    fn match_patterns() {
-        assert!(match_pattern("<all_urls>", "https://a.com/x"));
-        assert!(!match_pattern("<all_urls>", "chrome-extension://a/x"));
-        assert!(match_pattern(
-            "*://*.example.com/*",
-            "https://sub.example.com/foo"
-        ));
-        assert!(match_pattern("*://*.example.com/*", "http://example.com/"));
-        assert!(!match_pattern("*://*.example.com/*", "https://other.com/"));
-        assert!(!match_pattern(
-            "https://example.com/*",
-            "http://example.com/"
-        ));
-        assert!(match_pattern(
-            "https://example.com/a*",
-            "https://example.com/abc"
-        ));
-        assert!(!match_pattern(
-            "https://example.com/a*",
-            "https://example.com/b"
-        ));
-        assert!(match_pattern(
-            "http://127.0.0.1:8000/*",
-            "http://127.0.0.1:8000/"
-        ));
-        assert!(!match_pattern(
-            "http://127.0.0.1:8000/*",
-            "http://127.0.0.1:9000/"
-        ));
+    fn pattern_to_regex_covers_common_forms() {
+        assert_eq!(
+            pattern_to_regex("<all_urls>").as_deref(),
+            Some("^https?://.*$")
+        );
+        let r = pattern_to_regex("http://127.0.0.1:8765/*").unwrap();
+        assert_eq!(r, "^http://127\\.0\\.0\\.1:8765/.*$");
+        let r = pattern_to_regex("*://*.example.com/*").unwrap();
+        assert_eq!(r, "^https?://(?:[^/]+\\.)?example\\.com/.*$");
+        let r = pattern_to_regex("https://example.com/a*").unwrap();
+        assert_eq!(r, "^https://example\\.com/a.*$");
+        assert!(pattern_to_regex("example.com").is_none());
     }
 
     #[test]

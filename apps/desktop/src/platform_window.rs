@@ -93,6 +93,32 @@ impl PlatformWindow {
         self.win.set_maximized(maximized);
     }
 
+    pub fn set_fullscreen(&self, on: bool) {
+        #[cfg(target_os = "linux")]
+        self.win.set_fullscreen(if on {
+            Some(tao::window::Fullscreen::Borderless(None))
+        } else {
+            None
+        });
+        #[cfg(not(target_os = "linux"))]
+        self.win.set_fullscreen(if on {
+            Some(winit::window::Fullscreen::Borderless(None))
+        } else {
+            None
+        });
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.win.fullscreen().is_some()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.win.fullscreen().is_some()
+        }
+    }
+
     /// Update a child view's stored position inside the GtkFixed.
     ///
     /// `WebView::set_bounds` only size-allocates the widget; GtkFixed

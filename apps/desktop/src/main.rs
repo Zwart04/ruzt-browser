@@ -153,6 +153,10 @@ enum UserEvent {
     WinClose,
     WinMin,
     WinMax,
+    WinFull,
+    OpenExtDir,
+    ResizeTabbar(f64),
+    TabbarResizeDone,
     DragWindow,
     ShowDownloads,
     ShowExtensions,
@@ -319,6 +323,8 @@ struct App {
     focus_address_pending: bool,
     /// Suggestions dropdown is open (topbar view grows to fit it).
     suggest_open: bool,
+    /// Tab-strip row height (tabstrip layout only; 28..=84, persisted).
+    tabstrip_h: f64,
     /// A resize/focus event asked for a delayed relayout (see Wakeup arm).
     relayout_until: Option<Instant>,
     focus_attempts: u8,
@@ -610,8 +616,86 @@ fn js_str(s: &str) -> String {
 const SIDEBAR_HTML: &str = include_str!("../assets/sidebar.html");
 const TOPBAR_HTML: &str = include_str!("../assets/topbar.html");
 const WELCOME_HTML: &str = include_str!("../assets/welcome.html");
+const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 /// Internal sentinel URL for the first-run welcome tab (never navigated to).
 const WELCOME_SENTINEL: &str = "ruzt://welcome";
+/// Internal sentinel URL for new-tab pages (never navigated to). Explicit
+/// new tabs open this page; the startup/first tab opens the configured
+/// start page instead, like other browsers.
+const NEW_TAB_URL: &str = "ruzt://newtab";
+/// Internal sentinel URL for the extensions page (tabstrip layout).
+const EXT_URL: &str = "ruzt://extensions";
+
+fn new_tab_html(engine: &str) -> String {
+    let action = match engine {
+        "google" => "https://www.google.com/search",
+        "bing" => "https://www.bing.com/search",
+        _ => "https://duckduckgo.com/",
+    };
+    NEW_TAB_HTML.replace("__RUZT_SEARCH_ACTION__", action)
+}
+
+/// Address-bar text for a tab record URL (internal pages show empty).
+fn address_display(url: &str) -> &str {
+    if url == NEW_TAB_URL || url == EXT_URL {
+        ""
+    } else {
+        url
+    }
+}
+
+/// Internal extensions page (tabstrip layout; sidebar layout uses the
+/// sidebar panel instead). Lists unpacked extensions from the
+/// extensions folder, with links to the Chrome Web Store and the
+/// folder itself.
+fn extensions_page_html(list: &[extensions::ExtensionInfo]) -> String {
+    let dir = extensions::extensions_dir();
+    let mut rows = String::new();
+    if list.is_empty() {
+        rows.push_str(
+            "<p class=\"none\">No extensions installed yet. Browse the Chrome Web \
+             Store, download a CRX, unzip it, and put its folder into the \
+             extensions folder below — then reopen this page.</p>",
+        );
+    }
+    for e in list {
+        let bg = if e.background.is_some() {
+            " · background declared (not run by this runtime)"
+        } else {
+            ""
+        };
+        rows.push_str(&format!(
+            "<div class=\"row\"><div class=\"nm\">{}</div><div class=\"dt\">v{} · {} content script(s){} · {}</div></div>",
+            html_escape(e.manifest_name.as_deref().unwrap_or(&e.dir_name)),
+            html_escape(e.manifest_version.as_deref().unwrap_or("?")),
+            e.content_scripts.len(),
+            bg,
+            html_escape(&e.dir_name)
+        ));
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Extensions</title><style>\
+         html,body{{margin:0;font:14px -apple-system,system-ui,\"Segoe UI\",sans-serif;background:#f4f4f6;color:#17171a}}\
+         main{{max-width:640px;margin:40px auto;padding:0 20px}}\
+         h1{{font-size:20px;margin:0 0 4px}} .sub{{opacity:.65;font-size:12.5px;margin:0 0 20px}}\
+         .row{{background:#fff;border-radius:10px;padding:10px 14px;margin:0 0 8px;box-shadow:0 1px 4px rgba(0,0,0,.08)}}\
+         .nm{{font-weight:650}} .dt{{opacity:.65;font-size:12px;margin-top:2px}} .none{{opacity:.75;line-height:1.5}}\
+         .btns{{display:flex;gap:8px;margin:18px 0;flex-wrap:wrap}}\
+         .btn{{background:#17171a;color:#fff;border:0;border-radius:9px;padding:9px 14px;font-size:13px;cursor:pointer;text-decoration:none}}\
+         .note{{opacity:.65;font-size:12px;line-height:1.55}}\
+         code{{font-family:ui-monospace,monospace;font-size:11.5px}}\
+         @media (prefers-color-scheme:dark){{html,body{{background:#17171a;color:#ececf0}} .row{{background:rgba(255,255,255,.08);box-shadow:none}} .btn{{background:rgba(255,255,255,.12)}}}}\
+         </style></head><body><main>\
+         <h1>Extensions</h1><p class=\"sub\">Unpacked Chrome extensions from <code>{}</code></p>\
+         {rows}\
+         <div class=\"btns\"><a class=\"btn\" href=\"https://chromewebstore.google.com/category/extensions\">Chrome Web Store</a>\
+         <button class=\"btn\" onclick=\"window.ipc.postMessage('extdir')\">Open extensions folder</button></div>\
+         <p class=\"note\">Download a CRX from the store, unzip it, and copy its folder into the extensions folder above. New tabs pick up its content scripts automatically (reload existing pages to apply). Ruzt is not Chromium: the store's own &quot;Add to Chrome&quot; install cannot run here, and background service workers are not supported by this engine. On Windows, WebView2 loads unpacked extensions natively.</p>\
+         </main></body></html>",
+        html_escape(&dir.display().to_string()),
+        rows = rows
+    )
+}
 
 /// Per-OS config dir for Ruzt state (welcome marker today, settings later).
 fn config_dir_path() -> std::path::PathBuf {
@@ -679,6 +763,10 @@ fn default_search_engine() -> String {
     "duckduckgo".to_string()
 }
 
+fn default_tabstrip_h() -> f64 {
+    40.0
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Settings {
     start_page: String,
@@ -687,6 +775,9 @@ struct Settings {
     controls: String,
     #[serde(default = "default_search_engine")]
     search_engine: String,
+    /// Tab-strip row height in tabstrip layout (draggable, clamped).
+    #[serde(default = "default_tabstrip_h")]
+    tabstrip_h: f64,
 }
 
 impl Default for Settings {
@@ -697,6 +788,7 @@ impl Default for Settings {
             tab_icons: "site".to_string(),
             controls: "native".to_string(),
             search_engine: default_search_engine(),
+            tabstrip_h: default_tabstrip_h(),
         }
     }
 }
@@ -912,6 +1004,21 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::WinMin)
     } else if body == "winmax" {
         Some(UserEvent::WinMax)
+    } else if body == "winfull" {
+        Some(UserEvent::WinFull)
+    } else if body == "extstore" {
+        Some(UserEvent::NewTab(Some(
+            "https://chromewebstore.google.com/category/extensions".to_string(),
+        )))
+    } else if body == "extdir" {
+        Some(UserEvent::OpenExtDir)
+    } else if body == "tabbarresizedone" {
+        Some(UserEvent::TabbarResizeDone)
+    } else if let Some(h) = body
+        .strip_prefix("tabbarresize:")
+        .and_then(|s| s.parse::<f64>().ok())
+    {
+        Some(UserEvent::ResizeTabbar(h))
     } else if body == "drag_window" {
         Some(UserEvent::DragWindow)
     } else if body == "split" {
@@ -1029,7 +1136,11 @@ impl App {
     }
 
     fn topbar_h(&self) -> f64 {
-        let base = if self.layout_strip { 92.0 } else { TOPBAR_H };
+        let base = if self.layout_strip {
+            TOPBAR_H + self.tabstrip_h.clamp(28.0, 84.0)
+        } else {
+            TOPBAR_H
+        };
         // The suggestions dropdown lives inside the topbar view, so the
         // view grows while it is open (overlaying the page top).
         base + if self.suggest_open { 184.0 } else { 0.0 }
@@ -1315,6 +1426,10 @@ impl App {
                     .collect();
                 let _ =
                     topbar.evaluate_script(&format!("renderTabsTop([{}])", strip_tabs.join(",")));
+                let _ = topbar.evaluate_script(&format!(
+                    "setTabstripH({})",
+                    self.tabstrip_h.clamp(28.0, 84.0) as i32
+                ));
             }
             let _ = topbar.evaluate_script(&format!("setExt({})", self.extensions_list.len()));
             let _ =
@@ -1323,8 +1438,10 @@ impl App {
                 .active_tab
                 .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
             {
-                let _ =
-                    topbar.evaluate_script(&format!("setAddress({})", js_str(&active.record.url)));
+                let _ = topbar.evaluate_script(&format!(
+                    "setAddress({})",
+                    js_str(address_display(&active.record.url))
+                ));
             }
         }
     }
@@ -1340,8 +1457,10 @@ impl App {
             self.active_tab
                 .and_then(|id| self.tabs.iter().find(|t| t.record.id == id)),
         ) {
-            let _ =
-                topbar.evaluate_script(&format!("setAddressForce({})", js_str(&active.record.url)));
+            let _ = topbar.evaluate_script(&format!(
+                "setAddressForce({})",
+                js_str(address_display(&active.record.url))
+            ));
         }
     }
 
@@ -1421,9 +1540,14 @@ impl App {
                     let _ = proxy.send_event(UserEvent::DownloadFinished { label, success });
                 }
             });
-        // First-run welcome tab is a bundled page, not a network URL.
+        // First-run welcome tab and new-tab pages are bundled pages,
+        // not network URLs.
         if url == WELCOME_SENTINEL {
             builder = builder.with_html(WELCOME_HTML);
+        } else if url == NEW_TAB_URL {
+            builder = builder.with_html(new_tab_html(&self.settings.search_engine));
+        } else if url == EXT_URL {
+            builder = builder.with_html(extensions_page_html(&self.extensions_list));
         } else {
             builder = builder.with_url(url);
         }
@@ -1443,6 +1567,8 @@ impl App {
                         tab_id,
                         url: url.to_string(),
                     });
+                } else if body == "extdir" {
+                    let _ = ipc_proxy.send_event(UserEvent::OpenExtDir);
                 } else if body == "welcome_default" {
                     let _ = ipc_proxy.send_event(UserEvent::MakeDefault);
                 } else if let Some(choice) = body.strip_prefix("welcome:") {
@@ -1468,10 +1594,11 @@ impl App {
             if let Some(cosmetic) = adblock::cosmetic_script_for(url, &adblock::rules()) {
                 builder = builder.with_initialization_script(cosmetic);
             }
-            for (ext_name, src) in extensions::content_scripts_for(url, &self.extensions_list) {
-                let wrapped = format!(
-                    "/* ruzt-ext: {ext_name} */\n(function(){{try{{\n{src}\n}}catch(e){{console.error('[ruzt-ext {ext_name}]',e)}}}})();"
-                );
+            // Content scripts for ALL extensions, each guarded by a
+            // location.href match-pattern regex so they apply on
+            // in-tab navigations too (not just tabs created for a
+            // matching URL).
+            for wrapped in extensions::injected_scripts(&self.extensions_list) {
                 builder = builder.with_initialization_script(wrapped);
             }
         }
@@ -1527,15 +1654,20 @@ impl App {
         Ok(())
     }
 
-    fn add_tab(&mut self, url: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    fn add_tab(
+        &mut self,
+        url: Option<String>,
+        new_tab_page: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let previous = self.active_tab;
         let id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
         let engine = self.settings.search_engine.clone();
-        let start = url
-            .as_deref()
-            .map(|u| normalize_with(u, &engine))
-            .unwrap_or_else(home_url);
+        let start = match url.as_deref() {
+            Some(u) => normalize_with(u, &engine),
+            None if new_tab_page => NEW_TAB_URL.to_string(),
+            None => home_url(),
+        };
         self.tabs.push(TabView {
             record: TabRecord::new_saved(
                 id,
@@ -1550,7 +1682,11 @@ impl App {
         let idx = self.tabs.len() - 1;
         self.create_tab_view(idx, &start)?;
         self.tabs[idx].record.mark_active(now_s())?;
-        self.tabs[idx].record.title = start.clone();
+        self.tabs[idx].record.title = if start == NEW_TAB_URL {
+            "New Tab".to_string()
+        } else {
+            start.clone()
+        };
         // Background the previous tab only once the new renderer exists,
         // so a creation failure leaves the current page untouched.
         // (Metadata stays; renderer stays alive until the memory manager
@@ -1706,7 +1842,7 @@ impl App {
             .map(|t| t.record.id);
         match target {
             Some(id) => self.switch_tab(id)?,
-            None => self.add_tab(None)?,
+            None => self.add_tab(None, true)?,
         }
         self.sync_chrome();
         Ok(())
@@ -1750,7 +1886,7 @@ impl App {
         let Some(orig) = self.active_tab else {
             return Ok(());
         };
-        if let Err(e) = self.add_tab(None) {
+        if let Err(e) = self.add_tab(None, true) {
             eprintln!("[ruzt] split: failed to open pane: {e}");
             return Err(e);
         }
@@ -1790,13 +1926,26 @@ impl App {
             .map(|t| t.record.url.clone())
             .unwrap_or_else(home_url);
         if let Some(v) = &self.peek_view {
-            v.load_url(&url)?;
+            if url == NEW_TAB_URL {
+                let _ = v.load_html(&new_tab_html(&self.settings.search_engine));
+            } else if url == EXT_URL {
+                let _ = v.load_html(&extensions_page_html(&self.extensions_list));
+            } else {
+                v.load_url(&url)?;
+            }
             self.peek_tab = Some(TabId(tab_id));
             self.layout_all();
             return Ok(());
         }
         let window = self.window.as_ref().expect("window before peek");
-        let view = window.build_view(WebViewBuilder::new().with_url(&url))?;
+        let peek_builder = if url == NEW_TAB_URL {
+            WebViewBuilder::new().with_html(new_tab_html(&self.settings.search_engine))
+        } else if url == EXT_URL {
+            WebViewBuilder::new().with_html(extensions_page_html(&self.extensions_list))
+        } else {
+            WebViewBuilder::new().with_url(&url)
+        };
+        let view = window.build_view(peek_builder)?;
         self.peek_view = Some(view);
         self.peek_tab = Some(TabId(tab_id));
         self.layout_all();
@@ -2000,7 +2149,7 @@ impl App {
                     .and_then(|v| v.as_str())
                     .unwrap_or("about:blank")
                     .to_string();
-                match self.add_tab(Some(url)) {
+                match self.add_tab(Some(url), false) {
                     Ok(()) => serde_json::json!({ "id": self.active_tab.map(|t| t.0) }).to_string(),
                     Err(e) => {
                         eprintln!("[ruzt] ext tabs.create failed: {e}");
@@ -2179,7 +2328,8 @@ impl AppWithProxy {
                 }
             }
             UserEvent::NewTab(url) => {
-                let _ = app.add_tab(url);
+                let new_tab_page = url.is_none();
+                let _ = app.add_tab(url, new_tab_page);
             }
             UserEvent::SwitchTab(id) => {
                 let _ = app.switch_tab(TabId(id));
@@ -2244,6 +2394,7 @@ impl AppWithProxy {
                     tab_icons: icons,
                     controls,
                     search_engine: engine,
+                    tabstrip_h: app.tabstrip_h,
                 };
                 app.layout_strip = layout == "tabstrip";
                 save_settings(&app.settings);
@@ -2458,6 +2609,34 @@ impl AppWithProxy {
                     w.set_maximized(!now_max);
                 }
             }
+            UserEvent::WinFull => {
+                if let Some(w) = &app.window {
+                    let now_full = w.is_fullscreen();
+                    w.set_fullscreen(!now_full);
+                }
+            }
+            UserEvent::OpenExtDir => {
+                let dir = extensions::extensions_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                #[cfg(target_os = "linux")]
+                let opener = "xdg-open";
+                #[cfg(target_os = "macos")]
+                let opener = "open";
+                #[cfg(target_os = "windows")]
+                let opener = "explorer";
+                match std::process::Command::new(opener).arg(&dir).spawn() {
+                    Ok(_) => eprintln!("[ruzt] extensions folder opened: {}", dir.display()),
+                    Err(e) => eprintln!("[ruzt] open extensions folder failed: {e}"),
+                }
+            }
+            UserEvent::ResizeTabbar(h) => {
+                app.tabstrip_h = h.clamp(28.0, 84.0);
+                app.layout_all();
+            }
+            UserEvent::TabbarResizeDone => {
+                app.settings.tabstrip_h = app.tabstrip_h;
+                save_settings(&app.settings);
+            }
             UserEvent::DragWindow =>
             {
                 #[cfg(not(target_os = "macos"))]
@@ -2522,10 +2701,44 @@ impl AppWithProxy {
                 if app.sidebar_mode == SidebarMode::Hidden {
                     app.sidebar_mode = SidebarMode::Full;
                 }
-                if let Some(sidebar) = &app.chrome {
-                    let _ = sidebar.evaluate_script(
-                        "var e=document.getElementById('extinfo'); if(e){e.scrollIntoView({block:'nearest'}); e.style.fontWeight='700'; setTimeout(function(){e.style.fontWeight='';},900);}",
-                    );
+                // Re-discover so unpacked extensions dropped into the
+                // folder appear (and inject into new tabs) without a
+                // restart.
+                app.extensions_list =
+                    extensions::discover_extensions(&extensions::extensions_dir());
+                if app.layout_strip {
+                    // No sidebar to host the panel: use the internal
+                    // extensions page tab (focused if already open).
+                    match app
+                        .tabs
+                        .iter()
+                        .find(|t| t.record.url == EXT_URL)
+                        .map(|t| t.record.id)
+                    {
+                        Some(id) => {
+                            let _ = app.switch_tab(id);
+                        }
+                        None => {
+                            let _ = app.add_tab(Some(EXT_URL.to_string()), false);
+                        }
+                    }
+                } else if let Some(sidebar) = &app.chrome {
+                    let items: Vec<String> = app
+                        .extensions_list
+                        .iter()
+                        .map(|e| {
+                            format!(
+                                "{{\"name\":{},\"ver\":{},\"scripts\":{},\"bg\":{},\"dir\":{}}}",
+                                js_str(e.manifest_name.as_deref().unwrap_or(&e.dir_name)),
+                                js_str(e.manifest_version.as_deref().unwrap_or("?")),
+                                e.content_scripts.len(),
+                                e.background.is_some(),
+                                js_str(&e.dir_name)
+                            )
+                        })
+                        .collect();
+                    let _ =
+                        sidebar.evaluate_script(&format!("renderExtPanel([{}])", items.join(",")));
                 }
                 app.sync_chrome();
             }
@@ -2695,10 +2908,10 @@ impl AppWithProxy {
             startup_log("session restored");
         } else if welcome_needed() {
             eprintln!("[ruzt] first run: opening welcome setup tab");
-            if let Err(e) = self.app.add_tab(Some(WELCOME_SENTINEL.to_string())) {
+            if let Err(e) = self.app.add_tab(Some(WELCOME_SENTINEL.to_string()), false) {
                 eprintln!("failed to create welcome tab: {e}");
             }
-        } else if let Err(e) = self.app.add_tab(None) {
+        } else if let Err(e) = self.app.add_tab(None, false) {
             eprintln!("failed to create first tab: {e}");
         }
         self.app.layout_all();
@@ -3175,6 +3388,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let extensions_list = extensions::init_extensions();
     let settings = load_settings();
     let layout_strip_init = settings.layout == "tabstrip";
+    let tabstrip_h_init = settings.tabstrip_h.clamp(28.0, 84.0);
     let theme_dark_init = system_prefers_dark();
     apply_gtk_dark_preference(theme_dark_init);
     let win = match WindowBuilder::new()
@@ -3220,6 +3434,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             spaces: default_spaces(),
             active_space: 1,
             extensions_list,
+            tabstrip_h: tabstrip_h_init,
             ..App::default()
         },
         proxy: Some(proxy),
@@ -3247,6 +3462,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let extensions_list = extensions::init_extensions();
     let settings = load_settings();
     let layout_strip_init = settings.layout == "tabstrip";
+    let tabstrip_h_init = settings.tabstrip_h.clamp(28.0, 84.0);
     let theme_dark_init = system_prefers_dark();
     let mut handler = AppWithProxy {
         app: App {
@@ -3259,6 +3475,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             spaces: default_spaces(),
             active_space: 1,
             extensions_list,
+            tabstrip_h: tabstrip_h_init,
             ..App::default()
         },
         proxy: Some(proxy),

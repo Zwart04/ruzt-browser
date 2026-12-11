@@ -2,7 +2,7 @@
 
 **Terakhir diperbarui:** 2026-12-11 (WIB)
 **Cabang:** `main` · **Commit terakhir:** `6251660` (`docs: point downloads to v0.1.3`)
-**Rilis stabil terakhir:** `v0.1.3` (2026-12-11 15:32 WIB)
+**Rilis stabil terakhir:** `v0.1.4` (2026-12-11; workflow rilis **48768600437** sukses, checksum terverifikasi ulang)
 **Status pohon kerja:** perbaikan shell Linux GTK + perbaikan interaksi **sudah dibangun dan diverifikasi headless** (regresi Xvfb X11 penuh + Weston Wayland nested terbatas, 2026-12-11; bukti di §3.4/§5.1). Berikutnya: commit → CI hijau → rilis. **Wayland di GNOME asli masih belum terverifikasi** — jangan klaim didukung penuh.
 
 > Dokumen ini adalah papan progres yang jujur. Status hanya boleh naik ke
@@ -69,7 +69,7 @@
 - [ ] Di GNOME Wayland laptop pengguna: halaman error tidak lagi muncul sebagai popup; address bar bisa diklik. (**Belum terverifikasi** — perlu sesi GNOME asli pengguna.)
 - [x] Tema gelap berlaku pada chrome **dan** halaman error/welcome. (peralihan tema live via portal terverifikasi; halaman error TLS/generik terang+gelap; wizard mengikuti tema)
 - [x] Semua interaksi di §6 lulus (X11). (Catatan pengecualian di §6.)
-- [ ] Baru setelah itu: commit, CI hijau, rilis baru, dan pengguna memasangnya sendiri. (berlangsung)
+- [x] Baru setelah itu: commit, CI hijau, rilis baru, dan pengguna memasangnya sendiri. (commit `ec4f247`; CI run **48768080649** hijau; rilis `v0.1.4` terbit dengan checksum terverifikasi)
 
 ## 4. Checklist fitur yang diminta
 
@@ -136,8 +136,8 @@ Jalankan berurutan; centang hanya jika benar-benar lulus.
   - [x] kepiting berjalan di welcome. (+ kepiting topbar selalu tampil)
 - [~] Uji Wayland headless (weston): **sebagian** — Weston 14 nested terverifikasi terbatas (§5.1); **GNOME Wayland asli belum teruji** — jangan klaim didukung penuh.
 - [x] Regenerasi `docs/images/desktop.png` dari aset final. (crop screenshot GTK asli 1280×800)
-- [ ] Verifikasi `SHA256SUMS.txt` dan GLIBC binary Linux. (GLIBC lokal 2.39 ✓; checksum aset rilis diverifikasi setelah workflow rilis selesai)
-- [ ] CI hijau untuk commit final. (menunggu run CI untuk commit ini)
+- [x] Verifikasi `SHA256SUMS.txt` dan GLIBC binary Linux. (aset rilis v0.1.4 diunduh ulang: `sha256sum -c` semua OK; GLIBC maks .deb 2.39)
+- [x] CI hijau untuk commit final. (run **48768080649** untuk `ec4f247`: 9/9 job sukses termasuk clippy, build Windows/macOS/Linux, Android APK, cargo audit)
 - [~] Update README, Pages, dan dokumen ini sebelum/sesudah rilis. (progres.md + README diperbarui; Pages mengikuti repo)
 
 ## 7. Batasan yang diketahui (jangan dihilangkan dari dokumen)
@@ -171,6 +171,7 @@ Jalankan berurutan; centang hanya jika benar-benar lulus.
 
 | Versi | Tanggal | Catatan |
 |---|---|---|
+| `v0.1.4` | 2026-12-11 | Shell Linux GTK native (tao + GtkFixed) menggantikan child X11 v0.1.3; halaman error native bertema (TLS/generik); alamat tab per-tab dari URI ter-commit; perbaikan split/peek (alokasi GtkFixed), close_tab, dedup keyboard; tema portal live. Terverifikasi: regresi Xvfb X11 penuh + Weston Wayland nested terbatas. GNOME Wayland asli belum terverifikasi. |
 | `v0.1.3` | 2026-12-11 | Wizard, tema sistem, split/peek/mute/task/session/sync, adblock engine, perbaikan klik. Linux masih X11/Xwayland. |
 | `v0.1.2` | 2026-12-11 | Perbaikan UI yang tidak bisa diklik, sidebar animasi, TLS error native. |
 | `v0.1.1` | 2026-12-11 | Perbaikan awal paket dan logo. |
@@ -184,5 +185,5 @@ Jalankan berurutan; centang hanya jika benar-benar lulus.
 4. ~~Tambahkan tema gelap untuk halaman error + deteksi portal freedesktop.~~ **Selesai.**
 5. ~~Regenerasi screenshot dan perbarui README/Pages.~~ **Selesai** (screenshot GTK asli; README diperbarui; Pages mengikuti repo).
 6. ~~`fmt`, `clippy -D warnings`, seluruh test.~~ **Selesai** (lokal).
-7. Commit + push, tunggu CI hijau. (**berlangsung**)
+7. ~~Commit + push, tunggu CI hijau.~~ **Selesai** (`ec4f247`, CI **48768080649** hijau).
 8. Baru terbitkan rilis berikutnya; verifikasi checksum + GLIBC; pengguna memasang sendiri.

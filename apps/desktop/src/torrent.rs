@@ -38,10 +38,7 @@ fn magnet_label(magnet: &str) -> String {
 
 /// Start the torrent thread. Returns a sender for AddMagnet commands.
 /// The thread owns the librqbit Session for its whole lifetime.
-pub fn start(
-    download_dir: PathBuf,
-    proxy: EventLoopProxy<UserEvent>,
-) -> Sender<TorrentCmd> {
+pub fn start(download_dir: PathBuf, proxy: EventLoopProxy<UserEvent>) -> Sender<TorrentCmd> {
     let (tx, rx) = channel::<TorrentCmd>();
     std::thread::Builder::new()
         .name("ruzt-torrent".to_string())
@@ -137,5 +134,53 @@ async fn run_loop(
             });
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Live-network test (ignored by default): adds the librqbit docs
+    /// example magnet and asserts the engine reaches a non-error state
+    /// with metadata (total_bytes > 0). This exercises the same public
+    /// librqbit API (Session::new + add_torrent from_url) that the
+    /// service thread uses in production.
+    /// Run manually: cargo test -p ruzt-desktop live_torrent -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires network/DHT; run manually"]
+    fn live_torrent_metadata_fetch() {
+        let dir = std::env::temp_dir().join("ruzt-torrent-live-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let handle = runtime.block_on(async {
+            let session = Session::new(dir.clone()).await.unwrap();
+            let resp = session
+                .add_torrent(
+                    AddTorrent::from_url(
+                        "magnet:?xt=urn:btih:cab507494d02ebb1178b38f2e9d7be299c86b862",
+                    ),
+                    None,
+                )
+                .await
+                .unwrap();
+            resp.into_handle().expect("handle after metadata")
+        });
+        let stats = handle.stats();
+        eprintln!(
+            "live torrent stats: state={:?} total={} progress={}",
+            stats.state,
+            stats.total_bytes,
+            stats.progress_bytes_human_readable()
+        );
+        assert!(stats.error.is_none(), "torrent error: {:?}", stats.error);
+        assert!(
+            stats.total_bytes > 0,
+            "metadata not fetched (total_bytes=0)"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

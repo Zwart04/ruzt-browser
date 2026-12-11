@@ -65,15 +65,31 @@ enum UserEvent {
     SwitchTab(u64),
     CloseTab(u64),
     NavigateMain(String), // main view reports its current URL (address bar sync)
-    ExtMessage { tab_id: u64, body: String }, // extension-runtime IPC (macOS/Linux)
+    ExtMessage {
+        tab_id: u64,
+        body: String,
+    }, // extension-runtime IPC (macOS/Linux)
     ToggleSidebar,
     SwitchSpace(u64),
-    DownloadStarted { label: String, detail: String },
-    DownloadFinished { label: String, success: bool },
+    DownloadStarted {
+        label: String,
+        detail: String,
+    },
+    DownloadFinished {
+        label: String,
+        success: bool,
+    },
     TorrentAdd(String),
     WelcomeDone(String), // first-run setup finished (start-page choice)
-    TorrentProgress { id: u64, label: String, status: String },
-    TorrentError { id: u64, msg: String },
+    TorrentProgress {
+        id: u64,
+        label: String,
+        status: String,
+    },
+    TorrentError {
+        id: u64,
+        msg: String,
+    },
     OpenDownload(u64),
 }
 
@@ -91,9 +107,21 @@ struct SpaceDef {
 
 fn default_spaces() -> Vec<SpaceDef> {
     vec![
-        SpaceDef { id: 1, name: "Personal", color: "#8fbcff" },
-        SpaceDef { id: 2, name: "Work", color: "#7ee2a0" },
-        SpaceDef { id: 3, name: "Study", color: "#ffd479" },
+        SpaceDef {
+            id: 1,
+            name: "Personal",
+            color: "#8fbcff",
+        },
+        SpaceDef {
+            id: 2,
+            name: "Work",
+            color: "#7ee2a0",
+        },
+        SpaceDef {
+            id: 3,
+            name: "Study",
+            color: "#ffd479",
+        },
     ]
 }
 
@@ -115,9 +143,13 @@ fn downloads_dir() -> std::path::PathBuf {
         .or_else(|| {
             std::env::var("HOME").ok().map(|h| {
                 #[cfg(target_os = "windows")]
-                { std::path::PathBuf::from(h).join("Downloads").join("Ruzt") }
+                {
+                    std::path::PathBuf::from(h).join("Downloads").join("Ruzt")
+                }
                 #[cfg(not(target_os = "windows"))]
-                { std::path::PathBuf::from(h).join("Downloads").join("Ruzt") }
+                {
+                    std::path::PathBuf::from(h).join("Downloads").join("Ruzt")
+                }
             })
         })
         .unwrap_or_else(|| std::path::PathBuf::from("Downloads/Ruzt"));
@@ -155,7 +187,13 @@ fn unique_download_path(url: &str, suggested: &std::path::Path) -> std::path::Pa
 
 fn open_download_path(path: &str) {
     let p = std::path::Path::new(path);
-    let target = if p.is_dir() { p.to_path_buf() } else { p.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| p.to_path_buf()) };
+    let target = if p.is_dir() {
+        p.to_path_buf()
+    } else {
+        p.parent()
+            .map(|x| x.to_path_buf())
+            .unwrap_or_else(|| p.to_path_buf())
+    };
     #[cfg(target_os = "linux")]
     let _ = std::process::Command::new("xdg-open").arg(&target).spawn();
     #[cfg(target_os = "macos")]
@@ -294,8 +332,7 @@ fn config_dir_path() -> std::path::PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Ok(home) = std::env::var("HOME") {
-            return std::path::PathBuf::from(home)
-                .join("Library/Application Support/Ruzt");
+            return std::path::PathBuf::from(home).join("Library/Application Support/Ruzt");
         }
     }
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
@@ -315,7 +352,9 @@ fn welcome_marker_path() -> std::path::PathBuf {
 
 /// First run = no marker yet and no explicit start URL override.
 fn welcome_needed() -> bool {
-    std::env::var("RUZT_START_URL").map(|v| v.trim().is_empty()).unwrap_or(true)
+    std::env::var("RUZT_START_URL")
+        .map(|v| v.trim().is_empty())
+        .unwrap_or(true)
         && !welcome_marker_path().exists()
 }
 
@@ -333,11 +372,20 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::ToggleSidebar)
     } else if let Some(u) = body.strip_prefix("nav:") {
         Some(UserEvent::Navigate(u.to_string()))
-    } else if let Some(id) = body.strip_prefix("tab:").and_then(|s| s.parse::<u64>().ok()) {
+    } else if let Some(id) = body
+        .strip_prefix("tab:")
+        .and_then(|s| s.parse::<u64>().ok())
+    {
         Some(UserEvent::SwitchTab(id))
-    } else if let Some(id) = body.strip_prefix("close:").and_then(|s| s.parse::<u64>().ok()) {
+    } else if let Some(id) = body
+        .strip_prefix("close:")
+        .and_then(|s| s.parse::<u64>().ok())
+    {
         Some(UserEvent::CloseTab(id))
-    } else if let Some(id) = body.strip_prefix("space:").and_then(|s| s.parse::<u64>().ok()) {
+    } else if let Some(id) = body
+        .strip_prefix("space:")
+        .and_then(|s| s.parse::<u64>().ok())
+    {
         Some(UserEvent::SwitchSpace(id))
     } else if let Some(m) = body.strip_prefix("magnet:") {
         Some(UserEvent::TorrentAdd(m.to_string()))
@@ -350,7 +398,11 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
 
 impl App {
     fn sidebar_width(&self) -> f64 {
-        if self.sidebar_visible { SIDEBAR_W } else { 0.0 }
+        if self.sidebar_visible {
+            SIDEBAR_W
+        } else {
+            0.0
+        }
     }
 
     fn sidebar_bounds(&self, _w: f64, h: f64) -> Rect {
@@ -465,10 +517,8 @@ impl App {
                 .active_tab
                 .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
             {
-                let _ = topbar.evaluate_script(&format!(
-                    "setAddress({})",
-                    js_str(&active.record.url)
-                ));
+                let _ =
+                    topbar.evaluate_script(&format!("setAddress({})", js_str(&active.record.url)));
             }
         }
     }
@@ -520,7 +570,9 @@ impl App {
                         .as_ref()
                         .and_then(|p| p.file_name())
                         .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| url.rsplit('/').next().unwrap_or("download").to_string());
+                        .unwrap_or_else(|| {
+                            url.rsplit('/').next().unwrap_or("download").to_string()
+                        });
                     let _ = proxy.send_event(UserEvent::DownloadFinished { label, success });
                 }
             });
@@ -587,7 +639,13 @@ impl App {
         self.next_tab_id += 1;
         let start = url.as_deref().map(normalize).unwrap_or_else(home_url);
         self.tabs.push(TabView {
-            record: TabRecord::new_saved(id, ProfileId(1), SpaceId(self.active_space), start.clone(), now_s()),
+            record: TabRecord::new_saved(
+                id,
+                ProfileId(1),
+                SpaceId(self.active_space),
+                start.clone(),
+                now_s(),
+            ),
             view: None,
         });
         let idx = self.tabs.len() - 1;
@@ -692,7 +750,9 @@ impl App {
 
     fn ensure_torrent_service(&mut self) {
         if self.torrent_tx.is_none() {
-            let Some(proxy) = self.proxy.clone() else { return };
+            let Some(proxy) = self.proxy.clone() else {
+                return;
+            };
             let dir = downloads_dir().join("torrents");
             let _ = std::fs::create_dir_all(&dir);
             self.torrent_tx = Some(torrent::start(dir, proxy));
@@ -885,7 +945,10 @@ impl AppWithProxy {
                     _ => "https://duckduckgo.com/",
                 };
                 let _ = std::fs::write(&marker, format!("{choice}\n{start_url}\n"));
-                eprintln!("[ruzt] welcome done: start={start_url} marker={}", marker.display());
+                eprintln!(
+                    "[ruzt] welcome done: start={start_url} marker={}",
+                    marker.display()
+                );
                 if let Some(id) = app.active_tab {
                     if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id == id) {
                         t.record.url = start_url.to_string();
@@ -926,7 +989,11 @@ impl AppWithProxy {
                     .rev()
                     .find(|d| d.kind == "http" && d.label == label && d.status == "downloading")
                 {
-                    item.status = if success { "completed".to_string() } else { "failed".to_string() };
+                    item.status = if success {
+                        "completed".to_string()
+                    } else {
+                        "failed".to_string()
+                    };
                     let detail = item.detail.clone();
                     if success {
                         item.label = std::path::Path::new(&detail)

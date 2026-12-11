@@ -6,23 +6,28 @@
 
 Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly. A shared Rust core drives system WebView2 / WKWebView / WebKitGTK / Android WebView — no Electron, no bundled Chromium, no telemetry. Free and open source under GPL-3.0-or-later.
 
-[Download v0.1.5](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.5) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
+[Download v0.1.6](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
 
-<sub>Version 0.1.5 · GPL-3.0-or-later · Windows · macOS · Linux · Android</sub>
+<sub>Version 0.1.6 · GPL-3.0-or-later · Windows · macOS · Linux · Android</sub>
 
 [![CI](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-> **Development status (2026-12-11):** `v0.1.5` is the latest published
-> release. The Linux GTK-native shell on `main` (which fixes the floating
-> WebKit error view / unclickable address bar on Wayland) has been built
-> and verified headless: a full Xvfb X11 interaction regression passes, and
-> a nested-Weston Wayland check shows a single composited window with no
-> floating views. **v0.1.4 then regressed on a real GNOME Wayland host**
-> (window widened, then the app died): frame-extent feedback in layout
-> plus WebKitGTK's fractional-scaling viewport were the root causes; both
-> are fixed in `v0.1.5` and verified headless (X11 + nested Weston) and
-> on the reporter's real GNOME Wayland machine (normal, no crash,
-> 2026-12-11) — see [progres.md](progres.md) §3.5 for evidence.
+> **Development status (2026-12-11):** `v0.1.6` is the latest published
+> release. It adds an internal New Tab page (new tabs no longer open the
+> start-page search homepage), a working Extensions panel/page with
+> Chrome Web Store browsing, install-by-ID CRX installs and unpacked
+> Chrome-extension content scripts (see [progres.md](progres.md) §3.8–§3.9
+> for the honest capability limits), fullscreen window controls in both
+> custom button styles (plus F11), and a draggable, persisted tab-bar
+> height in tabstrip layout. Address-bar search suggestions, focus
+> hardening, and the flicker/stale-address fixes from the v0.1.6 test
+> builds are included. Verified headless (Xvfb X11 + nested Weston:
+> typing, suggestions, extension injection, fullscreen enter/exit,
+> resize fuzz) and syntax-level on Windows/macOS via CI builds; the
+> GNOME Wayland fixes that landed in `v0.1.5` were confirmed normal on
+> the reporter's real machine (2026-12-11) — a fresh GNOME retest of
+> `v0.1.6` remains the last verification gate. See §3.5–§3.9 in
+> [progres.md](progres.md) for evidence.
 
 <br clear="all">
 
@@ -180,12 +185,12 @@ on macOS to build.
 
 ## CI & releases
 
-**Downloads (v0.1.5):**
-[Linux .deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser_0.1.5_amd64.deb) ·
-[Linux tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser-0.1.5-linux-x86_64.tar.gz) ·
-[Windows .zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser-0.1.5-windows-x86_64.zip) ·
-[macOS .dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser-0.1.5-macos.dmg) ·
-[Android .apk](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser-android.apk) ·
+**Downloads (v0.1.6):**
+[Linux .deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb) ·
+[Linux tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz) ·
+[Windows .zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip) ·
+[macOS .dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg) ·
+[Android .apk](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk) ·
 [All releases](https://github.com/Zwart04/ruzt-browser/releases)
 
 Install notes: the macOS DMG is unsigned (right-click → Open on first

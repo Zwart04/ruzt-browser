@@ -1,0 +1,175 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/update (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: release (linux deb + tarball)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install WebKitGTK dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev dpkg-dev
+      - name: Build
+        run: cargo build --release -p ruzt-desktop
+      - name: Package .deb and tarball
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          ./packaging/build-deb.sh "$VER" target/release/ruzt-browser "ruzt-browser_${VER}_amd64.deb"
+          tar czf "ruzt-browser-${VER}-linux-x86_64.tar.gz" README.md LICENSE target/release/ruzt-browser
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            ruzt-browser_*.deb
+            ruzt-browser-*.tar.gz
+
+  windows:
+    name: release (windows exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build
+        run: cargo build --release -p ruzt-desktop --target x86_64-pc-windows-msvc
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          $ver = $tag.TrimStart('v')
+          Copy-Item target/x86_64-pc-windows-msvc/release/ruzt-browser.exe ruzt-browser.exe
+          Compress-Archive -Path ruzt-browser.exe, README.md, LICENSE -DestinationPath "ruzt-browser-$ver-windows-x86_64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: ruzt-browser-*.zip
+
+  macos:
+    name: release (macos dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release -p ruzt-desktop
+      - name: Bundle app and create DMG (unsigned, not notarized)
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          APP="staging/Ruzt Browser.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/release/ruzt-browser "$APP/Contents/MacOS/ruzt-browser"
+          cp LICENSE "$APP/Contents/Resources/LICENSE"
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//Encoding//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Ruzt Browser</string>
+            <key>CFBundleDisplayName</key><string>Ruzt Browser</string>
+            <key>CFBundleExecutable</key><string>ruzt-browser</string>
+            <key>CFBundleIdentifier</key><string>com.ruzt.browser</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>__VER__</string>
+            <key>CFBundleVersion</key><string>__VER__</string>
+            <key>CFBundleIconFile</key><string>icon.icns</string>
+            <key>LSMinimumSystemVersion</key><string>12.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          sed -i '' "s/__VER__/$VER/g" "$APP/Contents/Info.plist"
+          mkdir -p icon.iconset
+          sips -z 512 512 assets/icon-512.png --out icon.iconset/icon_512x512.png >/dev/null
+          sips -z 256 256 assets/icon-512.png --out icon.iconset/icon_256x256.png >/dev/null
+          cp icon.iconset/icon_512x512.png icon.iconset/icon_256x256@2x.png
+          cp icon.iconset/icon_256x256.png icon.iconset/icon_128x128@2x.png
+          iconutil -c icns icon.iconset -o "$APP/Contents/Resources/icon.icns"
+          hdiutil create -volname "Ruzt Browser" -srcfolder staging -ov -format UDZO "ruzt-browser-${VER}-macos.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: ruzt-browser-*.dmg
+
+  android:
+    name: release (android apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Set ANDROID_HOME
+        run: |
+          echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+      - name: Install Android command-line tools (pinned)
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
+          curl -sL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools-extract
+          cp -r /tmp/cmdtools-extract/cmdline-tools/* "$ANDROID_HOME/cmdline-tools/latest/"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Install SDK packages + NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+      - name: Build Rust core (.so, both ABIs)
+        run: |
+          NDK_BIN="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android26-clang" \
+            cargo build --release -p ruzt-core-ffi --target aarch64-linux-android
+          CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android26-clang" \
+            cargo build --release -p ruzt-core-ffi --target x86_64-linux-android
+          mkdir -p apps/android/app/src/main/jniLibs/arm64-v8a apps/android/app/src/main/jniLibs/x86_64
+          cp target/aarch64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/arm64-v8a/
+          cp target/x86_64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/x86_64/
+      - name: Build APK (debug-signed for sideloading; release keystore is a release task)
+        working-directory: apps/android
+        run: ./gradlew :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+
+  publish:
+    name: publish release
+    needs: [linux, windows, macos, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Rename Android APK
+        run: |
+          if [ -f artifacts/app-debug.apk ]; then mv artifacts/app-debug.apk artifacts/ruzt-browser-android.apk; fi
+          ls -lh artifacts/
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: artifacts/*

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml"><img src="https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/engine-system%20WebView%20%2F%20WebKit%20%2F%20WebView2-success" alt="System engines">
 </p>
@@ -49,6 +49,11 @@ the rest of the window.
 - **Lazy tabs** — a saved tab is metadata, not a live WebView. Restoring
   100 tabs creates renderers only for visible ones; idle background tabs
   are discarded first-in-last-out under memory pressure.
+- **First-run welcome** — a clean setup page (walking-crab animation from
+  the Ruzt logo mark, start-page choice) shown only on first launch.
+- **Downloads & torrents** — HTTP downloads are tracked in the sidebar
+  (saved to `Downloads/Ruzt`); paste a `magnet:` link to torrent via the
+  embedded librqbit engine.
 - **Desktop extensions** — Windows loads native WebView2 extensions from
   the Ruzt extensions folder; macOS/Linux run the Ruzt Extension Runtime
   (injected content scripts + `chrome.storage`/`chrome.tabs` subset).
@@ -200,4 +205,4 @@ reference. Engine technologies belong to their respective owners
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+GNU GPL-3.0-or-later — see [LICENSE](LICENSE).

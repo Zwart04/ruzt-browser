@@ -14,8 +14,9 @@
 //! - wry does not expose WebView2 TrySuspendAsync, so `can_suspend=false`
 //!   everywhere here: eviction = discard, never fake "sleep".
 //! - Extensions: Windows loads unpacked WebView2 extensions from the Ruzt
-//!   extensions dir (see `extensions` module); macOS/Linux report honestly
-//!   that loading is not available in this build. Adblocking not wired yet.
+//!   extensions dir; macOS/Linux run the injected Ruzt Extension Runtime
+//!   (content scripts + chrome.storage/tabs subset, see `extensions`).
+//!   Background/service workers unsupported there. Adblocking not wired yet.
 //! - On Linux the focused WebKit view may consume Ctrl+L/Ctrl+T before
 //!   winit sees them; accelerators work when the chrome bar has focus.
 
@@ -31,8 +32,10 @@ use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, WebView, WebViewBuilder};
 
 mod extensions;
+mod torrent;
 
-const CHROME_H: f64 = 78.0; // tab strip (30) + address row (48)
+const SIDEBAR_W: f64 = 252.0;
+const TOPBAR_H: f64 = 52.0;
 const HOME_URL: &str = "https://duckduckgo.com/";
 
 /// Start page: `RUZT_START_URL` override (testing/packaging), else HOME_URL.
@@ -63,6 +66,15 @@ enum UserEvent {
     CloseTab(u64),
     NavigateMain(String), // main view reports its current URL (address bar sync)
     ExtMessage { tab_id: u64, body: String }, // extension-runtime IPC (macOS/Linux)
+    ToggleSidebar,
+    SwitchSpace(u64),
+    DownloadStarted { label: String, detail: String },
+    DownloadFinished { label: String, success: bool },
+    TorrentAdd(String),
+    WelcomeDone(String), // first-run setup finished (start-page choice)
+    TorrentProgress { id: u64, label: String, status: String },
+    TorrentError { id: u64, msg: String },
+    OpenDownload(u64),
 }
 
 struct TabView {
@@ -70,10 +82,99 @@ struct TabView {
     view: Option<WebView>, // None == discarded/unloaded (metadata only)
 }
 
+#[derive(Clone, Debug)]
+struct SpaceDef {
+    id: u64,
+    name: &'static str,
+    color: &'static str,
+}
+
+fn default_spaces() -> Vec<SpaceDef> {
+    vec![
+        SpaceDef { id: 1, name: "Personal", color: "#8fbcff" },
+        SpaceDef { id: 2, name: "Work", color: "#7ee2a0" },
+        SpaceDef { id: 3, name: "Study", color: "#ffd479" },
+    ]
+}
+
+#[derive(Clone, Debug)]
+struct DownloadItem {
+    id: u64,
+    label: String,
+    status: String,
+    detail: String,
+    kind: &'static str, // "http" | "torrent"
+}
+
+/// Downloads land in ~/Downloads/Ruzt (created on first use).
+fn downloads_dir() -> std::path::PathBuf {
+    let base = std::env::var("RUZT_DOWNLOADS_DIR")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var("HOME").ok().map(|h| {
+                #[cfg(target_os = "windows")]
+                { std::path::PathBuf::from(h).join("Downloads").join("Ruzt") }
+                #[cfg(not(target_os = "windows"))]
+                { std::path::PathBuf::from(h).join("Downloads").join("Ruzt") }
+            })
+        })
+        .unwrap_or_else(|| std::path::PathBuf::from("Downloads/Ruzt"));
+    let _ = std::fs::create_dir_all(&base);
+    base
+}
+
+fn unique_download_path(url: &str, suggested: &std::path::Path) -> std::path::PathBuf {
+    let mut name = suggested
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            url.rsplit('/')
+                .next()
+                .map(|s| s.split('?').next().unwrap_or("download").to_string())
+        })
+        .unwrap_or_else(|| "download".to_string());
+    if name.is_empty() || name == "/" {
+        name = "download".to_string();
+    }
+    let dir = downloads_dir();
+    let mut candidate = dir.join(&name);
+    let mut n = 1u32;
+    while candidate.exists() {
+        let (stem, ext) = match name.rsplit_once('.') {
+            Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+            _ => (name.clone(), String::new()),
+        };
+        candidate = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    candidate
+}
+
+fn open_download_path(path: &str) {
+    let p = std::path::Path::new(path);
+    let target = if p.is_dir() { p.to_path_buf() } else { p.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| p.to_path_buf()) };
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(&target).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(&target).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("explorer").arg(&target).spawn();
+}
+
 #[derive(Default)]
 struct App {
     window: Option<Window>,
-    chrome: Option<WebView>,
+    chrome: Option<WebView>, // sidebar view (kept name from Phase-1 chrome)
+    topbar: Option<WebView>,
+    sidebar_visible: bool,
+    spaces: Vec<SpaceDef>,
+    active_space: u64,
+    downloads: Vec<DownloadItem>,
+    next_download_id: u64,
+    torrent_tx: Option<std::sync::mpsc::Sender<torrent::TorrentCmd>>,
     tabs: Vec<TabView>,
     active_tab: Option<TabId>,
     next_tab_id: u64,
@@ -176,114 +277,199 @@ fn js_str(s: &str) -> String {
     out
 }
 
-const CHROME_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8">
-<style>
- html,body{margin:0;padding:0;height:100%;background:#1e1e22;color:#e8e8ea;
-  font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
- #tabs{display:flex;align-items:center;gap:2px;height:30px;padding:0 6px;background:#17171a}
- .tab{display:flex;align-items:center;gap:6px;max-width:190px;padding:3px 8px;border-radius:6px;
-  background:transparent;cursor:pointer;white-space:nowrap;overflow:hidden}
- .tab.on{background:#2c2c32}
- .tab .t{overflow:hidden;text-overflow:ellipsis}
- .tab .x{opacity:.55;padding:0 2px}
- .tab .x:hover{opacity:1}
- #newtab{cursor:pointer;padding:2px 8px;border-radius:6px;background:#2c2c32}
- #newtab:hover{background:#3a3a42}
- #row{display:flex;align-items:center;gap:6px;height:48px;padding:0 10px}
- button{background:#2c2c32;color:#e8e8ea;border:0;border-radius:8px;width:34px;height:32px;
-  font-size:16px;cursor:pointer}
- button:hover{background:#3a3a42}
- #addr{flex:1;height:32px;border:0;border-radius:8px;background:#2c2c32;color:#fff;
-  padding:0 12px;font-size:14px;outline:none}
- #addr:focus{background:#34343c}
- ::placeholder{color:#8a8a92}
-</style></head><body>
-<div id="tabs"></div>
-<div id="row">
- <button id="back" title="Back">&#8592;</button>
- <button id="fwd" title="Forward">&#8594;</button>
- <button id="reload" title="Reload">&#10227;</button>
- <input id="addr" placeholder="Search or enter address" spellcheck="false">
- <button id="new" title="New tab">&#65291;</button>
- <span id="ext" title="Extensions (see log for per-platform status)" style="font-size:12px;color:#9a9aa2;padding:0 4px"></span>
-</div>
-<script>
- const addr=document.getElementById('addr'), tabsEl=document.getElementById('tabs');
- function post(m){ window.ipc.postMessage(m); }
- document.getElementById('back').onclick=()=>post('back');
- document.getElementById('fwd').onclick=()=>post('forward');
- document.getElementById('reload').onclick=()=>post('reload');
- document.getElementById('new').onclick=()=>post('newtab');
- addr.addEventListener('keydown',e=>{ if(e.key==='Enter'){ post('nav:'+addr.value); }});
- function renderTabs(list){
-   tabsEl.innerHTML='';
-   const nt=document.createElement('span'); nt.id='newtab'; nt.textContent='+';
-   nt.onclick=()=>post('newtab'); tabsEl.appendChild(nt);
-   for(const t of list){
-     const d=document.createElement('div'); d.className='tab'+(t.on?' on':'');
-     const s=document.createElement('span'); s.className='t'; s.textContent=t.title||t.url;
-     s.onclick=()=>post('tab:'+t.id);
-     const x=document.createElement('span'); x.className='x'; x.textContent='\u00d7';
-     x.onclick=e=>{ e.stopPropagation(); post('close:'+t.id); };
-     d.appendChild(s); d.appendChild(x); tabsEl.appendChild(d);
-   }
- }
- function setAddress(u){ if(document.activeElement!==addr) addr.value=u; }
- function setExt(n){ const e=document.getElementById('ext'); e.textContent = n>0 ? ('\u{1F9E9}'+n) : ''; }
- function focusAddress(){ addr.focus(); addr.select(); }
-</script></body></html>"##;
+const SIDEBAR_HTML: &str = include_str!("../assets/sidebar.html");
+const TOPBAR_HTML: &str = include_str!("../assets/topbar.html");
+const WELCOME_HTML: &str = include_str!("../assets/welcome.html");
+/// Internal sentinel URL for the first-run welcome tab (never navigated to).
+const WELCOME_SENTINEL: &str = "ruzt://welcome";
 
-impl App {
-    fn chrome_bounds(&self, w: f64, _h: f64) -> Rect {
-        Rect {
-            position: LogicalPosition::new(0.0, 0.0).into(),
-            size: LogicalSize::new(w, CHROME_H).into(),
+/// Per-OS config dir for Ruzt state (welcome marker today, settings later).
+fn config_dir_path() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return std::path::PathBuf::from(appdata).join("Ruzt");
         }
     }
-    fn main_bounds(&self, w: f64, h: f64) -> Rect {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            return std::path::PathBuf::from(home)
+                .join("Library/Application Support/Ruzt");
+        }
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.is_empty() {
+            return std::path::PathBuf::from(xdg).join("ruzt");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return std::path::PathBuf::from(home).join(".config/ruzt");
+    }
+    std::path::PathBuf::from(".ruzt-config")
+}
+
+fn welcome_marker_path() -> std::path::PathBuf {
+    config_dir_path().join("welcome.done")
+}
+
+/// First run = no marker yet and no explicit start URL override.
+fn welcome_needed() -> bool {
+    std::env::var("RUZT_START_URL").map(|v| v.trim().is_empty()).unwrap_or(true)
+        && !welcome_marker_path().exists()
+}
+
+/// Map one chrome IPC message (sidebar or topbar) to a UserEvent.
+fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
+    if body == "back" {
+        Some(UserEvent::Back)
+    } else if body == "forward" {
+        Some(UserEvent::Forward)
+    } else if body == "reload" {
+        Some(UserEvent::Reload)
+    } else if body == "newtab" {
+        Some(UserEvent::NewTab(None))
+    } else if body == "toggle_sidebar" {
+        Some(UserEvent::ToggleSidebar)
+    } else if let Some(u) = body.strip_prefix("nav:") {
+        Some(UserEvent::Navigate(u.to_string()))
+    } else if let Some(id) = body.strip_prefix("tab:").and_then(|s| s.parse::<u64>().ok()) {
+        Some(UserEvent::SwitchTab(id))
+    } else if let Some(id) = body.strip_prefix("close:").and_then(|s| s.parse::<u64>().ok()) {
+        Some(UserEvent::CloseTab(id))
+    } else if let Some(id) = body.strip_prefix("space:").and_then(|s| s.parse::<u64>().ok()) {
+        Some(UserEvent::SwitchSpace(id))
+    } else if let Some(m) = body.strip_prefix("magnet:") {
+        Some(UserEvent::TorrentAdd(m.to_string()))
+    } else if let Some(id) = body.strip_prefix("dl:").and_then(|s| s.parse::<u64>().ok()) {
+        Some(UserEvent::OpenDownload(id))
+    } else {
+        None
+    }
+}
+
+impl App {
+    fn sidebar_width(&self) -> f64 {
+        if self.sidebar_visible { SIDEBAR_W } else { 0.0 }
+    }
+
+    fn sidebar_bounds(&self, _w: f64, h: f64) -> Rect {
         Rect {
-            position: LogicalPosition::new(0.0, CHROME_H).into(),
-            size: LogicalSize::new(w, (h - CHROME_H).max(1.0)).into(),
+            position: LogicalPosition::new(0.0, 0.0).into(),
+            size: LogicalSize::new(self.sidebar_width(), h).into(),
+        }
+    }
+
+    fn topbar_bounds(&self, w: f64, _h: f64) -> Rect {
+        let x = self.sidebar_width();
+        Rect {
+            position: LogicalPosition::new(x, 0.0).into(),
+            size: LogicalSize::new((w - x).max(1.0), TOPBAR_H).into(),
+        }
+    }
+
+    fn main_bounds(&self, w: f64, h: f64) -> Rect {
+        let x = self.sidebar_width();
+        Rect {
+            position: LogicalPosition::new(x, TOPBAR_H).into(),
+            size: LogicalSize::new((w - x).max(1.0), (h - TOPBAR_H).max(1.0)).into(),
         }
     }
 
     fn layout_all(&self) {
         let Some(window) = &self.window else { return };
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-        if let Some(chrome) = &self.chrome {
-            let _ = chrome.set_bounds(self.chrome_bounds(size.width, size.height));
+        if let Some(sidebar) = &self.chrome {
+            let _ = sidebar.set_bounds(self.sidebar_bounds(size.width, size.height));
+        }
+        if let Some(topbar) = &self.topbar {
+            let _ = topbar.set_bounds(self.topbar_bounds(size.width, size.height));
         }
         let mb = self.main_bounds(size.width, size.height);
         for t in &self.tabs {
             if let Some(v) = &t.view {
-                let _ = v.set_bounds(mb);
+                // Background tabs keep their offscreen 1x1 bounds.
+                if Some(t.record.id) == self.active_tab {
+                    let _ = v.set_bounds(mb);
+                }
             }
         }
     }
 
+    fn tab_json(&self, t: &TabView) -> String {
+        let on = Some(t.record.id) == self.active_tab;
+        format!(
+            "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{}}}",
+            t.record.id.0,
+            js_str(&t.record.url),
+            js_str(&t.record.title),
+            on
+        )
+    }
+
     fn sync_chrome(&self) {
-        let Some(chrome) = &self.chrome else { return };
-        let list: Vec<String> = self
-            .tabs
-            .iter()
-            .map(|t| {
-                let on = Some(t.record.id) == self.active_tab;
-                format!(
-                    "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{}}}",
-                    t.record.id.0,
-                    js_str(&t.record.url),
-                    js_str(&t.record.title),
-                    on
-                )
-            })
-            .collect();
-        let _ = chrome.evaluate_script(&format!("renderTabs([{}])", list.join(",")));
-        let _ = chrome.evaluate_script(&format!("setExt({})", self.extensions_list.len()));
-        if let Some(active) = self
-            .active_tab
-            .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
-        {
-            let _ = chrome.evaluate_script(&format!("setAddress({})", js_str(&active.record.url)));
+        // Sidebar (spaces rail, pinned/today tabs, downloads, ext badge)
+        if let Some(sidebar) = &self.chrome {
+            let spaces: Vec<String> = self
+                .spaces
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{{\"id\":{},\"name\":{},\"color\":{},\"on\":{}}}",
+                        s.id,
+                        js_str(s.name),
+                        js_str(s.color),
+                        s.id == self.active_space
+                    )
+                })
+                .collect();
+            let _ = sidebar.evaluate_script(&format!("renderSpaces([{}])", spaces.join(",")));
+            let pinned: Vec<String> = self
+                .tabs
+                .iter()
+                .filter(|t| t.record.space_id.0 == self.active_space && t.record.pinned)
+                .map(|t| self.tab_json(t))
+                .collect();
+            let today: Vec<String> = self
+                .tabs
+                .iter()
+                .filter(|t| t.record.space_id.0 == self.active_space && !t.record.pinned)
+                .map(|t| self.tab_json(t))
+                .collect();
+            let _ = sidebar.evaluate_script(&format!(
+                "renderTabs([{}],[{}])",
+                pinned.join(","),
+                today.join(",")
+            ));
+            let dls: Vec<String> = self
+                .downloads
+                .iter()
+                .map(|d| {
+                    format!(
+                        "{{\"id\":{},\"label\":{},\"status\":{},\"detail\":{},\"kind\":{}}}",
+                        d.id,
+                        js_str(&d.label),
+                        js_str(&d.status),
+                        js_str(&d.detail),
+                        js_str(d.kind)
+                    )
+                })
+                .collect();
+            let _ = sidebar.evaluate_script(&format!("renderDownloads([{}])", dls.join(",")));
+            let _ = sidebar.evaluate_script(&format!("setExt({})", self.extensions_list.len()));
+        }
+        // Topbar (address pill + download badge)
+        if let Some(topbar) = &self.topbar {
+            let _ = topbar.evaluate_script(&format!("setDlCount({})", self.downloads.len()));
+            if let Some(active) = self
+                .active_tab
+                .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
+            {
+                let _ = topbar.evaluate_script(&format!(
+                    "setAddress({})",
+                    js_str(&active.record.url)
+                ));
+            }
         }
     }
 
@@ -297,7 +483,6 @@ impl App {
         let tab_id = self.tabs[idx].record.id.0;
         let mut builder = WebViewBuilder::new()
             .with_bounds(self.main_bounds(size.width, size.height))
-            .with_url(url)
             .with_navigation_handler({
                 let proxy = proxy.clone();
                 move |u: String| {
@@ -311,16 +496,49 @@ impl App {
                     let _ = proxy.send_event(UserEvent::NewTab(Some(u)));
                     wry::NewWindowResponse::Deny
                 }
+            })
+            .with_download_started_handler({
+                let proxy = proxy.clone();
+                move |url: String, path: &mut std::path::PathBuf| -> bool {
+                    let dest = unique_download_path(&url, path);
+                    let label = dest
+                        .file_name()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "download".to_string());
+                    *path = dest.clone();
+                    let _ = proxy.send_event(UserEvent::DownloadStarted {
+                        label,
+                        detail: dest.display().to_string(),
+                    });
+                    true
+                }
+            })
+            .with_download_completed_handler({
+                let proxy = proxy.clone();
+                move |url: String, path: Option<std::path::PathBuf>, success: bool| {
+                    let label = path
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| url.rsplit('/').next().unwrap_or("download").to_string());
+                    let _ = proxy.send_event(UserEvent::DownloadFinished { label, success });
+                }
             });
-        // Ruzt Extension Runtime (injected): macOS/Linux only. Windows uses
-        // native WebView2 extensions instead (apply_extension_config), so
-        // injecting a chrome.* shim there would shadow the real APIs.
-        #[cfg(not(target_os = "windows"))]
+        // First-run welcome tab is a bundled page, not a network URL.
+        if url == WELCOME_SENTINEL {
+            builder = builder.with_html(WELCOME_HTML);
+        } else {
+            builder = builder.with_url(url);
+        }
+        // Universal page IPC: welcome actions (all platforms) and
+        // extension-runtime messages (macOS/Linux shim; ignored elsewhere).
         {
             let ipc_proxy = proxy.clone();
             builder = builder.with_ipc_handler(move |req: wry::http::Request<String>| {
                 let body = req.body().clone();
-                if let Some(rest) = body.strip_prefix("ext:") {
+                if let Some(choice) = body.strip_prefix("welcome:") {
+                    let _ = ipc_proxy.send_event(UserEvent::WelcomeDone(choice.to_string()));
+                } else if let Some(rest) = body.strip_prefix("ext:") {
                     eprintln!("[ruzt] ext ipc received tab={tab_id} len={}", rest.len());
                     let _ = ipc_proxy.send_event(UserEvent::ExtMessage {
                         tab_id,
@@ -328,6 +546,12 @@ impl App {
                     });
                 }
             });
+        }
+        // Ruzt Extension Runtime (injected): macOS/Linux only. Windows uses
+        // native WebView2 extensions instead (apply_extension_config), so
+        // injecting a chrome.* shim there would shadow the real APIs.
+        #[cfg(not(target_os = "windows"))]
+        {
             builder = builder.with_initialization_script(format!("window.__ruzt_tabid={tab_id};"));
             builder = builder.with_initialization_script(
                 include_str!("../assets/extension_shim.js").to_string(),
@@ -363,7 +587,7 @@ impl App {
         self.next_tab_id += 1;
         let start = url.as_deref().map(normalize).unwrap_or_else(home_url);
         self.tabs.push(TabView {
-            record: TabRecord::new_saved(id, ProfileId(1), SpaceId(1), start.clone(), now_s()),
+            record: TabRecord::new_saved(id, ProfileId(1), SpaceId(self.active_space), start.clone(), now_s()),
             view: None,
         });
         let idx = self.tabs.len() - 1;
@@ -429,6 +653,51 @@ impl App {
             .iter()
             .find(|t| t.record.id == id)
             .and_then(|t| t.view.as_ref())
+    }
+
+    fn toggle_sidebar(&mut self) {
+        self.sidebar_visible = !self.sidebar_visible;
+        self.layout_all();
+        self.sync_chrome();
+    }
+
+    fn switch_space(&mut self, space_id: u64) -> Result<(), Box<dyn std::error::Error>> {
+        if space_id == self.active_space {
+            return Ok(());
+        }
+        self.active_space = space_id;
+        // Activate the most recent tab in this space, or open a fresh one.
+        let target = self
+            .tabs
+            .iter()
+            .filter(|t| t.record.space_id.0 == space_id)
+            .max_by_key(|t| t.record.last_activity_s)
+            .map(|t| t.record.id);
+        match target {
+            Some(id) => self.switch_tab(id)?,
+            None => self.add_tab(None)?,
+        }
+        self.sync_chrome();
+        Ok(())
+    }
+
+    fn upsert_download(&mut self, item: DownloadItem) {
+        if let Some(existing) = self.downloads.iter_mut().find(|d| d.id == item.id) {
+            *existing = item;
+        } else {
+            self.downloads.push(item);
+        }
+        self.sync_chrome();
+    }
+
+    fn ensure_torrent_service(&mut self) {
+        if self.torrent_tx.is_none() {
+            let Some(proxy) = self.proxy.clone() else { return };
+            let dir = downloads_dir().join("torrents");
+            let _ = std::fs::create_dir_all(&dir);
+            self.torrent_tx = Some(torrent::start(dir, proxy));
+            eprintln!("[ruzt] torrent service started (librqbit)");
+        }
     }
 
     /// Extension-runtime IPC reply path (macOS/Linux injected shim).
@@ -603,8 +872,118 @@ impl AppWithProxy {
                 }
                 app.sync_chrome();
             }
+            UserEvent::WelcomeDone(choice) => {
+                // Persist first-run completion, then navigate to the
+                // chosen start page in the active tab.
+                let marker = welcome_marker_path();
+                if let Some(parent) = marker.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let start_url = match choice.as_str() {
+                    "google" => "https://www.google.com/",
+                    "bing" => "https://www.bing.com/",
+                    _ => "https://duckduckgo.com/",
+                };
+                let _ = std::fs::write(&marker, format!("{choice}\n{start_url}\n"));
+                eprintln!("[ruzt] welcome done: start={start_url} marker={}", marker.display());
+                if let Some(id) = app.active_tab {
+                    if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id == id) {
+                        t.record.url = start_url.to_string();
+                        t.record.title = start_url.to_string();
+                        t.record.transition_to(TabLifecycle::Loading).ok();
+                        if let Some(v) = &t.view {
+                            let _ = v.load_url(start_url);
+                        }
+                    }
+                }
+                app.sync_chrome();
+            }
             UserEvent::ExtMessage { tab_id, body } => {
                 app.handle_ext_message(tab_id, &body);
+            }
+            UserEvent::ToggleSidebar => app.toggle_sidebar(),
+            UserEvent::SwitchSpace(id) => {
+                let _ = app.switch_space(id);
+            }
+            UserEvent::DownloadStarted { label, detail } => {
+                let id = app.next_download_id;
+                app.next_download_id += 1;
+                app.upsert_download(DownloadItem {
+                    id,
+                    label: label.clone(),
+                    status: "downloading".to_string(),
+                    detail,
+                    kind: "http",
+                });
+                // Remember the id->label pairing via detail reuse: finished
+                // events carry the label, matched in DownloadFinished below.
+                let _ = id;
+            }
+            UserEvent::DownloadFinished { label, success } => {
+                if let Some(item) = app
+                    .downloads
+                    .iter_mut()
+                    .rev()
+                    .find(|d| d.kind == "http" && d.label == label && d.status == "downloading")
+                {
+                    item.status = if success { "completed".to_string() } else { "failed".to_string() };
+                    let detail = item.detail.clone();
+                    if success {
+                        item.label = std::path::Path::new(&detail)
+                            .file_name()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| label.clone());
+                    }
+                }
+                app.sync_chrome();
+            }
+            UserEvent::TorrentAdd(magnet) => {
+                let magnet = magnet.trim().to_string();
+                if magnet.starts_with("magnet:") {
+                    app.ensure_torrent_service();
+                    app.next_download_id += 1;
+                    let id = app.next_download_id;
+                    app.upsert_download(DownloadItem {
+                        id,
+                        label: "Torrent".to_string(),
+                        status: "fetching metadata…".to_string(),
+                        detail: String::new(),
+                        kind: "torrent",
+                    });
+                    if let Some(tx) = &app.torrent_tx {
+                        let _ = tx.send(torrent::TorrentCmd::AddMagnet { id, magnet });
+                    }
+                } else {
+                    eprintln!("[ruzt] torrent: ignoring non-magnet input");
+                }
+            }
+            UserEvent::TorrentProgress { id, label, status } => {
+                app.upsert_download(DownloadItem {
+                    id,
+                    label,
+                    status,
+                    detail: String::new(),
+                    kind: "torrent",
+                });
+            }
+            UserEvent::TorrentError { id, msg } => {
+                app.upsert_download(DownloadItem {
+                    id,
+                    label: "Torrent".to_string(),
+                    status: format!("error: {msg}"),
+                    detail: String::new(),
+                    kind: "torrent",
+                });
+            }
+            UserEvent::OpenDownload(id) => {
+                if let Some(item) = app.downloads.iter().find(|d| d.id == id) {
+                    let detail = item.detail.clone();
+                    if !detail.is_empty() {
+                        open_download_path(&detail);
+                    } else {
+                        open_download_path(&downloads_dir().display().to_string());
+                    }
+                }
             }
         }
     }
@@ -639,47 +1018,42 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
             }
         }
 
-        // Chrome bar (HTML UI, IPC back to Rust).
-        let chrome_proxy = proxy.clone();
-        let chrome = WebViewBuilder::new()
+        // Sidebar view (Arc-style, left, full height).
+        let sidebar_proxy = proxy.clone();
+        let sidebar = WebViewBuilder::new()
             .with_bounds(Rect {
-                position: LogicalPosition::new(0, 0).into(),
-                size: LogicalSize::new(size.width, CHROME_H).into(),
+                position: LogicalPosition::new(0.0, 0.0).into(),
+                size: LogicalSize::new(SIDEBAR_W, size.height).into(),
             })
-            .with_html(CHROME_HTML)
+            .with_html(SIDEBAR_HTML)
             .with_ipc_handler(move |req: wry::http::Request<String>| {
-                let body = req.body().clone();
-                let ev = if body == "back" {
-                    Some(UserEvent::Back)
-                } else if body == "forward" {
-                    Some(UserEvent::Forward)
-                } else if body == "reload" {
-                    Some(UserEvent::Reload)
-                } else if body == "newtab" {
-                    Some(UserEvent::NewTab(None))
-                } else if let Some(u) = body.strip_prefix("nav:") {
-                    Some(UserEvent::Navigate(u.to_string()))
-                } else if let Some(id) = body
-                    .strip_prefix("tab:")
-                    .and_then(|s| s.parse::<u64>().ok())
-                {
-                    Some(UserEvent::SwitchTab(id))
-                } else if let Some(id) = body
-                    .strip_prefix("close:")
-                    .and_then(|s| s.parse::<u64>().ok())
-                {
-                    Some(UserEvent::CloseTab(id))
-                } else {
-                    None
-                };
-                if let Some(ev) = ev {
-                    let _ = chrome_proxy.send_event(ev);
+                if let Some(ev) = chrome_ipc_event(req.body()) {
+                    let _ = sidebar_proxy.send_event(ev);
                 }
             })
             .build_as_child(&window);
-        match chrome {
+        match sidebar {
             Ok(c) => self.app.chrome = Some(c),
-            Err(e) => eprintln!("failed to create chrome view: {e}"),
+            Err(e) => eprintln!("failed to create sidebar view: {e}"),
+        }
+
+        // Topbar view (address pill over the content column).
+        let topbar_proxy = proxy.clone();
+        let topbar = WebViewBuilder::new()
+            .with_bounds(Rect {
+                position: LogicalPosition::new(SIDEBAR_W, 0.0).into(),
+                size: LogicalSize::new((size.width - SIDEBAR_W).max(1.0), TOPBAR_H).into(),
+            })
+            .with_html(TOPBAR_HTML)
+            .with_ipc_handler(move |req: wry::http::Request<String>| {
+                if let Some(ev) = chrome_ipc_event(req.body()) {
+                    let _ = topbar_proxy.send_event(ev);
+                }
+            })
+            .build_as_child(&window);
+        match topbar {
+            Ok(c) => self.app.topbar = Some(c),
+            Err(e) => eprintln!("failed to create topbar view: {e}"),
         }
 
         self.app.window = Some(window);
@@ -689,7 +1063,12 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
         ));
         self.app.next_tab_id = 1;
         self.app.next_handle = 1;
-        if let Err(e) = self.app.add_tab(None) {
+        if welcome_needed() {
+            eprintln!("[ruzt] first run: opening welcome setup tab");
+            if let Err(e) = self.app.add_tab(Some(WELCOME_SENTINEL.to_string())) {
+                eprintln!("failed to create welcome tab: {e}");
+            }
+        } else if let Err(e) = self.app.add_tab(None) {
             eprintln!("failed to create first tab: {e}");
         }
         self.app.layout_all();
@@ -723,10 +1102,11 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
                 if ctrl_or_cmd {
                     match code {
                         KeyCode::KeyL => {
-                            if let Some(c) = &self.app.chrome {
+                            if let Some(c) = &self.app.topbar {
                                 let _ = c.evaluate_script("focusAddress()");
                             }
                         }
+                        KeyCode::KeyB => self.handle(UserEvent::ToggleSidebar),
                         KeyCode::KeyR => self.handle(UserEvent::Reload),
                         KeyCode::KeyT => self.handle(UserEvent::NewTab(None)),
                         KeyCode::KeyW => {
@@ -813,6 +1193,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut handler = AppWithProxy {
         app: App {
             proxy: Some(proxy.clone()),
+            sidebar_visible: true,
+            spaces: default_spaces(),
+            active_space: 1,
             extensions_list,
             ..App::default()
         },

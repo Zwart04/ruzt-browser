@@ -79,6 +79,19 @@ Laporan pengguna: aplikasi terbuka, lalu jendela melebar dan aplikasi tertutup p
 - **Viewport WebKitGTK pada skala fraksional**: di nested Weston viewport CSS mengembang menjadi ±3940×5732 (raster raksasa, proses mati saat navigasi). Mitigasi: pada Wayland, `GDK_SCALE=1` dipasang sebagai default (sebelum `gtk::init`) bila pengguna belum menetapkannya sendiri; jalur skala integer terverifikasi benar di X11 (skala 1 dan 2). Pengguna dapat menimpa dengan `GDK_SCALE=2` bila diinginkan.
 - Verifikasi ulang: Weston 14 nested — viewport 1028×748 wajar, navigasi lokal/tab/split/resize berfungsi, **nol** `Gdk-CRITICAL`; X11 skala 1 (split 565/463) dan skala 2 (inner 1028 dpr=2, split terbentuk) berfungsi. **GNOME Wayland asli pengguna terverifikasi normal setelah v0.1.5 (2026-12-11).** Perbaikan ini terbit di `v0.1.5` (CI **48774877377** hijau, workflow rilis **48775502437** sukses, checksum OK, GLIBC 2.39); **terverifikasi ulang di GNOME Wayland asli pengguna: normal, tidak crash (2026-12-11).**
 
+### 3.6 Putaran UX dari laporan pengguna (2026-12-11; belum rilis)
+
+Laporan pengguna setelah v0.1.5: tidak langsung bisa mengetik, tidak bisa memilih DuckDuckGo/Google, mengetik `youtube` membuka hasil pencarian alih-alih situsnya, jendela tidak bisa diperbesar/dikecilkan, ikon situs tab tidak muncul, dan banyak yang tidak bisa diklik. Semua direproduksi & diperbaiki; **belum ada tag rilis baru sampai pengguna memverifikasi build lokal**.
+
+- **Autofocus address bar**: startup & tab baru memfokuskan address bar (grab fokus GTK `WebView::focus()` + fokus/seleksi DOM, diulang terjadwal via Wakeup). Sebelumnya fokus hanya DOM sehingga keystroke hilang ke halaman.
+- **Shortcut dari dalam address bar**: Ctrl+T/W/B/R/+/1–9 kini juga ditangani handler keydown topbar (sebelumnya tenggelam di widget WebKit yang terfokus), dengan dedup dua arah (cap IPC/native 250 ms) agar tetap tepat satu aksi per tekanan.
+- **Mesin pencari dapat dipilih**: tombol lingkaran di kiri address bar menggilir DuckDuckGo/Google/Bing, tersimpan di `settings.search_engine`, dipakai `normalize_with`.
+- **Kata situs langsung**: token tunggal yang dikenal (`youtube`, `yt`, `gmail`, `github`, … ±40 situs) langsung membuka situsnya; teks lain tetap pencarian. `youtube` kini langsung ke youtube.com.
+- **Resize jendela dua arah**: `size_request` anak diturunkan ke minimum kecil (sebelumnya melacak ukuran jendela hidup sehingga minimum jendela meratchet naik dan shrink tertahan di WM), bounds diterapkan hanya bila alokasi berbeda, `move_view` hanya bila posisi berubah, dan relayout tertunda (tick + Wakeup terjadwal 120/300/600 ms, aktif 700 ms) menyembuhkan reset alokasi GtkFixed pasca-resize. Ukuran layout diambil dari nilai terkecil per-dimensi antara alokasi konten dan ukuran dalam jendela. Jendela Linux selalu decorated (titlebar GTK dikosongkan untuk gaya tombol kustom) agar grips resize tersedia di GNOME, plus `with_min_inner_size(480×320)`.
+- **Favicon situs asli**: di-fetch sendiri dari `https://<host>/favicon.ico` (tanpa layanan pihak ketiga; cache per-host, mime sniffing, maks 64 KB) dan tampil di baris tab & pinned tiles; mode huruf tetap fallback. Default ikon tab kini "site" (settings + wizard).
+- **Sidebar**: footer selalu terlihat pada jendela pendek (`flex-shrink:0` untuk head/pins/rail/dl/task/foot).
+- Terverifikasi (Xvfb X11 + Weston nested): ketik langsung tanpa klik, youtube→situs, ganti mesin (G) + pencarian Google, tab baru tepat satu dari Ctrl+T di address bar, Ctrl+W/B dari address bar, favicon YouTube/Google tampil, resize kecil→besar→kecil dengan reflow benar (748×648 @1000×700; 548×548 @800×600), sapuan klik (topbar: new/split/dl/ext/crab; sidebar: task/magnet/pin/spaces) berfungsi. Resize di Weston nested dibatasi output X11 backend yang tetap, sehingga reflow Wayland diverifikasi via jalur kode yang sama dengan X11 yang terbukti; verifikasi GNOME asli oleh pengguna tetap jadi gerbang rilis.
+
 ## 4. Checklist fitur yang diminta
 
 | Fitur | Status | Bukti / catatan |
@@ -98,7 +111,7 @@ Laporan pengguna: aplikasi terbuka, lalu jendela melebar dan aplikasi tertutup p
 | Sidebar drag / icons-only / toggle kiri | **Tested** `main` (Xvfb, 2026-12-11) | Drag 252↔330 px; `Ctrl+B` full→icons→hidden→full; tombol collapse. |
 | Kepiting berjalan tidak boleh hilang | **Tested** `main` (Xvfb, 2026-12-11) | Kepiting topbar selalu terlihat di semua layout/mode; kepiting wizard beranimasi (diff piksel antar-frame > 0); hormati `prefers-reduced-motion`. |
 | Tema mengikuti sistem | **Tested** `main` (Xvfb, 2026-12-11) | Portal freedesktop → gsettings → GTK; peralihan live terang/gelap terverifikasi pada chrome, halaman error, dan halaman web. |
-| Address bar bisa diklik | **Tested** X11 (Xvfb, 2026-12-11); **sebagian** Wayland nested | Klik fokus + Ctrl+L/Ctrl+A + ketik + Enter. Di Weston nested input keyboard tersampaikan ke aplikasi. |
+| Address bar bisa diklik | **Tested** X11 (Xvfb, 2026-12-11); **sebagian** Wayland nested | Fokus otomatis saat start/tab baru; klik + Ctrl+L/Ctrl+A + ketik + Enter; pemilih mesin pencari (DuckDuckGo/Google/Bing) di kiri bar; kata situs dikenal langsung ke situsnya (§3.6). |
 | Semua tombol berfungsi | **Tested** X11 (Xvfb, 2026-12-11) | Klik menyeluruh: back/fwd/reload, tab baru/tutup/pin/mute, spaces, split, peek+Esc, task/Discard, sidebar drag+mode, wizard, halaman error (retry/HTTP), crab/home, tombol topbar. Minimize/maximize jendela terhubung ke aksi OS tetapi efeknya butuh window manager (tidak ada di Xvfb). |
 | Screenshot desktop (bukan Android) | **Tested** `main` (2026-12-11) | `docs/images/desktop.png` = crop screenshot GTK asli (1280×800, tab-strip + Google), bukan komposit. |
 

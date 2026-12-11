@@ -135,6 +135,13 @@ enum UserEvent {
         tls: bool,
         uri: String,
     },
+    Favicon {
+        tab_id: u64,
+        host: String,
+        icon: Option<String>,
+    },
+    CycleSearchEngine,
+    CloseActiveTab,
     Wakeup,
     WinClose,
     WinMin,
@@ -154,6 +161,7 @@ enum UserEvent {
 struct TabView {
     record: TabRecord,
     view: Option<WebView>, // None == discarded/unloaded (metadata only)
+    icon: Option<String>,  // favicon data URL for the tab's current host
 }
 
 #[derive(Clone, Debug)]
@@ -300,6 +308,14 @@ struct App {
     budget: Option<MemoryBudget>,
     proxy: Option<EventLoopProxy<UserEvent>>,
     extensions_list: Vec<extensions::ExtensionInfo>,
+    /// Focus the address bar on upcoming Wakeups (startup/new tab).
+    focus_address_pending: bool,
+    /// A resize/focus event asked for a delayed relayout (see Wakeup arm).
+    relayout_until: Option<Instant>,
+    focus_attempts: u8,
+    /// host -> favicon data URL (None = fetch failed; don't retry this run)
+    favicon_cache: std::collections::HashMap<String, Option<String>>,
+    favicon_pending: std::collections::HashSet<String>,
 }
 
 /// Move a background tab's view offscreen instead of hiding it.
@@ -345,9 +361,56 @@ fn total_ram_mib() -> u64 {
     8 * 1024
 }
 
+/// Well-known bare words that mean "take me to that site", so typing
+/// `youtube` lands on YouTube instead of a search-results page whose top
+/// hit is a developer subdomain. Only single-token input is matched.
+fn known_site(token: &str) -> Option<&'static str> {
+    Some(match token {
+        "youtube" | "yt" => "www.youtube.com",
+        "google" => "www.google.com",
+        "gmail" => "mail.google.com",
+        "maps" => "maps.google.com",
+        "drive" => "drive.google.com",
+        "facebook" | "fb" => "www.facebook.com",
+        "instagram" | "ig" => "www.instagram.com",
+        "tiktok" => "www.tiktok.com",
+        "twitter" => "twitter.com",
+        "x" => "x.com",
+        "github" => "github.com",
+        "gitlab" => "gitlab.com",
+        "wikipedia" => "www.wikipedia.org",
+        "reddit" => "www.reddit.com",
+        "amazon" => "www.amazon.com",
+        "tokopedia" => "www.tokopedia.com",
+        "shopee" => "shopee.co.id",
+        "detik" => "www.detik.com",
+        "kompas" => "www.kompas.com",
+        "whatsapp" | "wa" => "www.whatsapp.com",
+        "telegram" => "web.telegram.org",
+        "spotify" => "open.spotify.com",
+        "netflix" => "www.netflix.com",
+        "twitch" => "www.twitch.tv",
+        "discord" => "discord.com",
+        "linkedin" => "www.linkedin.com",
+        "pinterest" => "www.pinterest.com",
+        "bing" => "www.bing.com",
+        "duckduckgo" | "ddg" => "duckduckgo.com",
+        "yahoo" => "www.yahoo.com",
+        "outlook" => "outlook.live.com",
+        "chatgpt" => "chatgpt.com",
+        "canva" => "www.canva.com",
+        "figma" => "www.figma.com",
+        "zoom" => "zoom.us",
+        "medium" => "medium.com",
+        "stackoverflow" => "stackoverflow.com",
+        _ => return None,
+    })
+}
+
 /// Turn user input into a URL the way Search/Safari do: schemeful strings
-/// pass through, hostnames get https://, everything else is a search.
-fn normalize(input: &str) -> String {
+/// pass through, hostnames get https://, well-known bare words go straight
+/// to their site, everything else is a search on the chosen engine.
+fn normalize_with(input: &str, engine: &str) -> String {
     let t = input.trim();
     if t.is_empty() {
         return home_url();
@@ -355,13 +418,89 @@ fn normalize(input: &str) -> String {
     if t.contains("://") {
         return t.to_string();
     }
+    let single_token = !t.contains(' ') && !t.contains('.') && !t.starts_with('.') && !t.is_empty();
+    if single_token {
+        if let Some(site) = known_site(&t.to_ascii_lowercase()) {
+            return format!("https://{site}");
+        }
+    }
     let looks_like_host = !t.contains(' ') && t.contains('.') && !t.starts_with('.');
     if looks_like_host {
         format!("https://{t}")
     } else {
         let q = urlencoding(t);
-        format!("https://duckduckgo.com/?q={q}")
+        match engine {
+            "google" => format!("https://www.google.com/search?q={q}"),
+            "bing" => format!("https://www.bing.com/search?q={q}"),
+            _ => format!("https://duckduckgo.com/?q={q}"),
+        }
     }
+}
+
+/// Host part of an http(s) URL, for favicon fetching.
+fn url_host(url: &str) -> Option<String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return None;
+    }
+    let rest = url.split("://").nth(1)?;
+    let host = rest.split('/').next()?.split(['?', '#', ':']).next()?;
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
+/// Fetch `https://<host>/favicon.ico` on a background thread and report
+/// back a data URL (the shell never uses third-party favicon services).
+fn spawn_favicon_fetch(proxy: EventLoopProxy<UserEvent>, tab_id: u64, host: String) {
+    std::thread::spawn(move || {
+        let icon = fetch_favicon(&host);
+        let _ = proxy.send_event(UserEvent::Favicon { tab_id, host, icon });
+    });
+}
+
+fn fetch_favicon(host: &str) -> Option<String> {
+    use base64::Engine as _;
+    use std::io::Read as _;
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(6)))
+        .build()
+        .new_agent();
+    let resp = agent
+        .get(&format!("https://{host}/favicon.ico"))
+        .header(
+            "User-Agent",
+            "RuztBrowser/0.1 (+https://github.com/Zwart04/ruzt-browser)",
+        )
+        .call()
+        .ok()?;
+    let mut buf = Vec::new();
+    resp.into_body()
+        .into_reader()
+        .take(65_536)
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.is_empty() || buf.len() > 65_536 {
+        return None;
+    }
+    let mime = if buf.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if buf.starts_with(&[0xff, 0xd8]) {
+        "image/jpeg"
+    } else if buf.starts_with(b"GIF8") {
+        "image/gif"
+    } else if buf.starts_with(&[0, 0, 1, 0]) || buf.starts_with(&[0, 0, 2, 0]) {
+        "image/x-icon"
+    } else if String::from_utf8_lossy(&buf[..buf.len().min(512)]).contains("<svg") {
+        "image/svg+xml"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&buf)
+    ))
 }
 
 fn urlencoding(s: &str) -> String {
@@ -462,12 +601,18 @@ fn fatal_exit(msg: &str) -> ! {
     std::process::exit(2);
 }
 
+fn default_search_engine() -> String {
+    "duckduckgo".to_string()
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Settings {
     start_page: String,
     layout: String,
     tab_icons: String,
     controls: String,
+    #[serde(default = "default_search_engine")]
+    search_engine: String,
 }
 
 impl Default for Settings {
@@ -475,8 +620,9 @@ impl Default for Settings {
         Settings {
             start_page: "duckduckgo".to_string(),
             layout: "sidebar".to_string(),
-            tab_icons: "letters".to_string(),
+            tab_icons: "site".to_string(),
             controls: "native".to_string(),
+            search_engine: default_search_engine(),
         }
     }
 }
@@ -715,6 +861,15 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::DiscardTab(id))
     } else if body == "show_downloads" {
         Some(UserEvent::ShowDownloads)
+    } else if body == "close_active" {
+        Some(UserEvent::CloseActiveTab)
+    } else if let Some(n) = body
+        .strip_prefix("tabindex:")
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        Some(UserEvent::SwitchTabIndex(n))
+    } else if body == "cycle_engine" {
+        Some(UserEvent::CycleSearchEngine)
     } else if body == "ext_menu" {
         Some(UserEvent::ShowExtensions)
     } else if body == "home" {
@@ -823,23 +978,38 @@ impl App {
         let Some(window) = &self.window else { return };
         // Content-area size (extents-free), falling back to the window's
         // logical inner size before the GtkFixed has been allocated.
+        // Per-dimension minimum of the two: after a shrink the GtkFixed
+        // allocation can lag at its old requisition height while the
+        // window itself is already smaller (and vice versa on grow);
+        // the smaller value is the one the user actually sees.
         let size = match window.content_size() {
-            Some((w, h)) => LogicalSize::new(w, h),
+            Some((w, h)) => {
+                let inner = window.inner_size().to_logical::<f64>(window.scale_factor());
+                LogicalSize::new(w.min(inner.width), h.min(inner.height))
+            }
             None => window.inner_size().to_logical::<f64>(window.scale_factor()),
         };
         let scale = window.scale_factor();
         // Bounds are applied only when the current allocation differs:
-        // redundant set_bounds/move/request calls trigger container
-        // reallocations, and on Wayland those feed frame extents back
-        // as endless window growth (window widens every layout pass
-        // until the renderer dies). Steady state must be call-free.
+        // redundant set_bounds/move calls trigger container reallocations,
+        // and on Wayland those feed frame extents back as endless growth
+        // (window widens every layout pass until the renderer dies).
+        // Steady state must be call-free. Size requests track the desired
+        // bounds (applied only on mismatch, like the bounds themselves),
+        // so container reallocations restore the same geometry; the
+        // window's small minimum size is bounded separately via the tao
+        // builder (`with_min_inner_size`). move_view runs only when the
+        // stored position actually changes: it queues a reallocation.
         if let Some(sidebar) = &self.chrome {
             let b = self.sidebar_bounds(size.width, size.height);
             let p = b.position.to_logical::<i32>(scale);
             let s = b.size.to_logical::<i32>(scale);
-            if window.allocation_of(sidebar) != Some((p.x, p.y, s.width, s.height)) {
+            let before = window.allocation_of(sidebar);
+            if before != Some((p.x, p.y, s.width, s.height)) {
                 let _ = sidebar.set_bounds(b);
-                window.move_view(sidebar, p.x, p.y);
+                if before.map(|a| (a.0, a.1)) != Some((p.x, p.y)) {
+                    window.move_view(sidebar, p.x, p.y);
+                }
                 window.request_size(sidebar, s.width, s.height);
             }
         }
@@ -847,9 +1017,12 @@ impl App {
             let b = self.topbar_bounds(size.width, size.height);
             let p = b.position.to_logical::<i32>(scale);
             let s = b.size.to_logical::<i32>(scale);
-            if window.allocation_of(topbar) != Some((p.x, p.y, s.width, s.height)) {
+            let before = window.allocation_of(topbar);
+            if before != Some((p.x, p.y, s.width, s.height)) {
                 let _ = topbar.set_bounds(b);
-                window.move_view(topbar, p.x, p.y);
+                if before.map(|a| (a.0, a.1)) != Some((p.x, p.y)) {
+                    window.move_view(topbar, p.x, p.y);
+                }
                 window.request_size(topbar, s.width, s.height);
             }
         }
@@ -882,9 +1055,12 @@ impl App {
                 if let Some(rect) = rect {
                     let p = rect.position.to_logical::<i32>(scale);
                     let s = rect.size.to_logical::<i32>(scale);
-                    if window.allocation_of(v) != Some((p.x, p.y, s.width, s.height)) {
+                    let before = window.allocation_of(v);
+                    if before != Some((p.x, p.y, s.width, s.height)) {
                         let _ = v.set_bounds(rect);
-                        window.move_view(v, p.x, p.y);
+                        if before.map(|a| (a.0, a.1)) != Some((p.x, p.y)) {
+                            window.move_view(v, p.x, p.y);
+                        }
                         window.request_size(v, s.width, s.height);
                     }
                 }
@@ -901,9 +1077,12 @@ impl App {
             };
             let p = rect.position.to_logical::<i32>(scale);
             let s = rect.size.to_logical::<i32>(scale);
-            if window.allocation_of(peek) != Some((p.x, p.y, s.width, s.height)) {
+            let before = window.allocation_of(peek);
+            if before != Some((p.x, p.y, s.width, s.height)) {
                 let _ = peek.set_bounds(rect);
-                window.move_view(peek, p.x, p.y);
+                if before.map(|a| (a.0, a.1)) != Some((p.x, p.y)) {
+                    window.move_view(peek, p.x, p.y);
+                }
                 window.request_size(peek, s.width, s.height);
             }
         }
@@ -912,7 +1091,7 @@ impl App {
     fn tab_json(&self, t: &TabView) -> String {
         let on = Some(t.record.id) == self.active_tab;
         format!(
-            "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{},\"muted\":{},\"state\":{},\"live\":{},\"est\":{}}}",
+            "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{},\"muted\":{},\"state\":{},\"live\":{},\"est\":{},\"icon\":{}}}",
             t.record.id.0,
             js_str(&t.record.url),
             js_str(&t.record.title),
@@ -920,7 +1099,8 @@ impl App {
             t.record.muted,
             js_str(&format!("{:?}", t.record.state)),
             t.view.is_some(),
-            t.record.estimated_renderer_mib.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string())
+            t.record.estimated_renderer_mib.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
+            js_str(t.icon.as_deref().unwrap_or(""))
         )
     }
 
@@ -935,26 +1115,28 @@ impl App {
             ));
             for t in &self.tabs {
                 sig.push_str(&format!(
-                    "{}:{}:{}:{}:{}:{}:{:?};",
+                    "{}:{}:{}:{}:{}:{}:{:?}:{};",
                     t.record.id.0,
                     t.record.url,
                     t.record.title,
                     t.record.pinned,
                     t.record.space_id.0,
                     t.record.muted,
-                    t.record.state
+                    t.record.state,
+                    t.icon.is_some()
                 ));
             }
             for d in &self.downloads {
                 sig.push_str(&format!("D{}:{}:{};", d.id, d.label, d.status));
             }
             sig.push_str(&format!(
-                "|ext{}|strip={}|dark={}|icons={}|ctl={}",
+                "|ext{}|strip={}|dark={}|icons={}|ctl={}|eng={}",
                 self.extensions_list.len(),
                 self.layout_strip,
                 self.theme_dark,
                 self.settings.tab_icons,
-                self.settings.controls
+                self.settings.controls,
+                self.settings.search_engine
             ));
             if *self.sync_signature.borrow() == sig {
                 return;
@@ -1058,6 +1240,8 @@ impl App {
                     topbar.evaluate_script(&format!("renderTabsTop([{}])", strip_tabs.join(",")));
             }
             let _ = topbar.evaluate_script(&format!("setExt({})", self.extensions_list.len()));
+            let _ =
+                topbar.evaluate_script(&format!("setEngine('{}')", self.settings.search_engine));
             if let Some(active) = self
                 .active_tab
                 .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
@@ -1254,7 +1438,11 @@ impl App {
         let previous = self.active_tab;
         let id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
-        let start = url.as_deref().map(normalize).unwrap_or_else(home_url);
+        let engine = self.settings.search_engine.clone();
+        let start = url
+            .as_deref()
+            .map(|u| normalize_with(u, &engine))
+            .unwrap_or_else(home_url);
         self.tabs.push(TabView {
             record: TabRecord::new_saved(
                 id,
@@ -1264,6 +1452,7 @@ impl App {
                 now_s(),
             ),
             view: None,
+            icon: None,
         });
         let idx = self.tabs.len() - 1;
         self.create_tab_view(idx, &start)?;
@@ -1293,6 +1482,16 @@ impl App {
         self.layout_all();
         self.sync_chrome();
         self.save_session_if_changed();
+        // New tabs focus the address bar shortly after mount, like other
+        // browsers; the delayed Wakeup lets the topbar settle first.
+        self.focus_address_pending = true;
+        self.focus_attempts = 6;
+        if let Some(proxy) = self.proxy.clone() {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                let _ = proxy.send_event(UserEvent::Wakeup);
+            });
+        }
         Ok(())
     }
 
@@ -1613,6 +1812,7 @@ impl App {
             self.tabs.push(TabView {
                 record: rec,
                 view: None,
+                icon: None,
             });
             if id.0 >= self.next_tab_id {
                 self.next_tab_id = id.0 + 1;
@@ -1795,15 +1995,64 @@ struct AppWithProxy {
     /// apart from auto-repeat while a key is held.
     key_release_counter: u64,
     last_accepted_counter: std::collections::HashMap<KeyCode, u64>,
+    /// Set while a native key dispatch is inside `handle()` (see there).
+    native_dispatch: bool,
+    /// Ticks remaining for deferred relayout after a resize/focus event:
+    /// the GtkFixed allocation lags the window resize by a frame or two,
+    /// so layout re-runs for a few ticks until allocations settle.
+    relayout_ticks: u8,
 }
 
 impl AppWithProxy {
     fn handle(&mut self, ev: UserEvent) {
+        // The same physical shortcut can arrive twice: once from the
+        // topbar JS handler (IPC) and once from the native key path
+        // (bubble), in either order. Native dispatches are flagged by
+        // key_pressed; an IPC event within 250 ms of a native accept for
+        // the same key is the duplicate and is dropped, and every handled
+        // shortcut event stamps last_accepted_at so the other path's
+        // duplicate is likewise suppressed there.
+        let native = std::mem::replace(&mut self.native_dispatch, false);
+        let stamp = match &ev {
+            UserEvent::NewTab(_) => Some(KeyCode::KeyT),
+            UserEvent::CloseTab(_) | UserEvent::CloseActiveTab => Some(KeyCode::KeyW),
+            UserEvent::ToggleSidebar => Some(KeyCode::KeyB),
+            UserEvent::Reload => Some(KeyCode::KeyR),
+            UserEvent::ToggleSplit => Some(KeyCode::Backslash),
+            UserEvent::SwitchTabIndex(n) => [
+                KeyCode::Digit1,
+                KeyCode::Digit2,
+                KeyCode::Digit3,
+                KeyCode::Digit4,
+                KeyCode::Digit5,
+                KeyCode::Digit6,
+                KeyCode::Digit7,
+                KeyCode::Digit8,
+                KeyCode::Digit9,
+            ]
+            .get(*n)
+            .copied(),
+            _ => None,
+        };
+        if stamp.is_some() {
+            if !native {
+                let recent = stamp
+                    .and_then(|code| self.last_accepted_at.get(&code))
+                    .map(|t| t.elapsed() < std::time::Duration::from_millis(250))
+                    .unwrap_or(false);
+                if recent {
+                    return;
+                }
+            }
+            if let Some(code) = stamp {
+                self.last_accepted_at.insert(code, Instant::now());
+            }
+        }
         let app = &mut self.app;
         match ev {
             UserEvent::Navigate(u) => {
                 if let Some(v) = app.active_view() {
-                    let _ = v.load_url(&normalize(&u));
+                    let _ = v.load_url(&normalize_with(&u, &app.settings.search_engine));
                 }
             }
             UserEvent::Back => {
@@ -1842,6 +2091,27 @@ impl AppWithProxy {
                         }
                     }
                 }
+                if !url.is_empty() && url != "about:blank" {
+                    if let Some(host) = url_host(&url) {
+                        match app.favicon_cache.get(&host).cloned() {
+                            Some(cached) => {
+                                if let Some(t) =
+                                    app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id)
+                                {
+                                    t.icon = cached;
+                                }
+                            }
+                            None => {
+                                if !app.favicon_pending.contains(&host) {
+                                    app.favicon_pending.insert(host.clone());
+                                    if let Some(proxy) = app.proxy.clone() {
+                                        spawn_favicon_fetch(proxy, tab_id, host);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 app.sync_chrome();
             }
             UserEvent::WelcomeDone(payload) => {
@@ -1859,11 +2129,13 @@ impl AppWithProxy {
                 let layout = get("layout").unwrap_or_else(|| "sidebar".to_string());
                 let icons = get("icons").unwrap_or_else(|| "letters".to_string());
                 let controls = get("controls").unwrap_or_else(|| "native".to_string());
+                let engine = app.settings.search_engine.clone();
                 app.settings = Settings {
                     start_page: start_key.clone(),
                     layout: layout.clone(),
                     tab_icons: icons,
                     controls,
+                    search_engine: engine,
                 };
                 app.layout_strip = layout == "tabstrip";
                 save_settings(&app.settings);
@@ -1968,7 +2240,65 @@ impl AppWithProxy {
             UserEvent::ExtMessage { tab_id, body } => {
                 app.handle_ext_message(tab_id, &body);
             }
-            UserEvent::Wakeup => {}
+            UserEvent::Favicon { tab_id, host, icon } => {
+                app.favicon_pending.remove(&host);
+                app.favicon_cache.insert(host.clone(), icon.clone());
+                if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
+                    if url_host(&t.record.url).as_deref() == Some(host.as_str()) {
+                        t.icon = icon;
+                    }
+                }
+                app.sync_chrome();
+            }
+            UserEvent::CycleSearchEngine => {
+                let next = match app.settings.search_engine.as_str() {
+                    "google" => "bing",
+                    "bing" => "duckduckgo",
+                    _ => "google",
+                };
+                app.settings.search_engine = next.to_string();
+                save_settings(&app.settings);
+                if let Some(topbar) = &app.topbar {
+                    let _ = topbar.evaluate_script(&format!("setEngine('{next}')"));
+                }
+            }
+            UserEvent::CloseActiveTab => {
+                if let Some(id) = app.active_tab {
+                    app.close_tab(id);
+                }
+            }
+            UserEvent::Wakeup => {
+                if app.relayout_until.is_some_and(|t| Instant::now() < t) {
+                    app.layout_all();
+                }
+                if app.focus_address_pending {
+                    if app.focus_attempts == 0 {
+                        app.focus_address_pending = false;
+                    } else {
+                        app.focus_attempts -= 1;
+                        if let Some(topbar) = &app.topbar {
+                            // GTK-level grab first: DOM focus alone does
+                            // not move keyboard focus to the topbar view.
+                            // First attempt forces selection (fresh tab:
+                            // previous text must not carry over); later
+                            // retries must not reselect while typing.
+                            let _ = topbar.focus();
+                            let script = if app.focus_attempts == 5 {
+                                "focusAddressForce()"
+                            } else {
+                                "focusAddress()"
+                            };
+                            let _ = topbar.evaluate_script(script);
+                        }
+                        if let Some(proxy) = app.proxy.clone() {
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(300));
+                                let _ = proxy.send_event(UserEvent::Wakeup);
+                            });
+                        }
+                    }
+                }
+            }
             UserEvent::WinClose => std::process::exit(0),
             UserEvent::WinMin => {
                 if let Some(w) = &app.window {
@@ -2213,6 +2543,15 @@ impl AppWithProxy {
         }
         self.app.layout_all();
         self.app.sync_chrome();
+        // Fresh windows start with the address bar focused.
+        self.app.focus_address_pending = true;
+        self.app.focus_attempts = 6;
+        if let Some(proxy) = self.proxy.clone() {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                let _ = proxy.send_event(UserEvent::Wakeup);
+            });
+        }
         startup_log("views ready");
     }
 }
@@ -2269,6 +2608,18 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
             WindowEvent::Focused(true) | WindowEvent::Resized(_) => {
                 self.app.layout_all();
                 self.maybe_init_views();
+                self.relayout_ticks = 3;
+                self.app.relayout_until =
+                    Some(Instant::now() + std::time::Duration::from_millis(700));
+                if let Some(proxy) = self.proxy.clone() {
+                    for ms in [120u64, 300, 600] {
+                        let p = proxy.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(ms));
+                            let _ = p.send_event(UserEvent::Wakeup);
+                        });
+                    }
+                }
             }
             WindowEvent::Focused(false) => {
                 self.pressed_keys.clear();
@@ -2363,7 +2714,9 @@ impl AppWithProxy {
             self.last_accepted_at.insert(code, now);
             self.last_accepted_counter
                 .insert(code, self.key_release_counter);
+            self.native_dispatch = true;
             self.shortcut(code);
+            self.native_dispatch = false;
         }
     }
 
@@ -2393,6 +2746,7 @@ impl AppWithProxy {
         match code {
             KeyCode::KeyL => {
                 if let Some(c) = &self.app.topbar {
+                    let _ = c.focus();
                     let _ = c.evaluate_script("focusAddress()");
                 }
             }
@@ -2420,6 +2774,23 @@ impl AppWithProxy {
 
     /// Periodic work shared by both event-loop backends.
     fn tick(&mut self) {
+        // Deferred relayout: the GtkFixed allocation lags a resize by a
+        // frame or two (and applying bounds can itself trigger a container
+        // reallocation), so re-run layout for a few ticks until settled.
+        if self.relayout_ticks > 0 {
+            self.relayout_ticks -= 1;
+            self.app.layout_all();
+        }
+        if self.app.relayout_until.is_some_and(|t| Instant::now() >= t) {
+            self.app.relayout_until = None;
+        }
+        // Self-healing: container reallocations (new views, resizes, moves)
+        // reset children to their minimum requests at unpredictable times;
+        // re-applying layout every tick is cheap in steady state because
+        // layout_all skips views whose allocation already matches.
+        if self.views_ready {
+            self.app.layout_all();
+        }
         // Sidebar slide animation: step toward target width; keep the
         // loop waking briefly so the animation actually plays.
         if self.views_ready && self.app.step_sidebar_animation() {
@@ -2514,6 +2885,18 @@ fn run_linux(
                 WindowEvent::Focused(true) | WindowEvent::Resized(_) => {
                     state.app.layout_all();
                     state.maybe_init_views();
+                    state.relayout_ticks = 3;
+                    state.app.relayout_until =
+                        Some(Instant::now() + std::time::Duration::from_millis(700));
+                    if let Some(proxy) = state.proxy.clone() {
+                        for ms in [120u64, 300, 600] {
+                            let p = proxy.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(ms));
+                                let _ = p.send_event(UserEvent::Wakeup);
+                            });
+                        }
+                    }
                 }
                 WindowEvent::Focused(false) => {
                     state.pressed_keys.clear();
@@ -2638,7 +3021,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let win = match WindowBuilder::new()
         .with_title("Ruzt Browser")
         .with_inner_size(LogicalSize::new(1280.0, 800.0))
-        .with_decorations(settings.controls == "native")
+        .with_min_inner_size(LogicalSize::new(480.0, 320.0))
+        // Always decorated on Linux so resize grips exist even when Ruzt
+        // draws its own window buttons (windows/macos styles strip the
+        // GTK titlebar contents below instead of dropping decorations).
+        .with_decorations(true)
         .with_window_icon(window_icon())
         .build(&event_loop)
     {
@@ -2662,6 +3049,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     vbox.show_all();
     vbox.queue_resize();
     win.gtk_window().queue_resize();
+    if settings.controls != "native" {
+        // Custom Ruzt buttons replace the stock ones: drop the titlebar
+        // contents entirely (keeps the decorated frame + resize grips).
+        let empty = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        win.gtk_window().set_titlebar(Some(&empty));
+    }
     let window = PlatformWindow::new(win, fixed);
     let handler = AppWithProxy {
         app: App {
@@ -2687,6 +3080,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         last_accepted_at: std::collections::HashMap::new(),
         key_release_counter: 0,
         last_accepted_counter: std::collections::HashMap::new(),
+        native_dispatch: false,
+        relayout_ticks: 0,
     };
     run_linux(event_loop, handler, window)
 }
@@ -2724,6 +3119,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         last_accepted_at: std::collections::HashMap::new(),
         key_release_counter: 0,
         last_accepted_counter: std::collections::HashMap::new(),
+        native_dispatch: false,
+        relayout_ticks: 0,
     };
     event_loop.run_app(&mut handler)?;
     Ok(())

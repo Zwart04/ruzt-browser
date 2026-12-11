@@ -122,19 +122,27 @@ impl PlatformWindow {
         self.win.is_maximized()
     }
 
-    /// Update a child view's size request (Linux). GtkFixed reallocates
-    /// children at their requested size on container passes, so the
-    /// request must track the intended bounds alongside move_view.
-    /// Callers must apply this only when the current allocation differs
-    /// from the desired bounds (see layout_all): updating requests on
-    /// every pass makes the window requisition chase its own allocations
-    /// on Wayland (frame extents fed back as endless growth).
+    /// Set a child view's size request (Linux) to its desired size.
+    ///
+    /// GtkFixed reallocates children at their requested size on container
+    /// passes, so requests must track desired bounds for allocations to
+    /// survive reallocations. Desired sizes derive from the extents-free
+    /// content allocation, so requests cannot feed frame extents back as
+    /// window growth. Unchanged requests are skipped: set_size_request
+    /// re-queues a reallocation even for equal values, which would flip
+    /// allocations between bounds and requests forever.
     pub fn request_size(&self, view: &WebView, width: i32, height: i32) {
         #[cfg(target_os = "linux")]
         {
             use gtk::prelude::*;
             use wry::WebViewExtUnix;
-            view.webview().set_size_request(width, height);
+            let raw = view.webview();
+            // set_size_request re-queues a container reallocation even for
+            // an unchanged value, which would flip allocations between
+            // bounds and minimums forever; only apply real changes.
+            if raw.size_request() != (width, height) {
+                raw.set_size_request(width, height);
+            }
         }
         #[cfg(not(target_os = "linux"))]
         {

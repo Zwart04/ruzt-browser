@@ -353,30 +353,45 @@ pub fn apply_linux() {
 pub fn apply_windows(webview: &wry::WebView) {
     use wry::WebViewExtWindows;
     use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
-    use webview2_com::WebResourceRequestedEventHandler;
-    use windows_core::HSTRING;
+    use webview2_com::{take_pwstr, WebResourceRequestedEventHandler};
+    use windows::core::{HSTRING, PWSTR};
 
     let core = webview.webview();
     let filter = HSTRING::from("http*://*/*");
-    if let Err(e) = core.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL) {
+    if let Err(e) = unsafe {
+        core.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+    }
+    {
         eprintln!("[ruzt] adblock: AddWebResourceRequestedFilter failed: {e:?}");
         return;
     }
+    let env = webview.environment();
     let rules = rules();
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
-        let request = args.Request()?;
-        let mut uri = windows_core::PWSTR::null();
-        request.Uri(&mut uri)?;
-        let uri_str = unsafe { uri.to_string() }.unwrap_or_default();
+        let request = unsafe { args.Request()? };
+        let mut uri = PWSTR::null();
+        unsafe { request.Uri(&mut uri)? };
+        let uri_str = take_pwstr(uri);
         if rules.should_block_url(&uri_str) {
             BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
-            args.SetCancel(true)?;
+            // Block by answering with an empty 204 response ourselves.
+            let Some(stream) =
+                (unsafe { windows::Win32::UI::Shell::SHCreateMemStream(None) })
+            else {
+                return Ok(());
+            };
+            let reason = HSTRING::from("No Content");
+            let headers = HSTRING::from("");
+            let response = unsafe {
+                env.CreateWebResourceResponse(&stream, 204, &reason, &headers)?
+            };
+            unsafe { args.SetResponse(Some(&response))? };
         }
         Ok(())
     }));
-    let mut token = windows_core::EventRegistrationToken::default();
-    if let Err(e) = core.add_WebResourceRequested(&handler, &mut token) {
+    let mut token: i64 = 0;
+    if let Err(e) = unsafe { core.add_WebResourceRequested(&handler, &mut token) } {
         eprintln!("[ruzt] adblock: add_WebResourceRequested failed: {e:?}");
     } else {
         eprintln!("[ruzt] adblock: WebView2 resource interception active");

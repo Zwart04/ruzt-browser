@@ -1627,7 +1627,7 @@ impl AppWithProxy {
                     .unwrap_or(false);
                 #[cfg(not(target_os = "linux"))]
                 let ok = {
-                    log_line("make-default: use system Settings (not automatable here)");
+                    startup_log("make-default: use system Settings (not automatable here)");
                     false
                 };
                 if let Some(v) = app.active_view() {

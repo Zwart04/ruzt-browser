@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Ruzt Browser
+GenericName=Web Browser
+Comment=Ultra-lightweight browser on the system WebKit engine
+Exec=ruzt-browser %u
+Icon=ruzt-browser
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+Keywords=browser;web;internet;
+StartupWMClass=ruzt-browser

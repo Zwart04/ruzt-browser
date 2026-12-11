@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ruzt Browser — Ultra-lightweight native browser</title>
+<meta name="description" content="Ruzt Browser is an ultra-lightweight, privacy-first browser with a shared Rust core and native system engines on Windows, macOS, Linux and Android. No Electron. No bundled Chromium.">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#000; color:#e8e8ea; font:16px/1.6 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif; }
+  a { color:#9ecbff; }
+  .wrap { max-width:1060px; margin:0 auto; padding:0 20px 64px; }
+  header { text-align:center; padding:56px 0 8px; }
+  header img.logo { width:180px; height:180px; border-radius:28px; }
+  h1 { font-size:44px; margin:18px 0 6px; letter-spacing:.5px; }
+  .tag { color:#a8a8b0; font-size:19px; max-width:640px; margin:0 auto; }
+  .cta { margin:26px 0 8px; }
+  .btn { display:inline-block; padding:11px 22px; border-radius:10px; background:#fff; color:#000; font-weight:600; text-decoration:none; margin:4px; }
+  .btn.ghost { background:#1c1c20; color:#e8e8ea; border:1px solid #333; }
+  .shot { text-align:center; margin:34px 0 6px; }
+  .shot img { max-width:380px; width:100%; border-radius:18px; border:1px solid #26262c; }
+  .cap { color:#8a8a92; font-size:13px; margin-top:8px; }
+  h2 { font-size:26px; margin:52px 0 14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+  .card { background:#101014; border:1px solid #232329; border-radius:14px; padding:18px; }
+  .card h3 { margin:0 0 8px; font-size:17px; }
+  .card p { margin:0; color:#b9b9c0; font-size:14.5px; }
+  table { width:100%; border-collapse:collapse; font-size:14.5px; }
+  th,td { text-align:left; padding:9px 10px; border-bottom:1px solid #232329; }
+  th { color:#9a9aa2; font-weight:600; }
+ code { background:#17171c; padding:2px 6px; border-radius:6px; font-size:13px; }
+  pre { background:#101014; border:1px solid #232329; border-radius:12px; padding:16px; overflow-x:auto; font-size:13px; }
+  footer { color:#77777f; font-size:13px; text-align:center; margin-top:64px; }
+  .ok { color:#7ee2a0; } .warn { color:#ffd479; } .no { color:#ff9d9d; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img class="logo" src="assets/logo-square.png" alt="Ruzt Browser logo">
+    <h1>Ruzt Browser</h1>
+    <p class="tag">Ultra-lightweight, privacy-first browser. A shared Rust core
+    drives the operating system's own web engine on Windows, macOS, Linux
+    and Android — no Electron, no bundled Chromium, no telemetry.</p>
+    <div class="cta">
+      <a class="btn" href="https://github.com/Zwart04/ruzt-browser/releases">Get Ruzt Browser</a>
+      <a class="btn ghost" href="https://github.com/Zwart04/ruzt-browser">Source code</a>
+    </div>
+  </header>
+
+  <div class="shot">
+    <img src="images/android.png" alt="Ruzt Browser on Android">
+    <div class="cap">Ruzt on Android — one compact address row, content first. Driven by the Rust core over JNI.</div>
+  </div>
+
+  <h2>Why it stays light</h2>
+  <div class="grid">
+    <div class="card"><h3>System engines only</h3><p>WebView2 on Windows, WKWebView on macOS/iOS, WebKitGTK on Linux, system WebView on Android. The heavyweight engine belongs to the OS — Ruzt ships only its shell and core (Windows build: ~1.7 MB; Android APK: ~1.5 MB).</p></div>
+    <div class="card"><h3>Rust core, native shells</h3><p>Tab lifecycle, profiles/spaces and the adaptive memory policy live in one tested Rust core shared by every platform.</p></div>
+    <div class="card"><h3>Lazy renderers</h3><p>A saved tab is metadata, not a live WebView. Restoring 100 tabs creates renderers only for visible tabs; idle background tabs are discarded LRU-first under memory pressure.</p></div>
+    <div class="card"><h3>Private by default</h3><p>No telemetry, no mandatory account, no cloud sync. Unsupported platform features fail loudly instead of faking success.</p></div>
+  </div>
+
+  <h2>Platforms &amp; extensions</h2>
+  <table>
+    <tr><th>Platform</th><th>Engine</th><th>Extensions</th><th>Status</th></tr>
+    <tr><td>Windows</td><td>WebView2 (system)</td><td>Native WebView2 extensions from the Ruzt extensions folder</td><td class="ok">Built &amp; compile-verified; runtime via CI</td></tr>
+    <tr><td>macOS</td><td>WKWebView (system)</td><td>Ruzt Extension Runtime: content scripts + chrome.storage/tabs subset</td><td class="warn">Compile-verified; runtime via CI</td></tr>
+    <tr><td>Linux</td><td>WebKitGTK (system)</td><td>Ruzt Extension Runtime (same injected subset)</td><td class="ok">Runs on X11; storage/IPC round-trip tested</td></tr>
+    <tr><td>Android</td><td>System WebView</td><td class="no">None — by platform design (no extension runtime exists)</td><td class="ok">Runs on emulator (Android 15)</td></tr>
+    <tr><td>iOS</td><td>WKWebView</td><td class="no">None — by platform design</td><td class="warn">Skeleton source; needs Xcode</td></tr>
+  </table>
+  <p style="color:#8a8a92;font-size:13.5px;margin-top:10px">Background/service-worker execution is not supported by the injected desktop runtime and is reported as such — never faked.</p>
+
+  <h2>Build from source</h2>
+  <pre>cargo test -p browser-core -p engine-api   # shared core
+cargo build --release -p ruzt-desktop      # desktop (Win/macOS/Linux)
+# Android: see the README — JDK 17 + Android SDK, Gradle wrapper included</pre>
+
+  <footer>
+    Ruzt Browser · MIT License · <a href="https://github.com/Zwart04/ruzt-browser">github.com/Zwart04/ruzt-browser</a><br>
+    Independent project. Design lessons from the Search browser reference were studied via reverse-engineering analysis; no proprietary code or assets are included.
+  </footer>
+</div>
+</body>
+</html>

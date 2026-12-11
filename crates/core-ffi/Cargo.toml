@@ -1,0 +1,15 @@
+[package]
+name = "ruzt-core-ffi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "JNI bridge exposing browser-core to the Android (Kotlin) shell. Built as libruzt_core.so for arm64-v8a + x86_64."
+
+[lib]
+name = "ruzt_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+browser-core = { path = "../browser-core" }
+jni = { version = "0.22", default-features = false }

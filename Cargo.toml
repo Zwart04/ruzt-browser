@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/browser-core",
+    "crates/engine-api",
+    "crates/core-ffi",
+    "apps/core-demo",
+    "apps/desktop",
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT OR Apache-2.0"
+rust-version = "1.85"
+
+[profile.release]
+strip = true
+lto = "thin"

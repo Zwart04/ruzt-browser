@@ -1,0 +1,7 @@
+/target/
+apps/android/app/build/
+apps/android/.gradle/
+.gradle/
+local.properties
+*.keystore
+keystore.properties

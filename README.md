@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml"><img src="https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue.svg" alt="License: MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue.svg" alt="License: GPLv3"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-lightgrey" alt="Platforms">
   <img src="https://img.shields.io/badge/engine-system%20WebView%20%2F%20WebKit%20%2F%20WebView2-success" alt="System engines">
 </p>

@@ -1,25 +1,22 @@
 <!doctype html><html><head><meta charset="utf-8">
 <style>
- html,body{margin:0;height:100%;background:#17171a;color:#e8e8ea;
+ html,body{margin:0;height:100%;background:#ffffff;color:#1a1a1e;
   font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
- #row{display:flex;align-items:center;gap:8px;height:100%;padding:0 12px}
- .navbtn{flex:0 0 auto;width:32px;height:32px;border-radius:50%;background:transparent;border:0;
-  color:#c9c9cf;font-size:17px;cursor:pointer;display:flex;align-items:center;justify-content:center}
- .navbtn:hover{background:#26262c;color:#fff}
+ #row{display:flex;align-items:center;gap:8px;height:100%;padding:0 14px}
+ .navbtn{flex:0 0 auto;width:30px;height:30px;border-radius:50%;background:transparent;border:0;
+  color:#5a5a62;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;position:relative}
+ .navbtn:hover{background:rgba(0,0,0,.06);color:#111114}
  #addrwrap{flex:1;display:flex;justify-content:center;min-width:0}
- #addr{width:min(640px,100%);height:34px;border:0;border-radius:999px;background:#26262c;color:#fff;
+ #addr{width:min(640px,100%);height:33px;border:0;border-radius:999px;background:rgba(0,0,0,.06);color:#111114;
   padding:0 16px;font-size:13.5px;outline:none;text-align:left}
- #addr:focus{background:#2e2e36}
- #dlbtn{position:relative}
- #dlcount{position:absolute;top:1px;right:0;background:#8fbcff;color:#0d0d10;font-size:10px;font-weight:700;
+ #addr:focus{background:rgba(0,0,0,.09)}
+ #dlcount{position:absolute;top:0;right:-1px;background:#3d7bff;color:#fff;font-size:10px;font-weight:700;
   min-width:15px;height:15px;border-radius:8px;display:none;align-items:center;justify-content:center;padding:0 4px}
+ #ext{font-size:11px;color:#82828b;flex:0 0 auto}
 </style></head><body>
 <div id="row">
- <button class="navbtn" id="back" title="Back">&#8249;</button>
- <button class="navbtn" id="fwd" title="Forward">&#8250;</button>
- <button class="navbtn" id="reload" title="Reload">&#10227;</button>
  <div id="addrwrap"><input id="addr" placeholder="Search or enter address" spellcheck="false"></div>
- <span id="ext" title="Extensions loaded" style="font-size:11px;color:#8a8a92;flex:0 0 auto"></span>
+ <span id="ext" title="Extensions loaded"></span>
  <button class="navbtn" id="dlbtn" title="Downloads">&#8595;<span id="dlcount"></span></button>
  <button class="navbtn" id="new" title="New tab">+</button>
  <button class="navbtn" id="sidebtn" title="Toggle sidebar (Ctrl+B)">&#9776;</button>
@@ -27,9 +24,6 @@
 <script>
  const addr=document.getElementById('addr');
  function post(m){ window.ipc.postMessage(m); }
- document.getElementById('back').onclick=()=>post('back');
- document.getElementById('fwd').onclick=()=>post('forward');
- document.getElementById('reload').onclick=()=>post('reload');
  document.getElementById('new').onclick=()=>post('newtab');
  document.getElementById('sidebtn').onclick=()=>post('toggle_sidebar');
  document.getElementById('dlbtn').onclick=()=>post('toggle_sidebar');

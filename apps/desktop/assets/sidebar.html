@@ -1,112 +1,128 @@
 <!doctype html><html><head><meta charset="utf-8">
 <style>
- html,body{margin:0;height:100%;background:#141417;color:#e8e8ea;
+ html,body{margin:0;height:100%;background:#dfe8f5;color:#1a1a1e;
   font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
- #wrap{display:flex;height:100%;flex-direction:row-reverse}
- #rail{width:46px;flex:0 0 46px;background:#101013;border-right:1px solid #222228;
-  display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:8px}
- .dot{width:27px;height:27px;border-radius:50%;display:flex;align-items:center;justify-content:center;
-  font-size:12px;font-weight:600;color:#0d0d10;cursor:pointer;border:2px solid transparent}
- .dot.on{border-color:#e8e8ea}
- #main{flex:1;display:flex;flex-direction:column;min-width:0;padding:10px 10px 8px}
- #head{display:flex;align-items:center;justify-content:space-between;padding:2px 2px 8px}
- #wordmark{font-weight:650;font-size:13px;color:#f2f2f4}
- .iconbtn{background:transparent;border:0;color:#9a9aa2;width:26px;height:26px;border-radius:7px;cursor:pointer;font-size:15px}
- .iconbtn:hover{background:#26262c;color:#fff}
- .sec{font-size:10.5px;font-weight:600;letter-spacing:.08em;color:#7a7a82;margin:12px 2px 6px}
- .favgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:0 2px}
- .fav{display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;color:#c9c9cf;font-size:10.5px}
- .fav .a{width:34px;height:34px;border-radius:50%;background:#26262c;display:flex;align-items:center;justify-content:center;font-weight:650;font-size:13px;color:#e8e8ea}
- .fav:hover .a{background:#33333b}
- .tab{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;cursor:pointer;color:#d7d7dc}
- .tab:hover{background:#1d1d22}
- .tab.on{background:#26262c;color:#fff}
- .tab .av{width:18px;height:18px;flex:0 0 18px;border-radius:5px;background:#33333b;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:650;color:#cfcfd6}
+ #main{display:flex;flex-direction:column;height:100%;padding:8px 10px 8px;box-sizing:border-box}
+ #head{display:flex;align-items:center;gap:2px;padding:2px 0 8px}
+ .iconbtn{background:transparent;border:0;color:#5a5a62;width:27px;height:27px;border-radius:50%;cursor:pointer;font-size:16px;line-height:1}
+ .iconbtn:hover{background:rgba(255,255,255,.65);color:#111114}
+ .iconbtn.dim{opacity:.35;pointer-events:none}
+ #head .sp{flex:1}
+ #pins{display:flex;flex-wrap:wrap;gap:6px;padding:2px 2px 8px}
+ .tile{width:40px;height:32px;border-radius:9px;background:rgba(255,255,255,.72);
+  display:flex;align-items:center;justify-content:center;cursor:pointer;
+  font-weight:650;font-size:12px;color:#2c2c32;border:1px solid rgba(0,0,0,.04)}
+ .tile:hover{background:#fff}
+ .tile.on{outline:2px solid rgba(26,26,30,.75);outline-offset:-1px}
+ #list{flex:1;overflow-y:auto;min-height:0;padding-right:2px}
+ .tab{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;cursor:pointer;color:#3d3d44}
+ .tab:hover{background:rgba(255,255,255,.45)}
+ .tab.on{background:rgba(255,255,255,.85);color:#111114}
+ .tab .grip{visibility:hidden;color:#9a9aa2;font-size:11px;letter-spacing:1px}
+ .tab.on .grip,.tab:hover .grip{visibility:visible}
+ .tab .av{width:18px;height:18px;flex:0 0 18px;border-radius:5px;background:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:650;color:#33333a;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
  .tab .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .tab .x{opacity:0;color:#9a9aa2;padding:0 3px}
+ .tab .x{opacity:0;color:#82828b;padding:0 3px}
  .tab:hover .x{opacity:1}
- #newtab{margin-top:6px;padding:7px 8px;border-radius:8px;cursor:pointer;color:#9a9aa2;border:1px dashed #2c2c33;text-align:center}
- #newtab:hover{color:#fff;border-color:#454550}
- #list{flex:1;overflow-y:auto;min-height:0}
- #dl{flex:0 1 auto;max-height:34%;overflow-y:auto;border-top:1px solid #222228;padding-top:2px}
+ #newtab{margin-top:4px;padding:6px 8px;cursor:pointer;color:#6d6d75}
+ #newtab:hover{color:#111114}
+ #rail{display:flex;justify-content:center;gap:10px;padding:10px 0 4px}
+ .dot{width:9px;height:9px;border-radius:50%;cursor:pointer;background:rgba(0,0,0,.22)}
+ .dot.on{background:#1a1a1e;box-shadow:0 0 0 2px rgba(255,255,255,.85)}
+ #dl{border-top:1px solid rgba(0,0,0,.08);padding-top:6px;max-height:32%;overflow-y:auto}
+ .sec{font-size:10.5px;font-weight:600;letter-spacing:.08em;color:#6d6d75;margin:10px 2px 5px}
  .dlrow{padding:5px 8px;border-radius:7px;cursor:pointer}
- .dlrow:hover{background:#1d1d22}
- .dlrow .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d7d7dc}
+ .dlrow:hover{background:rgba(255,255,255,.5)}
+ .dlrow .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#2c2c32}
  .dlrow .s{color:#82828b;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  #magnetrow{display:flex;gap:6px;padding:4px 2px 2px}
- #magnet{flex:1;min-width:0;background:#1d1d22;border:1px solid #2c2c33;border-radius:8px;color:#fff;padding:6px 8px;font-size:12px;outline:none}
- #magnetadd{background:#26262c;border:0;color:#e8e8ea;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12px}
- #magnetadd:hover{background:#33333b}
- #foot{display:flex;align-items:center;justify-content:space-between;color:#6d6d75;font-size:11px;padding:6px 2px 0}
- ::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:#2c2c33;border-radius:4px}
+ #magnet{flex:1;min-width:0;background:rgba(255,255,255,.75);border:1px solid rgba(0,0,0,.08);border-radius:9px;color:#111114;padding:6px 9px;font-size:12px;outline:none}
+ #magnetadd{background:#111114;border:0;color:#fff;border-radius:9px;padding:6px 11px;cursor:pointer;font-size:12px}
+ #foot{display:flex;align-items:center;gap:4px;padding:6px 2px 0;border-top:1px solid rgba(0,0,0,.08)}
+ #foot .iconbtn{color:#4a4a52}
+ #foot .iconbtn.on{background:#3d7bff;color:#fff}
+ #foot .sp{flex:1}
+ #foot .hint{color:#82828b;font-size:11px}
+ ::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:rgba(0,0,0,.18);border-radius:4px}
 </style></head><body>
-<div id="wrap">
- <div id="rail"></div>
- <div id="main">
-  <div id="head"><span id="wordmark">Ruzt</span><button class="iconbtn" id="collapse" title="Hide sidebar (Ctrl+B)">›</button></div>
+<div id="main">
+  <div id="head">
+    <button class="iconbtn" id="back" title="Back">&#8249;</button>
+    <button class="iconbtn" id="fwd" title="Forward">&#8250;</button>
+    <button class="iconbtn" id="reload" title="Reload">&#10227;</button>
+    <span class="sp"></span>
+    <button class="iconbtn" id="collapse" title="Hide sidebar (Ctrl+B)">‹</button>
+  </div>
+  <div id="pins"></div>
   <div id="list">
-   <div class="sec">FAVORITES</div>
-   <div class="favgrid" id="favs"></div>
-   <div class="sec" id="pinnedsec" style="display:none">PINNED</div>
-   <div id="pinned"></div>
-   <div class="sec">TODAY</div>
-   <div id="tabs"></div>
-   <div id="newtab">+ New Tab</div>
+    <div id="tabs"></div>
+    <div id="newtab">+ New tab</div>
   </div>
+  <div id="rail"></div>
   <div id="dl">
-   <div class="sec">DOWNLOADS</div>
-   <div id="downloads"><div style="color:#6d6d75;padding:0 8px 4px">No downloads yet</div></div>
-   <div id="magnetrow"><input id="magnet" placeholder="Paste magnet link…" spellcheck="false"><button id="magnetadd">Add</button></div>
+    <div class="sec">DOWNLOADS</div>
+    <div id="downloads"><div style="color:#82828b;padding:0 8px 4px">No downloads yet</div></div>
+    <div id="magnetrow"><input id="magnet" placeholder="Paste magnet link…" spellcheck="false"><button id="magnetadd">Add</button></div>
   </div>
-  <div id="foot"><span></span><span>Ctrl+B sidebar</span></div>
- </div>
+  <div id="foot">
+    <button class="iconbtn on" id="homebtn" title="Home"><span style="font-size:14px">&#8962;</span></button>
+    <button class="iconbtn" id="pinbtn" title="Pin / unpin current tab"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.2L6 21z"/></svg></button>
+    <button class="iconbtn" id="dlbtn" title="Downloads"><span style="font-size:14px">&#8595;</span></button>
+    <span class="sp"></span>
+    <span class="hint">Ctrl+B</span>
+  </div>
 </div>
 <script>
  const rail=document.getElementById('rail'), tabsEl=document.getElementById('tabs'),
-  pinEl=document.getElementById('pinned'), favsEl=document.getElementById('favs'),
-  dlEl=document.getElementById('downloads');
+  pinEl=document.getElementById('pins'), dlEl=document.getElementById('downloads');
  function post(m){ window.ipc.postMessage(m); }
+ document.getElementById('back').onclick=()=>post('back');
+ document.getElementById('fwd').onclick=()=>post('forward');
+ document.getElementById('reload').onclick=()=>post('reload');
  document.getElementById('collapse').onclick=()=>post('toggle_sidebar');
  document.getElementById('newtab').onclick=()=>post('newtab');
+ document.getElementById('homebtn').onclick=()=>post('home');
+ document.getElementById('pinbtn').onclick=()=>post('toggle_pin');
+ document.getElementById('dlbtn').onclick=()=>{
+   const d=document.getElementById('dl');
+   d.style.display = d.style.display==='none' ? '' : 'none'; };
  document.getElementById('magnetadd').onclick=()=>{
    const v=document.getElementById('magnet').value.trim();
    if(v){ post('magnet:'+v); document.getElementById('magnet').value=''; } };
  document.getElementById('magnet').addEventListener('keydown',e=>{
    if(e.key==='Enter') document.getElementById('magnetadd').click(); });
- const FAVS=[['G','https://www.google.com/'],['Y','https://www.youtube.com/'],
-  ['Gh','https://github.com/'],['M','https://mail.google.com/'],
-  ['X','https://x.com/'],['W','https://en.wikipedia.org/'],['R','https://www.reddit.com/'],['D','https://duckduckgo.com/']];
- FAVS.forEach(f=>{
-   const d=document.createElement('div'); d.className='fav';
-   d.innerHTML='<span class="a"></span><span></span>';
-   d.children[0].textContent=f[0]; d.children[1].textContent=f[0];
-   d.onclick=()=>post('nav:'+f[1]); favsEl.appendChild(d); });
  function renderSpaces(list){
    rail.innerHTML='';
    list.forEach(s=>{
      const d=document.createElement('div'); d.className='dot'+(s.on?' on':'');
-     d.style.background=s.color; d.title=s.name; d.textContent=s.name[0];
+     d.style.background=s.on?'#1a1a1e':'rgba(255,255,255,.75)'; d.title=s.name;
      d.onclick=()=>post('space:'+s.id); rail.appendChild(d); });
-   const av=document.createElement('div'); av.className='dot';
-   av.style.background='#e8e8ea'; av.textContent='R'; av.title='Ruzt';
-   av.onclick=()=>post('toggle_sidebar'); av.style.marginTop='auto'; rail.appendChild(av); }
+   if(list.length){
+     const on=list.find(x=>x.on);
+     if(on) document.body.style.background=on.color; } }
  function tabRow(t){
    const d=document.createElement('div'); d.className='tab'+(t.on?' on':'');
+   const g=document.createElement('span'); g.className='grip'; g.textContent='\u22ee';
    const a=document.createElement('span'); a.className='av'; a.textContent=(t.title||t.url||'?')[0].toUpperCase();
    const s=document.createElement('span'); s.className='t'; s.textContent=t.title||t.url;
    const x=document.createElement('span'); x.className='x'; x.textContent='\u00d7';
-   d.appendChild(a); d.appendChild(s); d.appendChild(x);
+   d.appendChild(g); d.appendChild(a); d.appendChild(s); d.appendChild(x);
    d.onclick=()=>post('tab:'+t.id);
    x.onclick=e=>{ e.stopPropagation(); post('close:'+t.id); };
    return d; }
  function renderTabs(pinned,today){
    pinEl.innerHTML=''; tabsEl.innerHTML='';
-   document.getElementById('pinnedsec').style.display=pinned.length?'':'none';
-   pinned.forEach(t=>pinEl.appendChild(tabRow(t)));
+   if(!pinned.length){ pinEl.style.display='none'; } else { pinEl.style.display=''; }
+   pinned.forEach(t=>{
+     const d=document.createElement('div'); d.className='tile'+(t.on?' on':'');
+     d.title=t.title||t.url; d.textContent=(t.title||t.url||'?')[0].toUpperCase();
+     d.onclick=()=>post('tab:'+t.id); pinEl.appendChild(d); });
    today.forEach(t=>tabsEl.appendChild(tabRow(t))); }
  function renderDownloads(list){
    dlEl.innerHTML='';
-   if(!list.length){ dlEl.innerHTML='<div style="color:#6d6d75;padding:0 8px 4px">No downloads yet</div>'; return; }
+   if(!list.length){ dlEl.innerHTML='<div style="color:#82828b;padding:0 8px 4px">No downloads yet</div>'; return; }
    list.forEach(d=>{
      const r=document.createElement('div'); r.className='dlrow';
      const n=document.createElement('div'); n.className='n'; n.textContent=(d.kind==='torrent'?'Torrent: ':'')+d.label;

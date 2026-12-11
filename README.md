@@ -1,48 +1,32 @@
-<p align="center">
-  <img src="assets/logo.png" alt="Ruzt Browser logo" width="220">
-</p>
+<img src="assets/logo-square.png" alt="Ruzt Browser logo" width="72" align="left">
 
-<h1 align="center">Ruzt Browser</h1>
+# Ruzt Browser
 
-<p align="center">
-  <strong>Ultra-lightweight, privacy-first browser for Windows, macOS, Linux and Android.</strong><br>
-  A shared Rust core drives the operating system's own web engine — no Electron, no bundled Chromium, no telemetry.
-</p>
+**Ruzt is a small, fast, quiet browser for every platform.**
 
-<p align="center">
-  <a href="https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml"><img src="https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue.svg" alt="License: GPLv3"></a>
-  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-lightgrey" alt="Platforms">
-  <img src="https://img.shields.io/badge/engine-system%20WebView%20%2F%20WebKit%20%2F%20WebView2-success" alt="System engines">
-</p>
+Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly. A shared Rust core drives system WebView2 / WKWebView / WebKitGTK / Android WebView — no Electron, no bundled Chromium, no telemetry. Free and open source under GPL-3.0-or-later.
 
-<p align="center">
-  <a href="https://zwart04.github.io/ruzt-browser/"><strong>Website</strong></a> ·
-  <a href="#build">Build from source</a> ·
-  <a href="#platform-support">Platform support</a> ·
-  <a href="MASTER_PROMPT.md">Development prompt</a>
-</p>
+[Download v0.1.0](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.0) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
+
+<sub>Version 0.1.0 · GPL-3.0-or-later · Windows · macOS · Linux · Android</sub>
+
+[![CI](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
+
+<br clear="all">
+
+<img src="docs/images/desktop.png" alt="Ruzt Browser on the desktop: spaces, pins, tab rows in a tinted sidebar, and a page beside them" width="100%">
+
+<sub>Ruzt on the desktop — spaces in colour, pins, tabs down the side, and the page beside them.</sub>
 
 ---
 
-Ruzt is built the way the **Search** reference browser achieves its famously
-small footprint (see [docs/REFERENCE_ANALYSIS.md](docs/REFERENCE_ANALYSIS.md)
-for the reverse-engineering study): a small native shell around the
-**operating system's own web engine**, with tab/memory policy in one shared,
-tested Rust core. The interface is deliberately simple — one compact address
-row (back / forward / reload / address), a tab strip, and the content taking
-the rest of the window.
-
-<p align="center">
-  <img src="docs/images/desktop.png" alt="Ruzt Browser desktop interface" width="100%"><br>
-  <sub>Ruzt Browser on the desktop — Arc-style sidebar (Spaces rail, Favorites, Pinned/Today tabs), pill address bar, Downloads with magnet support.</sub>
-</p>
+Ruzt is built the way the **Search** reference browser achieves its famously small footprint (see [docs/REFERENCE_ANALYSIS.md](docs/REFERENCE_ANALYSIS.md) for the reverse-engineering study): a small native shell around the **operating system's own web engine**, with tab/memory policy in one shared, tested Rust core.
 
 ## Highlights
 
 - **System engines only** — WebView2 (Windows), WKWebView (macOS/iOS),
   WebKitGTK (Linux), system WebView (Android). Nothing heavy is bundled:
-  Windows build ≈ 1.7 MB, Android APK ≈ 1.5 MB, Linux release ≈ 4 MB.
+  Windows download ≈ 5.5 MB, Android APK ≈ 1.5 MB, Linux .deb ≈ 5 MB.
 - **Rust core** (`crates/browser-core`) — tab lifecycle state machine,
   profiles/spaces model, and the adaptive memory manager (lazy renderers,
   LRU eviction with hysteresis, protected tabs, RAM-tier budgets).

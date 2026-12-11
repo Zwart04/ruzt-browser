@@ -71,6 +71,7 @@ enum UserEvent {
         body: String,
     }, // extension-runtime IPC (macOS/Linux)
     ToggleSidebar,
+    TogglePinActive,
     SwitchSpace(u64),
     DownloadStarted {
         label: String,
@@ -347,6 +348,39 @@ fn config_dir_path() -> std::path::PathBuf {
     std::path::PathBuf::from(".ruzt-config")
 }
 
+/// Append a line to `<config>/Ruzt/ruzst.log` so silent GUI launch
+/// failures are diagnosable after the fact.
+fn startup_log(msg: &str) {
+    let path = config_dir_path().join("ruzst.log");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let line = format!("{} {msg}\n", now_s());
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// Fatal startup path: log + visible dialog (zenity when present) + exit 2.
+/// A GUI double-click launch has no terminal, so stderr alone looks like
+/// "the app does not open" — the dialog makes the reason visible.
+fn fatal_exit(msg: &str) -> ! {
+    eprintln!("[ruzt] FATAL: {msg}");
+    startup_log(&format!("FATAL: {msg}"));
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(zenity) = find_in_path("zenity") {
+            let _ = std::process::Command::new(zenity)
+                .arg("--error")
+                .arg("--title=Ruzt Browser")
+                .arg(format!("--text={msg}"))
+                .spawn();
+        }
+    }
+    std::process::exit(2);
+}
+
 fn welcome_marker_path() -> std::path::PathBuf {
     config_dir_path().join("welcome.done")
 }
@@ -373,6 +407,10 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::NewTab(None))
     } else if body == "toggle_sidebar" {
         Some(UserEvent::ToggleSidebar)
+    } else if body == "home" {
+        Some(UserEvent::Navigate(home_url()))
+    } else if body == "toggle_pin" {
+        Some(UserEvent::TogglePinActive)
     } else if let Some(u) = body.strip_prefix("nav:") {
         Some(UserEvent::Navigate(u.to_string()))
     } else if let Some(id) = body
@@ -408,29 +446,29 @@ impl App {
         }
     }
 
-    /// Search layout (REA evidence): sidebar on the RIGHT, address row
-    /// across the top of the content column, spaces as dots on the rail.
-    fn sidebar_bounds(&self, w: f64, h: f64) -> Rect {
-        let sw = self.sidebar_width();
+    /// Search layout (screenshots on searchbrowser.app + REA strings):
+    /// sidebar on the LEFT tinted by the active space, address row across
+    /// the top of the content column, spaces as dots in the sidebar.
+    fn sidebar_bounds(&self, _w: f64, h: f64) -> Rect {
         Rect {
-            position: LogicalPosition::new((w - sw).max(0.0), 0.0).into(),
-            size: LogicalSize::new(sw, h).into(),
+            position: LogicalPosition::new(0.0, 0.0).into(),
+            size: LogicalSize::new(self.sidebar_width(), h).into(),
         }
     }
 
     fn topbar_bounds(&self, w: f64, _h: f64) -> Rect {
-        let cw = (w - self.sidebar_width()).max(1.0);
+        let x = self.sidebar_width();
         Rect {
-            position: LogicalPosition::new(0.0, 0.0).into(),
-            size: LogicalSize::new(cw, TOPBAR_H).into(),
+            position: LogicalPosition::new(x, 0.0).into(),
+            size: LogicalSize::new((w - x).max(1.0), TOPBAR_H).into(),
         }
     }
 
     fn main_bounds(&self, w: f64, h: f64) -> Rect {
-        let cw = (w - self.sidebar_width()).max(1.0);
+        let x = self.sidebar_width();
         Rect {
-            position: LogicalPosition::new(0.0, TOPBAR_H).into(),
-            size: LogicalSize::new(cw, (h - TOPBAR_H).max(1.0)).into(),
+            position: LogicalPosition::new(x, TOPBAR_H).into(),
+            size: LogicalSize::new((w - x).max(1.0), (h - TOPBAR_H).max(1.0)).into(),
         }
     }
 
@@ -892,6 +930,7 @@ struct AppWithProxy {
     proxy: Option<EventLoopProxy<UserEvent>>,
     views_ready: bool,
     ready_deadline: Option<Instant>,
+    relayouts: u32,
 }
 
 impl AppWithProxy {
@@ -973,6 +1012,14 @@ impl AppWithProxy {
                 app.handle_ext_message(tab_id, &body);
             }
             UserEvent::ToggleSidebar => app.toggle_sidebar(),
+            UserEvent::TogglePinActive => {
+                if let Some(id) = app.active_tab {
+                    if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id == id) {
+                        t.record.pinned = !t.record.pinned;
+                    }
+                }
+                app.sync_chrome();
+            }
             UserEvent::SwitchSpace(id) => {
                 let _ = app.switch_space(id);
             }
@@ -1123,6 +1170,7 @@ impl AppWithProxy {
         }
         self.app.layout_all();
         self.app.sync_chrome();
+        startup_log("views ready");
     }
 }
 
@@ -1173,6 +1221,13 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Focused(true) => {
+                self.app.layout_all();
+                if !self.views_ready {
+                    self.views_ready = true;
+                    self.init_views();
+                }
+            }
             WindowEvent::Resized(_) => {
                 self.app.layout_all();
                 if !self.views_ready {
@@ -1228,6 +1283,12 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
         {
             self.views_ready = true;
             self.init_views();
+        }
+        // Re-apply bounds a few times early on: GtkSocket plugs embed
+        // asynchronously, and an early size can otherwise stick at 200x200.
+        if self.views_ready && self.relayouts < 6 {
+            self.relayouts += 1;
+            self.app.layout_all();
         }
         #[cfg(target_os = "linux")]
         {
@@ -1353,9 +1414,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // "not open" when launched without GDK_BACKEND preset.
         std::env::set_var("GDK_BACKEND", "x11");
         if let Err(e) = gtk::init() {
-            eprintln!("[ruzt] FATAL: GTK initialization failed ({e}). Ruzt on Linux currently requires X11/Xwayland (WebKitGTK 4.1 via wry).");
-            std::process::exit(2);
+            fatal_exit(&format!("GTK initialization failed ({e}). Ruzt on Linux currently requires X11/Xwayland (WebKitGTK 4.1 via wry)."));
         }
+        startup_log("starting (linux)");
         let backend = gtk::gdk::Display::default().map(|d| format!("{:?}", d.backend()));
         eprintln!("[ruzt] GTK backend: {backend:?}");
         winit::platform::x11::register_xlib_error_hook(Box::new(|_display, error| {
@@ -1383,8 +1444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // No X11/Xwayland: continuing on Wayland would panic inside
                 // wry (it requires an Xlib window handle on Linux). Fail
                 // fast with an actionable message instead of a blank window.
-                eprintln!("[ruzt] FATAL: X11 event loop unavailable ({e:?}). Ruzt on Linux currently requires X11 or Xwayland; the Wayland-native WebKitGTK 6.0 adapter is tracked in MASTER_PROMPT §5.3.");
-                std::process::exit(2);
+                fatal_exit(&format!("X11 event loop unavailable ({e:?}). Ruzt on Linux currently requires X11 or Xwayland; the Wayland-native WebKitGTK 6.0 adapter is tracked in MASTER_PROMPT §5.3."));
             }
         }
     };
@@ -1404,6 +1464,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         proxy: Some(proxy),
         views_ready: false,
         ready_deadline: None,
+        relayouts: 0,
     };
     event_loop.run_app(&mut handler)?;
     Ok(())

@@ -5,7 +5,7 @@
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin:0; background:#0a0a0c; color:#ececf0;
+  body { margin:0; background:#ffffff; color:#111114;
     font:16px/1.55 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif; }
   .wrap { max-width:680px; margin:0 auto; padding:48px 24px 64px; text-align:center; }
   h1 { font-size:30px; font-weight:650; margin:14px 0 8px; letter-spacing:-.01em; }
@@ -20,31 +20,31 @@
   @keyframes scuttle { from { transform: translateX(-16px); } to { transform: translateX(16px); } }
   @keyframes bob { from { transform: translateY(0); } to { transform: translateY(-2.5px); } }
   @keyframes step { from { transform: rotate(-7deg); } to { transform: rotate(7deg); } }
-  .card { background:#121215; border:1px solid #242429; border-radius:14px;
+  .card { background:#ffffff; border:1px solid #e4e4e8; border-radius:14px;
     padding:20px 22px; margin:22px 0 0; text-align:left;
     opacity:0; animation: rise .5s ease forwards; }
   .card:nth-of-type(2) { animation-delay:.08s } .card:nth-of-type(3) { animation-delay:.16s }
   @keyframes rise { from { opacity:0; transform: translateY(6px); } to { opacity:1; transform:none; } }
   .steplabel { font-size:12px; font-weight:650; letter-spacing:.07em; color:#8a8a92; margin:0 0 10px; }
   .pills { display:flex; gap:8px; flex-wrap:wrap; }
-  .pill { border:1px solid #33333a; background:#17171a; color:#d7d7dc; border-radius:999px;
+  .pill { border:1px solid #dcdce0; background:#f4f4f6; color:#2c2c32; border-radius:999px;
     padding:8px 16px; font-size:14px; cursor:pointer; transition: background .15s, border-color .15s; }
-  .pill:hover { border-color:#4a4a54; }
-  .pill.on { background:#ececf0; color:#0a0a0c; border-color:#ececf0; font-weight:600; }
+  .pill:hover { border-color:#b9b9c0; }
+  .pill.on { background:#111114; color:#ffffff; border-color:#111114; font-weight:600; }
   .hint { color:#9a9aa2; font-size:14px; margin:0; }
-  .hint kbd { background:#1d1d21; border:1px solid #2c2c33; border-bottom-width:2px;
-    border-radius:6px; padding:1px 6px; font:12px ui-monospace,monospace; color:#d7d7dc; }
+  .hint kbd { background:#f4f4f6; border:1px solid #dcdce0; border-bottom-width:2px;
+    border-radius:6px; padding:1px 6px; font:12px ui-monospace,monospace; color:#2c2c32; }
   .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
   @media (max-width:560px) { .grid { grid-template-columns:1fr; } }
-  .feat { border:1px solid #242429; border-radius:12px; padding:14px 16px; background:#0e0e10; }
+  .feat { border:1px solid #e4e4e8; border-radius:12px; padding:14px 16px; background:#fafafa; }
   .feat h3 { margin:0 0 4px; font-size:15px; font-weight:620; }
   .feat p { margin:0; color:#9a9aa2; font-size:13.5px; }
   .actions { margin-top:26px; display:flex; gap:10px; justify-content:center; align-items:center; }
-  #start { background:#ececf0; color:#0a0a0c; border:0; border-radius:999px;
+  #start { background:#111114; color:#ffffff; border:0; border-radius:999px;
     padding:12px 26px; font-size:15px; font-weight:620; cursor:pointer; transition: background .15s, transform .15s; }
-  #start:hover { background:#ffffff; } #start:active { transform: scale(.98); }
+  #start:hover { background:#000000; } #start:active { transform: scale(.98); }
   #skip { background:transparent; border:0; color:#8a8a92; font-size:14px; cursor:pointer; padding:10px; }
-  #skip:hover { color:#ececf0; }
+  #skip:hover { color:#111114; }
   .keys { color:#6d6d75; font-size:12.5px; margin-top:22px; }
   @media (prefers-reduced-motion: reduce) {
     .crab, .crab .bob, .crab .leg, .card { animation: none; }
@@ -54,12 +54,12 @@
 <div class="wrap">
   <div class="crabstage" aria-hidden="true">
     <svg class="crab" width="190" height="104" viewBox="0 0 220 104" fill="none"
-         stroke="#d9d9de" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+         stroke="#2c2c32" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
       <g class="bob">
         <!-- eye stalks -->
         <path d="M100 22 L96 8"/><path d="M120 22 L124 8"/>
-        <circle cx="96" cy="7" r="2.6" fill="#d9d9de" stroke="none"/>
-        <circle cx="124" cy="7" r="2.6" fill="#d9d9de" stroke="none"/>
+        <circle cx="96" cy="7" r="2.6" fill="#2c2c32" stroke="none"/>
+        <circle cx="124" cy="7" r="2.6" fill="#2c2c32" stroke="none"/>
         <!-- claws raised -->
         <path d="M76 30 C58 22 50 12 52 2 C60 6 66 4 68 2 C70 10 76 16 84 18"/>
         <path d="M144 30 C162 22 170 12 168 2 C160 6 154 4 152 2 C150 10 144 16 136 18"/>

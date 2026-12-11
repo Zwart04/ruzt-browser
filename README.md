@@ -17,8 +17,12 @@ Built on the web engines already in Windows, macOS, Linux and Android, so it sta
 > WebKit error view / unclickable address bar on Wayland) has been built
 > and verified headless: a full Xvfb X11 interaction regression passes, and
 > a nested-Weston Wayland check shows a single composited window with no
-> floating views. A real GNOME Wayland session is the one environment not
-> yet checked — see [progres.md](progres.md) for evidence and release gates.
+> floating views. **v0.1.4 then regressed on a real GNOME Wayland host**
+> (window widened, then the app died): frame-extent feedback in layout
+> plus WebKitGTK's fractional-scaling viewport were the root causes; both
+> are fixed on `main` and verified headless (X11 + nested Weston). A real
+> GNOME session recheck is still pending — see [progres.md](progres.md)
+> §3.5 for evidence and release gates.
 
 <br clear="all">
 
@@ -69,7 +73,7 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
 |---|---|---|---|
 | Windows | WebView2 Evergreen (system runtime) | Native WebView2 (unpacked folders) | ✅ Build + link green in CI (`.exe` shipped); GUI runtime not exercised by CI |
 | macOS | WKWebView (system) | Ruzt Extension Runtime (injected subset) | ✅ Build + link green in CI (`.dmg` shipped); GUI runtime not exercised by CI |
-| Linux | WebKitGTK 4.1 (system) | Ruzt Extension Runtime (injected subset) | ✅ X11 verified (full Xvfb regression, 2026-12-11). 🚧 Wayland: GTK-native shell verified under nested Weston (single composited window, no floating views); real GNOME Wayland not yet verified — experimental until checked on hardware. (`v0.1.3` was X11/Xwayland-only.) |
+| Linux | WebKitGTK 4.1 (system) | Ruzt Extension Runtime (injected subset) | ✅ X11 verified (full Xvfb regression, 2026-12-11). 🚧 Wayland: GTK-native shell verified under nested Weston (single composited window, no floating views); **v0.1.4 regressed on real GNOME** (window grew, then crashed) — root causes fixed on `main`, GNOME recheck pending. Experimental until checked on hardware. (`v0.1.3` was X11/Xwayland-only.) |
 | Android | System WebView | — (none, by platform design) | ✅ Runs on Android 15 emulator: navigation, rendering, JS, JNI Rust budget; physical device not tested |
 | iOS | WKWebView | — (none, by platform design) | 🚧 Skeleton source (`apps/ios/`), needs Xcode to build |
 

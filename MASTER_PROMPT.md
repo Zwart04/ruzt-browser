@@ -142,7 +142,11 @@ documents for **Wayland and X11**; there is no X11 plug/socket and no
 detached child window. Full Xvfb X11 interaction regression passes; a
 nested-Weston check shows a single composited window. The published
 `v0.1.3` used `winit` + `build_as_child` (X11-only) and is broken on
-GNOME Wayland — see `progres.md`.
+GNOME Wayland — see `progres.md`. Note: `v0.1.4` regressed on a real
+GNOME Wayland host (frame-extents layout feedback + fractional-scale
+viewport inflation widened the window until the renderer died); both
+root causes are fixed on `main` (content-area-derived layout, idempotent
+bounds application, integer scale on Wayland) — see `progres.md` §3.5.
 
 Long-term preference: WebKitGTK 6.0 (GTK4) where the distro baseline
 allows. `WebKitNetworkSession` per profile, content filters where the
@@ -466,7 +470,8 @@ Live detail and evidence: [`progres.md`](progres.md). Summary:
   detached WebKit error view covers the chrome). The GTK-native shell on
   `main` is built and verified headless (full Xvfb X11 regression +
   nested-Weston Wayland check, 2026-12-11); a real GNOME Wayland session
-  remains unchecked.
+  remains unchecked. `v0.1.4` regressed there (window widened, then died);
+  root causes fixed on `main`, GNOME recheck pending (see `progres.md` §3.5).
 - Release `v0.1.3`: Linux tarball + `.deb`, macOS `.dmg`, Windows `.zip`,
   Android `.apk`, `SHA256SUMS.txt`; all checksums re-verified; Linux
   binary needs GLIBC ≤ 2.39.

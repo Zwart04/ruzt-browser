@@ -38,6 +38,30 @@ impl PlatformWindow {
         self.win.scale_factor()
     }
 
+    /// Size of the content area (the GtkFixed allocation) in logical px.
+    ///
+    /// Layout must derive from this, not from the window's outer size:
+    /// toplevel allocations include frame/shadow extents, and feeding
+    /// them back into child bounds makes the window grow every layout
+    /// pass on Wayland (extents counted again and again until GTK tries
+    /// to allocate an enormous Cairo surface and dies). The GtkFixed
+    /// allocation is exactly the area children live in.
+    pub fn content_size(&self) -> Option<(f64, f64)> {
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::*;
+            let a = self.fixed.allocation();
+            if a.width() > 1 && a.height() > 1 {
+                return Some((a.width() as f64, a.height() as f64));
+            }
+            None
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+
     /// True once GTK has actually allocated the GtkFixed inside the window.
     ///
     /// WebViews must not be created before this: creating them into a
@@ -101,6 +125,10 @@ impl PlatformWindow {
     /// Update a child view's size request (Linux). GtkFixed reallocates
     /// children at their requested size on container passes, so the
     /// request must track the intended bounds alongside move_view.
+    /// Callers must apply this only when the current allocation differs
+    /// from the desired bounds (see layout_all): updating requests on
+    /// every pass makes the window requisition chase its own allocations
+    /// on Wayland (frame extents fed back as endless growth).
     pub fn request_size(&self, view: &WebView, width: i32, height: i32) {
         #[cfg(target_os = "linux")]
         {
@@ -111,6 +139,23 @@ impl PlatformWindow {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (view, width, height);
+        }
+    }
+
+    /// Current GTK allocation (x, y, w, h) of a child view (Linux);
+    /// `None` on other platforms (callers then always apply bounds).
+    pub fn allocation_of(&self, view: &WebView) -> Option<(i32, i32, i32, i32)> {
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::*;
+            use wry::WebViewExtUnix;
+            let a = view.webview().allocation();
+            Some((a.x(), a.y(), a.width(), a.height()))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = view;
+            None
         }
     }
 

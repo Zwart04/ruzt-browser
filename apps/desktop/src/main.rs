@@ -313,7 +313,6 @@ fn hide_view_offscreen(window: &PlatformWindow, v: &WebView) {
         size: LogicalSize::new(1.0, 1.0).into(),
     });
     window.move_view(v, -10000, -10000);
-    window.request_size(v, 1, 1);
 }
 
 fn now_s() -> u64 {
@@ -822,23 +821,37 @@ impl App {
 
     fn layout_all(&self) {
         let Some(window) = &self.window else { return };
-        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+        // Content-area size (extents-free), falling back to the window's
+        // logical inner size before the GtkFixed has been allocated.
+        let size = match window.content_size() {
+            Some((w, h)) => LogicalSize::new(w, h),
+            None => window.inner_size().to_logical::<f64>(window.scale_factor()),
+        };
         let scale = window.scale_factor();
+        // Bounds are applied only when the current allocation differs:
+        // redundant set_bounds/move/request calls trigger container
+        // reallocations, and on Wayland those feed frame extents back
+        // as endless window growth (window widens every layout pass
+        // until the renderer dies). Steady state must be call-free.
         if let Some(sidebar) = &self.chrome {
             let b = self.sidebar_bounds(size.width, size.height);
             let p = b.position.to_logical::<i32>(scale);
             let s = b.size.to_logical::<i32>(scale);
-            let _ = sidebar.set_bounds(b);
-            window.move_view(sidebar, p.x, p.y);
-            window.request_size(sidebar, s.width, s.height);
+            if window.allocation_of(sidebar) != Some((p.x, p.y, s.width, s.height)) {
+                let _ = sidebar.set_bounds(b);
+                window.move_view(sidebar, p.x, p.y);
+                window.request_size(sidebar, s.width, s.height);
+            }
         }
         if let Some(topbar) = &self.topbar {
             let b = self.topbar_bounds(size.width, size.height);
             let p = b.position.to_logical::<i32>(scale);
             let s = b.size.to_logical::<i32>(scale);
-            let _ = topbar.set_bounds(b);
-            window.move_view(topbar, p.x, p.y);
-            window.request_size(topbar, s.width, s.height);
+            if window.allocation_of(topbar) != Some((p.x, p.y, s.width, s.height)) {
+                let _ = topbar.set_bounds(b);
+                window.move_view(topbar, p.x, p.y);
+                window.request_size(topbar, s.width, s.height);
+            }
         }
         let cx = self.sidebar_width();
         let cy = self.topbar_h();
@@ -869,9 +882,11 @@ impl App {
                 if let Some(rect) = rect {
                     let p = rect.position.to_logical::<i32>(scale);
                     let s = rect.size.to_logical::<i32>(scale);
-                    let _ = v.set_bounds(rect);
-                    window.move_view(v, p.x, p.y);
-                    window.request_size(v, s.width, s.height);
+                    if window.allocation_of(v) != Some((p.x, p.y, s.width, s.height)) {
+                        let _ = v.set_bounds(rect);
+                        window.move_view(v, p.x, p.y);
+                        window.request_size(v, s.width, s.height);
+                    }
                 }
             }
         }
@@ -886,9 +901,11 @@ impl App {
             };
             let p = rect.position.to_logical::<i32>(scale);
             let s = rect.size.to_logical::<i32>(scale);
-            let _ = peek.set_bounds(rect);
-            window.move_view(peek, p.x, p.y);
-            window.request_size(peek, s.width, s.height);
+            if window.allocation_of(peek) != Some((p.x, p.y, s.width, s.height)) {
+                let _ = peek.set_bounds(rect);
+                window.move_view(peek, p.x, p.y);
+                window.request_size(peek, s.width, s.height);
+            }
         }
     }
 
@@ -2592,6 +2609,15 @@ fn find_in_path(prog: &str) -> Option<std::path::PathBuf> {
 /// `GDK_BACKEND=x11` is forced.
 #[cfg(target_os = "linux")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // WebKitGTK 4.1 miscomputes the CSS viewport under fractional Wayland
+    // scaling (observed inflated viewports, huge rasters, renderer death:
+    // "window becomes wide, then force-close"). Force GTK's integer-scale
+    // path (1) on Wayland unless the user set GDK_SCALE themselves; the
+    // compositor upscales buffers, geometry stays correct. Must run
+    // before gtk::init().
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("GDK_SCALE").is_none() {
+        std::env::set_var("GDK_SCALE", "1");
+    }
     if let Err(e) = gtk::init() {
         fatal_exit(&format!(
             "GTK initialization failed ({e}). Ruzt needs GTK 3 and WebKitGTK 4.1."

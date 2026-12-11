@@ -270,6 +270,229 @@ pub fn injected_scripts(exts: &[ExtensionInfo]) -> Vec<String> {
     out
 }
 
+// ------------------------------------------------------- CRX install-by-ID
+
+/// Chrome Web Store extension IDs are 32 letters in a-p.
+pub fn valid_ext_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
+
+fn u32le(b: &[u8], off: usize) -> Option<usize> {
+    b.get(off..off + 4)
+        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize)
+}
+
+/// Offset of the ZIP payload inside a CRX2/CRX3 file (or a raw ZIP).
+pub fn crx_zip_offset(bytes: &[u8]) -> Result<usize, String> {
+    if bytes.starts_with(b"PK\x03\x04") {
+        return Ok(0);
+    }
+    if !bytes.starts_with(b"Cr24") || bytes.len() < 12 {
+        return Err("not a CRX file".to_string());
+    }
+    let version = u32le(bytes, 4).ok_or("truncated CRX header")?;
+    if version == 2 {
+        let key_len = u32le(bytes, 8).ok_or("truncated CRX header")?;
+        let sig_len = u32le(bytes, 12).ok_or("truncated CRX header")?;
+        let off = 16usize
+            .checked_add(key_len)
+            .and_then(|o| o.checked_add(sig_len))
+            .ok_or("CRX header overflow")?;
+        if off > bytes.len() {
+            return Err("CRX header beyond end of file".to_string());
+        }
+        Ok(off)
+    } else if version == 3 {
+        let hdr_len = u32le(bytes, 8).ok_or("truncated CRX header")?;
+        let off = 12usize.checked_add(hdr_len).ok_or("CRX header overflow")?;
+        if off > bytes.len() {
+            return Err("CRX header beyond end of file".to_string());
+        }
+        Ok(off)
+    } else {
+        Err(format!("unsupported CRX version {version}"))
+    }
+}
+
+fn find_eocd(data: &[u8]) -> Option<usize> {
+    // End Of Central Directory: sig PK\x05\x06, last 64KiB + 22.
+    if data.len() < 22 {
+        return None;
+    }
+    let start = data.len() - 22 - 65536.min(data.len().saturating_sub(22));
+    let mut i = data.len() - 22;
+    loop {
+        if data[i..i + 4] == [0x50, 0x4b, 0x05, 0x06] {
+            return Some(i);
+        }
+        if i == start {
+            return None;
+        }
+        i -= 1;
+    }
+}
+
+/// Extract a ZIP archive (stored/deflated entries, central-directory
+/// driven) into `dest`. Guards: no absolute or `..` entry paths, entry
+/// count and total-size caps. Returns the number of files written.
+pub fn extract_zip(data: &[u8], dest: &std::path::Path) -> Result<usize, String> {
+    use std::io::Read as _;
+    let eocd = find_eocd(data).ok_or("ZIP end-of-central-directory not found")?;
+    let total = data
+        .get(eocd + 10..eocd + 12)
+        .map(|s| u16::from_le_bytes([s[0], s[1]]))
+        .ok_or("truncated ZIP")? as usize;
+    let cd_off = u32le(data, eocd + 16).ok_or("truncated ZIP")?;
+    const MAX_ENTRIES: usize = 2000;
+    const MAX_TOTAL: u64 = 100 * 1024 * 1024;
+    if total > MAX_ENTRIES {
+        return Err(format!("too many ZIP entries ({total})"));
+    }
+    let mut pos = cd_off;
+    let mut written = 0usize;
+    let mut total_out: u64 = 0;
+    for _ in 0..total {
+        if data.get(pos..pos + 4) != Some(&[0x50, 0x4b, 0x01, 0x02]) {
+            return Err("corrupt ZIP central directory".to_string());
+        }
+        let method = u16::from_le_bytes([data[pos + 10], data[pos + 11]]) as usize;
+        let comp_size = u32le(data, pos + 20).ok_or("truncated ZIP entry")?;
+        let name_len = u16::from_le_bytes([data[pos + 28], data[pos + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([data[pos + 30], data[pos + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([data[pos + 32], data[pos + 33]]) as usize;
+        let local_off = u32le(data, pos + 42).ok_or("truncated ZIP entry")?;
+        let name_bytes = data
+            .get(pos + 46..pos + 46 + name_len)
+            .ok_or("truncated ZIP entry name")?;
+        let name = String::from_utf8_lossy(name_bytes).into_owned();
+        pos += 46 + name_len + extra_len + comment_len;
+        // Path safety: entry must stay inside dest.
+        if name.is_empty()
+            || name.starts_with('/')
+            || name.contains('\\')
+            || name.split('/').any(|c| c == ".." || c == ".")
+        {
+            return Err(format!("unsafe ZIP entry path: {name}"));
+        }
+        let out_path = dest.join(&name);
+        if name.ends_with('/') {
+            std::fs::create_dir_all(&out_path)
+                .map_err(|e| format!("cannot create directory for {name}: {e}"))?;
+            continue;
+        }
+        if data.get(local_off..local_off + 4) != Some(&[0x50, 0x4b, 0x03, 0x04]) {
+            return Err("corrupt ZIP local header".to_string());
+        }
+        let l_name_len = u16::from_le_bytes([data[local_off + 26], data[local_off + 27]]) as usize;
+        let l_extra_len = u16::from_le_bytes([data[local_off + 28], data[local_off + 29]]) as usize;
+        let data_start = local_off + 30 + l_name_len + l_extra_len;
+        let comp = data
+            .get(data_start..data_start + comp_size)
+            .ok_or("truncated ZIP entry data")?;
+        let mut plain: Vec<u8> = Vec::new();
+        match method {
+            0 => plain.extend_from_slice(comp),
+            8 => {
+                flate2::read::DeflateDecoder::new(comp)
+                    .take(MAX_TOTAL + 1)
+                    .read_to_end(&mut plain)
+                    .map_err(|e| format!("deflate failed for {name}: {e}"))?;
+            }
+            _ => return Err(format!("unsupported ZIP compression method {method}")),
+        }
+        total_out += plain.len() as u64;
+        if total_out > MAX_TOTAL {
+            return Err("extension exceeds 100 MiB extracted size cap".to_string());
+        }
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create directory for {name}: {e}"))?;
+        }
+        std::fs::write(&out_path, &plain).map_err(|e| format!("cannot write {name}: {e}"))?;
+        written += 1;
+    }
+    Ok(written)
+}
+
+/// Download a CRX from the Chrome Web Store update service
+/// (Omaha `update2/crx` redirect endpoint) by extension ID.
+pub fn fetch_crx(id: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    if !valid_ext_id(id) {
+        return Err("invalid extension ID (32 letters a-p)".to_string());
+    }
+    let url = format!(
+        "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=120.0.6099.56&acceptformat=crx3&x=id%3D{id}%26installsource%3Dondemand%26uc"
+    );
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .build()
+        .new_agent();
+    let resp = agent
+        .get(&url)
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        )
+        .call()
+        .map_err(|e| format!("download failed: {e}"))?;
+    let status = resp.status().as_u16();
+    let mut buf = Vec::new();
+    resp.into_body()
+        .into_reader()
+        .take(64 * 1024 * 1024 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("download read failed: {e}"))?;
+    if buf.len() > 64 * 1024 * 1024 {
+        return Err("extension download exceeds 64 MiB cap".to_string());
+    }
+    if buf.is_empty() {
+        return Err(format!(
+            "Chrome Web Store update service returned no download (HTTP {status}); \
+             it can be unavailable from some networks. Download the CRX from the \
+             store page, unzip it, and put its folder in the extensions folder instead"
+        ));
+    }
+    if !buf.starts_with(b"Cr24") && !buf.starts_with(b"PK\x03\x04") {
+        return Err(format!(
+            "unexpected response from the update service (HTTP {status})"
+        ));
+    }
+    Ok(buf)
+}
+
+/// Install CRX bytes for `id` into the extensions folder (replacing any
+/// previous install of the same ID). Returns (extracted file count,
+/// manifest name).
+pub fn install_crx_bytes(bytes: &[u8], id: &str) -> Result<(usize, String), String> {
+    if !valid_ext_id(id) {
+        return Err("invalid extension ID (32 letters a-p)".to_string());
+    }
+    let off = crx_zip_offset(bytes)?;
+    let dest = extensions_dir().join(id);
+    if dest.exists() {
+        std::fs::remove_dir_all(&dest)
+            .map_err(|e| format!("cannot replace existing install: {e}"))?;
+    }
+    std::fs::create_dir_all(&dest).map_err(|e| format!("cannot create extensions folder: {e}"))?;
+    let count = extract_zip(&bytes[off..], &dest)?;
+    let manifest_path = dest.join("manifest.json");
+    if !manifest_path.is_file() {
+        let _ = std::fs::remove_dir_all(&dest);
+        return Err("downloaded package has no manifest.json".to_string());
+    }
+    let manifest_text = std::fs::read_to_string(&manifest_path).unwrap_or_default();
+    let name = serde_json::from_str::<serde_json::Value>(&manifest_text)
+        .ok()
+        .and_then(|v| {
+            v.get("name")
+                .and_then(|n| n.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| id.to_string());
+    Ok((count, name))
+}
+
 // ---------------------------------------------------------------- storage
 
 fn sanitize_id(id: &str) -> String {
@@ -479,6 +702,121 @@ mod tests {
             vec!["content.js".to_string()]
         );
         assert_eq!(found[0].background.as_deref(), Some("bg.js"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        let mut central: Vec<u8> = Vec::new();
+        for (name, data) in files {
+            let off = out.len() as u32;
+            out.extend(0x0403_4b50u32.to_le_bytes());
+            out.extend(20u16.to_le_bytes()); // version needed
+            out.extend(0u16.to_le_bytes()); // flags
+            out.extend(0u16.to_le_bytes()); // method: stored
+            out.extend(0u16.to_le_bytes()); // time
+            out.extend(0u16.to_le_bytes()); // date
+            out.extend(0u32.to_le_bytes()); // crc (not verified by extractor)
+            out.extend((data.len() as u32).to_le_bytes());
+            out.extend((data.len() as u32).to_le_bytes());
+            out.extend((name.len() as u16).to_le_bytes());
+            out.extend(0u16.to_le_bytes()); // extra len
+            out.extend(name.as_bytes());
+            out.extend(*data);
+            central.extend(0x0201_4b50u32.to_le_bytes());
+            central.extend(20u16.to_le_bytes());
+            central.extend(20u16.to_le_bytes());
+            central.extend(0u16.to_le_bytes());
+            central.extend(0u16.to_le_bytes());
+            central.extend(0u16.to_le_bytes());
+            central.extend(0u16.to_le_bytes());
+            central.extend(0u32.to_le_bytes());
+            central.extend((data.len() as u32).to_le_bytes());
+            central.extend((data.len() as u32).to_le_bytes());
+            central.extend((name.len() as u16).to_le_bytes());
+            central.extend(0u16.to_le_bytes());
+            central.extend(0u16.to_le_bytes());
+            central.extend(0u16.to_le_bytes());
+            central.extend(0u16.to_le_bytes());
+            central.extend(0u32.to_le_bytes());
+            central.extend(off.to_le_bytes());
+            central.extend(name.as_bytes());
+        }
+        let cd_off = out.len() as u32;
+        let cd_size = central.len() as u32;
+        out.extend(central);
+        out.extend(0x0605_4b50u32.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        out.extend((files.len() as u16).to_le_bytes());
+        out.extend((files.len() as u16).to_le_bytes());
+        out.extend(cd_size.to_le_bytes());
+        out.extend(cd_off.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn ext_id_and_crx_offsets() {
+        assert!(valid_ext_id("cjpalhdlnbpafiamejdnhcphjbkeiagm"));
+        assert!(!valid_ext_id("abc"));
+        assert!(!valid_ext_id("cjpalhdlnbpafiamejdnhcphjbkeiagz"));
+        // CRX2: magic + version + key_len(4) + sig_len(3) + 7 bytes -> 23
+        let mut v2 = b"Cr24".to_vec();
+        v2.extend(2u32.to_le_bytes());
+        v2.extend(4u32.to_le_bytes());
+        v2.extend(3u32.to_le_bytes());
+        v2.extend(vec![0u8; 7]);
+        v2.extend(b"PK\x03\x04");
+        assert_eq!(crx_zip_offset(&v2).unwrap(), 23);
+        // CRX3: magic + version + header_len(5) + 5 bytes -> 17
+        let mut v3 = b"Cr24".to_vec();
+        v3.extend(3u32.to_le_bytes());
+        v3.extend(5u32.to_le_bytes());
+        v3.extend(vec![0u8; 5]);
+        v3.extend(b"PK\x03\x04");
+        assert_eq!(crx_zip_offset(&v3).unwrap(), 17);
+        assert_eq!(crx_zip_offset(b"PK\x03\x04rest").unwrap(), 0);
+        assert!(crx_zip_offset(b"garbage-data").is_err());
+    }
+
+    #[test]
+    fn extract_zip_stored_roundtrip_and_traversal() {
+        let base = std::env::temp_dir().join("ruzt-zip-test");
+        let _ = std::fs::remove_dir_all(&base);
+        let dest = base.join("out");
+        let zip = stored_zip(&[("a.txt", b"hello"), ("sub/b.txt", b"world")]);
+        assert_eq!(extract_zip(&zip, &dest).unwrap(), 2);
+        assert_eq!(std::fs::read(dest.join("a.txt")).unwrap(), b"hello");
+        assert_eq!(std::fs::read(dest.join("sub/b.txt")).unwrap(), b"world");
+        let evil = stored_zip(&[("../evil.txt", b"x")]);
+        assert!(extract_zip(&evil, &dest).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn install_crx_roundtrip() {
+        let _guard = crate::security::ENV_LOCK.lock().unwrap();
+        let base = std::env::temp_dir().join("ruzt-crx-test");
+        let _ = std::fs::remove_dir_all(&base);
+        std::env::set_var("RUZT_EXTENSIONS_DIR", &base);
+        let manifest = br#"{"name":"Synthetic Ext","version":"9.9","manifest_version":3,"content_scripts":[{"matches":["https://example.com/*"],"js":["a.js"]}]}"#;
+        let zip = stored_zip(&[("manifest.json", manifest), ("a.js", b"console.log(1);")]);
+        // CRX3 wrapper: magic + version 3 + header len + dummy header + zip.
+        let mut crx = b"Cr24".to_vec();
+        crx.extend(3u32.to_le_bytes());
+        crx.extend(5u32.to_le_bytes());
+        crx.extend(vec![0u8; 5]);
+        crx.extend(&zip);
+        let (count, name) = install_crx_bytes(&crx, "cjpalhdlnbpafiamejdnhcphjbkeiagm").unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(name, "Synthetic Ext");
+        let dest = base.join("cjpalhdlnbpafiamejdnhcphjbkeiagm");
+        assert!(dest.join("manifest.json").is_file());
+        assert!(dest.join("a.js").is_file());
+        // Bad ID rejected before touching disk.
+        assert!(install_crx_bytes(&crx, "nope").is_err());
+        std::env::remove_var("RUZT_EXTENSIONS_DIR");
         let _ = std::fs::remove_dir_all(&base);
     }
 

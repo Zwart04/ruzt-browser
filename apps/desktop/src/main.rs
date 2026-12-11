@@ -155,6 +155,12 @@ enum UserEvent {
     WinMax,
     WinFull,
     OpenExtDir,
+    ExtInstall(String),
+    ExtInstallDone {
+        id: String,
+        result: Result<String, String>,
+    },
+    ExtInstallBanner(String),
     ResizeTabbar(f64),
     TabbarResizeDone,
     DragWindow,
@@ -690,11 +696,31 @@ fn extensions_page_html(list: &[extensions::ExtensionInfo]) -> String {
          {rows}\
          <div class=\"btns\"><a class=\"btn\" href=\"https://chromewebstore.google.com/category/extensions\">Chrome Web Store</a>\
          <button class=\"btn\" onclick=\"window.ipc.postMessage('extdir')\">Open extensions folder</button></div>\
-         <p class=\"note\">Download a CRX from the store, unzip it, and copy its folder into the extensions folder above. New tabs pick up its content scripts automatically (reload existing pages to apply). Ruzt is not Chromium: the store's own &quot;Add to Chrome&quot; install cannot run here, and background service workers are not supported by this engine. On Windows, WebView2 loads unpacked extensions natively.</p>\
+         <div class=\"btns\"><input id=\"extid\" placeholder=\"Extension ID (32 letters from the store URL)\" spellcheck=\"false\" style=\"flex:1;min-width:200px;border-radius:9px;padding:9px 12px;font-size:13px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit\">\
+         <button class=\"btn\" onclick=\"var v=document.getElementById('extid').value.trim(); if(v) window.ipc.postMessage('extinstall:'+v);\">Install by ID</button></div>\
+         <p class=\"note\">Install by ID downloads the CRX from the Chrome Web Store update service and unpacks it into the folder above. Or download a CRX yourself, unzip it, and copy its folder there manually. New tabs pick up content scripts automatically (reload existing pages to apply). Ruzt is not Chromium: the store's own &quot;Add to Chrome&quot; install cannot run here, and background service workers are not supported by this engine. On Windows, WebView2 loads unpacked extensions natively.</p>\
          </main></body></html>",
         html_escape(&dir.display().to_string()),
         rows = rows
     )
+}
+
+/// JSON array (as JS source) of extension summaries for the sidebar panel.
+fn ext_items_json(list: &[extensions::ExtensionInfo]) -> String {
+    let items: Vec<String> = list
+        .iter()
+        .map(|e| {
+            format!(
+                "{{\"name\":{},\"ver\":{},\"scripts\":{},\"bg\":{},\"dir\":{}}}",
+                js_str(e.manifest_name.as_deref().unwrap_or(&e.dir_name)),
+                js_str(e.manifest_version.as_deref().unwrap_or("?")),
+                e.content_scripts.len(),
+                e.background.is_some(),
+                js_str(&e.dir_name)
+            )
+        })
+        .collect();
+    items.join(",")
 }
 
 /// Per-OS config dir for Ruzt state (welcome marker today, settings later).
@@ -725,7 +751,7 @@ fn config_dir_path() -> std::path::PathBuf {
 /// Append a line to `<config>/Ruzt/ruzst.log` so silent GUI launch
 /// failures are diagnosable after the fact.
 fn startup_log(msg: &str) {
-    let path = config_dir_path().join("ruzst.log");
+    let path = config_dir_path().join("ruzt.log");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -1012,6 +1038,8 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         )))
     } else if body == "extdir" {
         Some(UserEvent::OpenExtDir)
+    } else if let Some(id) = body.strip_prefix("extinstall:") {
+        Some(UserEvent::ExtInstall(id.trim().to_string()))
     } else if body == "tabbarresizedone" {
         Some(UserEvent::TabbarResizeDone)
     } else if let Some(h) = body
@@ -1567,6 +1595,8 @@ impl App {
                         tab_id,
                         url: url.to_string(),
                     });
+                } else if let Some(id) = body.strip_prefix("extinstall:") {
+                    let _ = ipc_proxy.send_event(UserEvent::ExtInstall(id.trim().to_string()));
                 } else if body == "extdir" {
                     let _ = ipc_proxy.send_event(UserEvent::OpenExtDir);
                 } else if body == "welcome_default" {
@@ -2637,6 +2667,79 @@ impl AppWithProxy {
                 app.settings.tabstrip_h = app.tabstrip_h;
                 save_settings(&app.settings);
             }
+            UserEvent::ExtInstall(id) => {
+                if !extensions::valid_ext_id(&id) {
+                    if let Some(proxy) = app.proxy.clone() {
+                        std::thread::spawn(move || {
+                            let _ = proxy.send_event(UserEvent::ExtInstallDone {
+                                id,
+                                result: Err(
+                                    "invalid extension ID (32 letters a-p, from the store URL)"
+                                        .to_string(),
+                                ),
+                            });
+                        });
+                    }
+                } else if let Some(proxy) = app.proxy.clone() {
+                    std::thread::spawn(move || {
+                        let result = extensions::fetch_crx(&id)
+                            .and_then(|bytes| extensions::install_crx_bytes(&bytes, &id))
+                            .map(|(_count, name)| name);
+                        let _ = proxy.send_event(UserEvent::ExtInstallDone { id, result });
+                    });
+                }
+            }
+            UserEvent::ExtInstallDone { id, result } => {
+                app.extensions_list =
+                    extensions::discover_extensions(&extensions::extensions_dir());
+                let msg = match &result {
+                    Ok(name) => format!(
+                        "Installed {name} ({id}). New tabs pick it up — reload existing pages to apply."
+                    ),
+                    Err(e) => format!("Install failed: {e}"),
+                };
+                eprintln!("[ruzt] ext install {id}: {msg}");
+                if app.layout_strip {
+                    let is_ext_page = app
+                        .active_tab
+                        .and_then(|aid| app.tabs.iter().find(|t| t.record.id == aid))
+                        .map(|t| t.record.url == EXT_URL)
+                        .unwrap_or(false);
+                    if is_ext_page {
+                        if let Some(v) = app.active_view() {
+                            let _ = v.load_html(&extensions_page_html(&app.extensions_list));
+                        }
+                        if let Some(proxy) = app.proxy.clone() {
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(900));
+                                let _ = proxy.send_event(UserEvent::ExtInstallBanner(msg));
+                            });
+                        }
+                    }
+                } else if let Some(sidebar) = &app.chrome {
+                    let _ = sidebar.evaluate_script(&format!(
+                        "refreshExtPanel([{}]); setExtStatus({})",
+                        ext_items_json(&app.extensions_list),
+                        js_str(&msg)
+                    ));
+                }
+                app.sync_chrome();
+            }
+            UserEvent::ExtInstallBanner(msg) => {
+                let is_ext_page = app
+                    .active_tab
+                    .and_then(|aid| app.tabs.iter().find(|t| t.record.id == aid))
+                    .map(|t| t.record.url == EXT_URL)
+                    .unwrap_or(false);
+                if is_ext_page {
+                    if let Some(v) = app.active_view() {
+                        let html = html_escape(&msg).replace('\\', "\\\\").replace('\'', "\\'");
+                        let _ = v.evaluate_script(&format!(
+                            "(function(){{var t=0;var iv=setInterval(function(){{var m=document.querySelector('main');if(m){{clearInterval(iv);m.insertAdjacentHTML('afterbegin','<p class=\"note\" id=\"extstatus\">{html}</p>');}}}},100);setTimeout(function(){{clearInterval(iv);}},3000);}})();"
+                        ));
+                    }
+                }
+            }
             UserEvent::DragWindow =>
             {
                 #[cfg(not(target_os = "macos"))]
@@ -2723,22 +2826,10 @@ impl AppWithProxy {
                         }
                     }
                 } else if let Some(sidebar) = &app.chrome {
-                    let items: Vec<String> = app
-                        .extensions_list
-                        .iter()
-                        .map(|e| {
-                            format!(
-                                "{{\"name\":{},\"ver\":{},\"scripts\":{},\"bg\":{},\"dir\":{}}}",
-                                js_str(e.manifest_name.as_deref().unwrap_or(&e.dir_name)),
-                                js_str(e.manifest_version.as_deref().unwrap_or("?")),
-                                e.content_scripts.len(),
-                                e.background.is_some(),
-                                js_str(&e.dir_name)
-                            )
-                        })
-                        .collect();
-                    let _ =
-                        sidebar.evaluate_script(&format!("renderExtPanel([{}])", items.join(",")));
+                    let _ = sidebar.evaluate_script(&format!(
+                        "renderExtPanel([{}])",
+                        ext_items_json(&app.extensions_list)
+                    ));
                 }
                 app.sync_chrome();
             }

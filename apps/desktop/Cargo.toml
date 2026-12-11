@@ -24,6 +24,9 @@ aes-gcm = "0.10"
 base64 = "0.22"
 getrandom = "0.3"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time", "net", "io-util", "sync"] }
+# ZIP extraction for CRX installs (already transitive via ureq/librqbit;
+# kept at the locked version so offline builds keep working).
+flate2 = "=1.1.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"

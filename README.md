@@ -6,13 +6,13 @@
 
 Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly. A shared Rust core drives system WebView2 / WKWebView / WebKitGTK / Android WebView — no Electron, no bundled Chromium, no telemetry. Free and open source under GPL-3.0-or-later.
 
-[Download v0.1.4](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.4) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
+[Download v0.1.5](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.5) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
 
-<sub>Version 0.1.4 · GPL-3.0-or-later · Windows · macOS · Linux · Android</sub>
+<sub>Version 0.1.5 · GPL-3.0-or-later · Windows · macOS · Linux · Android</sub>
 
 [![CI](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-> **Development status (2026-12-11):** `v0.1.4` is the latest published
+> **Development status (2026-12-11):** `v0.1.5` is the latest published
 > release. The Linux GTK-native shell on `main` (which fixes the floating
 > WebKit error view / unclickable address bar on Wayland) has been built
 > and verified headless: a full Xvfb X11 interaction regression passes, and
@@ -180,12 +180,12 @@ on macOS to build.
 
 ## CI & releases
 
-**Downloads (v0.1.4):**
-[Linux .deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.4/ruzt-browser_0.1.4_amd64.deb) ·
-[Linux tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.4/ruzt-browser-0.1.4-linux-x86_64.tar.gz) ·
-[Windows .zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.4/ruzt-browser-0.1.4-windows-x86_64.zip) ·
-[macOS .dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.4/ruzt-browser-0.1.4-macos.dmg) ·
-[Android .apk](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.4/ruzt-browser-android.apk) ·
+**Downloads (v0.1.5):**
+[Linux .deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser_0.1.5_amd64.deb) ·
+[Linux tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser-0.1.5-linux-x86_64.tar.gz) ·
+[Windows .zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser-0.1.5-windows-x86_64.zip) ·
+[macOS .dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser-0.1.5-macos.dmg) ·
+[Android .apk](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.5/ruzt-browser-android.apk) ·
 [All releases](https://github.com/Zwart04/ruzt-browser/releases)
 
 Install notes: the macOS DMG is unsigned (right-click → Open on first

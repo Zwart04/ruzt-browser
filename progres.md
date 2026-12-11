@@ -2,7 +2,7 @@
 
 **Terakhir diperbarui:** 2026-12-11 (WIB)
 **Cabang:** `main` · **Commit terakhir:** `6251660` (`docs: point downloads to v0.1.3`)
-**Rilis stabil terakhir:** `v0.1.4` (2026-12-11; workflow rilis **48768600437** sukses, checksum terverifikasi ulang)
+**Rilis stabil terakhir:** `v0.1.5` (2026-12-11; workflow rilis **48775502437** sukses, checksum terverifikasi ulang)
 **Status pohon kerja:** perbaikan shell Linux GTK + perbaikan interaksi **sudah dibangun dan diverifikasi headless** (regresi Xvfb X11 penuh + Weston Wayland nested terbatas, 2026-12-11; bukti di §3.4/§5.1). Berikutnya: commit → CI hijau → rilis. **Wayland di GNOME asli masih belum terverifikasi** — jangan klaim didukung penuh.
 
 > Dokumen ini adalah papan progres yang jujur. Status hanya boleh naik ke
@@ -77,7 +77,7 @@ Laporan pengguna: aplikasi terbuka, lalu jendela melebar dan aplikasi tertutup p
 
 - **Umpan-balik ukuran jendela (akar utama)**: `layout_all` menurunkan ukuran dari ukuran luar jendela (termasuk ekstensi frame) dan setiap pass memperbarui `size_request` anak GtkFixed. Di Wayland, ekstensi frame terhitung berulang setiap realokasi (terukur +52×89 per pass di nested Weston) sehingga jendela melebar tanpa henti sampai GTK gagal membuat permukaan Cairo raksasa dan proses mati. Perbaikan: layout sekarang diturunkan dari **alokasi GtkFixed itu sendiri** (`PlatformWindow::content_size`, bebas ekstensi), dan bounds hanya diterapkan bila alokasi berbeda dari yang diinginkan (steady-state tanpa panggilan GTK berulang).
 - **Viewport WebKitGTK pada skala fraksional**: di nested Weston viewport CSS mengembang menjadi ±3940×5732 (raster raksasa, proses mati saat navigasi). Mitigasi: pada Wayland, `GDK_SCALE=1` dipasang sebagai default (sebelum `gtk::init`) bila pengguna belum menetapkannya sendiri; jalur skala integer terverifikasi benar di X11 (skala 1 dan 2). Pengguna dapat menimpa dengan `GDK_SCALE=2` bila diinginkan.
-- Verifikasi ulang: Weston 14 nested — viewport 1028×748 wajar, navigasi lokal/tab/split/resize berfungsi, **nol** `Gdk-CRITICAL`; X11 skala 1 (split 565/463) dan skala 2 (inner 1028 dpr=2, split terbentuk) berfungsi. **Verifikasi ulang di GNOME Wayland asli oleh pengguna tetap pending** — sampai saat itu dukungan Wayland dinyatakan eksperimenal.
+- Verifikasi ulang: Weston 14 nested — viewport 1028×748 wajar, navigasi lokal/tab/split/resize berfungsi, **nol** `Gdk-CRITICAL`; X11 skala 1 (split 565/463) dan skala 2 (inner 1028 dpr=2, split terbentuk) berfungsi. **Verifikasi ulang di GNOME Wayland asli oleh pengguna tetap pending** — sampai saat itu dukungan Wayland dinyatakan eksperimenal. Perbaikan ini terbit di `v0.1.5` (CI **48774877377** hijau, workflow rilis **48775502437** sukses, checksum OK, GLIBC 2.39); verifikasi ulang di GNOME asli oleh pengguna tetap pending.
 
 ## 4. Checklist fitur yang diminta
 
@@ -179,7 +179,8 @@ Jalankan berurutan; centang hanya jika benar-benar lulus.
 
 | Versi | Tanggal | Catatan |
 |---|---|---|
-| `v0.1.4` | 2026-12-11 | Shell Linux GTK native (tao + GtkFixed) menggantikan child X11 v0.1.3; halaman error native bertema (TLS/generik); alamat tab per-tab dari URI ter-commit; perbaikan split/peek (alokasi GtkFixed), close_tab, dedup keyboard; tema portal live. Terverifikasi: regresi Xvfb X11 penuh + Weston Wayland nested terbatas. GNOME Wayland asli belum terverifikasi. |
+| `v0.1.5` | 2026-12-11 | Perbaikan regresi Wayland v0.1.4 (jendela melebar lalu mati di GNOME pengguna): layout dari alokasi konten (bebas ekstensi frame), bounds hanya diterapkan bila alokasi berbeda, `GDK_SCALE=1` default di Wayland. Terverifikasi: X11 skala 1 & 2, Weston nested (viewport wajar, navigasi/split/resize bersih). GNOME asli pending verifikasi ulang pengguna. |
+| `v0.1.4` | 2026-12-11 | Shell Linux GTK native (tao + GtkFixed) menggantikan child X11 v0.1.3; halaman error native bertema (TLS/generik); alamat tab per-tab dari URI ter-commit; perbaikan split/peek (alokasi GtkFixed), close_tab, dedup keyboard; tema portal live. Terverifikasi: regresi Xvfb X11 penuh + Weston Wayland nested terbatas. GNOME Wayland asli belum terverifikasi. **Regresi pada GNOME fraksional: jendela melebar lalu mati (lihat §3.5).** |
 | `v0.1.3` | 2026-12-11 | Wizard, tema sistem, split/peek/mute/task/session/sync, adblock engine, perbaikan klik. Linux masih X11/Xwayland. |
 | `v0.1.2` | 2026-12-11 | Perbaikan UI yang tidak bisa diklik, sidebar animasi, TLS error native. |
 | `v0.1.1` | 2026-12-11 | Perbaikan awal paket dan logo. |

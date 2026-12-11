@@ -22,7 +22,8 @@ jobs:
 
   desktop-linux:
     name: desktop build (linux, WebKitGTK 4.1)
-    runs-on: ubuntu-latest
+    # Pinned for glibc compatibility: binaries ship to older distros.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

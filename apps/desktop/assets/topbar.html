@@ -12,14 +12,14 @@
  #addr:focus{background:rgba(0,0,0,.09)}
  #dlcount{position:absolute;top:0;right:-1px;background:#3d7bff;color:#fff;font-size:10px;font-weight:700;
   min-width:15px;height:15px;border-radius:8px;display:none;align-items:center;justify-content:center;padding:0 4px}
- #ext{font-size:11px;color:#82828b;flex:0 0 auto}
+ #extcount{position:absolute;top:0;right:-1px;background:#3d7bff;color:#fff;font-size:10px;font-weight:700;min-width:15px;height:15px;border-radius:8px;display:none;align-items:center;justify-content:center;padding:0 4px}
 </style></head><body>
 <div id="row">
  <div id="addrwrap"><input id="addr" placeholder="Search or enter address" spellcheck="false"></div>
- <span id="ext" title="Extensions loaded"></span>
- <button class="navbtn" id="dlbtn" title="Downloads">&#8595;<span id="dlcount"></span></button>
- <button class="navbtn" id="new" title="New tab">+</button>
- <button class="navbtn" id="sidebtn" title="Toggle sidebar (Ctrl+B)">&#9776;</button>
+ <button class="navbtn" id="extbtn" title="Extensions"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0h6v6a2 2 0 1 0 0 4v6h-6a2 2 0 1 1-4 0H4v-6a2 2 0 1 0 0-4V4h6z"/></svg><span id="extcount"></span></button>
+ <button class="navbtn" id="dlbtn" title="Downloads"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4 20h16"/></svg><span id="dlcount"></span></button>
+ <button class="navbtn" id="new" title="New tab"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
+ <button class="navbtn" id="sidebtn" title="Toggle sidebar (Ctrl+B)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 </div>
 <script>
  const addr=document.getElementById('addr');
@@ -31,6 +31,6 @@
  function setAddress(u){ if(document.activeElement!==addr) addr.value=u; }
  function setDlCount(n){ const e=document.getElementById('dlcount');
    e.textContent=n; e.style.display=n>0?'flex':'none'; }
- function setExt(n){ const e=document.getElementById('ext'); e.textContent=n>0?('ext '+n):''; }
+ function setExt(n){ const e=document.getElementById('extcount'); e.textContent=n; e.style.display=n>0?'flex':'none'; }
  function focusAddress(){ addr.focus(); addr.select(); }
 </script></body></html>

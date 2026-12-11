@@ -885,6 +885,7 @@ struct AppWithProxy {
     app: App,
     proxy: Option<EventLoopProxy<UserEvent>>,
     views_ready: bool,
+    ready_deadline: Option<Instant>,
 }
 
 impl AppWithProxy {
@@ -1062,7 +1063,9 @@ impl AppWithProxy {
     /// event (window mapped): creating GtkSocket plugs before the X11
     /// window is mapped leaves them at 200x200 black boxes.
     fn init_views(&mut self) {
-        let Some(window) = self.app.window.as_ref() else { return };
+        let Some(window) = self.app.window.as_ref() else {
+            return;
+        };
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let proxy = self.proxy.clone().expect("proxy created in main()");
         self.app.proxy = Some(proxy.clone());
@@ -1115,7 +1118,6 @@ impl AppWithProxy {
         self.app.layout_all();
         self.app.sync_chrome();
     }
-
 }
 
 impl ApplicationHandler<UserEvent> for AppWithProxy {
@@ -1124,6 +1126,9 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
         // ActiveEventLoop has no create_proxy in 0.30).
         let proxy = self.proxy.clone().expect("proxy created in main()");
         self.app.proxy = Some(proxy.clone());
+        // Safety net: if no Resized event arrives promptly, initialize
+        // views anyway (see about_to_wait) so the window is never empty.
+        self.ready_deadline = Some(Instant::now() + std::time::Duration::from_millis(700));
 
         let mut attrs = WindowAttributes::default();
         attrs.title = "Ruzt Browser".to_string();
@@ -1210,6 +1215,16 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
     }
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if !self.views_ready {
+            if self
+                .ready_deadline
+                .map(|t| Instant::now() >= t)
+                .unwrap_or(false)
+            {
+                self.views_ready = true;
+                self.init_views();
+            }
+        }
         #[cfg(target_os = "linux")]
         {
             while gtk::events_pending() {
@@ -1233,23 +1248,118 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
 // small extension: we add the field through a wrapper below.
 impl App {}
 
+/// Linux: make sure an X11 display is reachable before GTK/winit start.
+/// wry's Linux backend needs an Xlib window. On Wayland sessions that
+/// normally comes from the session's Xwayland (DISPLAY=:0). If DISPLAY is
+/// unset/stale (e.g. pure-Wayland session without a running Xwayland),
+/// spawn `Xwayland :N` ourselves (it is a Wayland client, so this works
+/// under GNOME/KDE/sway with Xwayland installed) and point DISPLAY at it.
+/// If that also fails, callers surface a clear FATAL message instead of
+/// a blank window or a panic deep inside wry.
+#[cfg(target_os = "linux")]
+fn ensure_x11_display() {
+    fn socket_exists(display: &str) -> bool {
+        let Some(tail) = display.rsplit(':').next() else {
+            return false;
+        };
+        let n = tail.split('.').next().unwrap_or("");
+        !n.is_empty() && std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+    }
+    if let Ok(d) = std::env::var("DISPLAY") {
+        if socket_exists(&d) {
+            return;
+        }
+        eprintln!("[ruzt] DISPLAY={d} tidak aktif; mencoba menjalankan Xwayland…");
+    }
+    if std::env::var("WAYLAND_DISPLAY").is_err() {
+        eprintln!("[ruzt] WAYLAND_DISPLAY tidak ada; tidak bisa menjalankan Xwayland.");
+        return;
+    }
+    let Some(xw) = find_in_path("Xwayland") else {
+        eprintln!("[ruzt] binary Xwayland tidak ditemukan di PATH; instal paket xwayland untuk sesi Wayland.");
+        return;
+    };
+    let mut failures = 0u32;
+    for n in 99..120u32 {
+        let name = n.to_string();
+        if socket_exists(&format!(":{name}")) {
+            continue;
+        }
+        let spawned = std::process::Command::new(&xw)
+            .arg(format!(":{name}"))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        let mut child = match spawned {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let mut ready = false;
+        for _ in 0..30 {
+            if socket_exists(&format!(":{name}")) {
+                ready = true;
+                break;
+            }
+            match child.try_wait() {
+                Ok(Some(_)) => break, // exited early (e.g. cannot connect)
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                Err(_) => break,
+            }
+        }
+        if ready {
+            std::env::set_var("DISPLAY", format!(":{name}"));
+            eprintln!("[ruzt] Xwayland berjalan di :{name}");
+            // Intentionally leaked: must outlive startup for the whole
+            // session. When Ruzt exits, Xwayland loses its client and
+            // terminates by itself on normal setups.
+            Box::leak(Box::new(child));
+            return;
+        }
+        let _ = child.kill();
+        failures += 1;
+        if failures >= 3 {
+            break;
+        }
+    }
+    eprintln!("[ruzt] gagal menjalankan Xwayland (perlu X11/Xwayland aktif untuk Linux saat ini)");
+}
+
+#[cfg(target_os = "linux")]
+fn find_in_path(prog: &str) -> Option<std::path::PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(prog);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::DisplayExtManual;
-        gtk::init()?;
+        ensure_x11_display();
+        // wry's Linux backend parents WebViews into an X11 window. On GNOME
+        // Wayland sessions GTK would otherwise pick the Wayland backend and
+        // wry would panic downcasting the display. Force X11 (Xwayland)
+        // before GTK reads the environment — this is what made the app
+        // "not open" when launched without GDK_BACKEND preset.
+        std::env::set_var("GDK_BACKEND", "x11");
+        if let Err(e) = gtk::init() {
+            eprintln!("[ruzt] FATAL: GTK initialization failed ({e}). Ruzt on Linux currently requires X11/Xwayland (WebKitGTK 4.1 via wry).");
+            std::process::exit(2);
+        }
         let backend = gtk::gdk::Display::default().map(|d| format!("{:?}", d.backend()));
         eprintln!("[ruzt] GTK backend: {backend:?}");
-        if backend
-            .as_deref()
-            .map(|b| b.contains("Wayland"))
-            .unwrap_or(false)
-        {
-            eprintln!("[ruzt] WARNING: Wayland + WebKitGTK-4.1 build; prefer GDK_BACKEND=x11 WINIT_UNIX_BACKEND=x11");
-        }
         winit::platform::x11::register_xlib_error_hook(Box::new(|_display, error| {
             let error = error as *mut x11_dl::xlib::XErrorEvent;
-            (unsafe { (*error).error_code }) == 170 // BadWindow on view teardown: ignore
+            // 170 = BadWindow, 168/169 = GLXBadDrawable/GLXBadContext:
+            // all can occur transiently while views are created/destroyed
+            // under Xwayland; ignoring them prevents winit focus panics.
+            matches!((unsafe { (*error).error_code }), 168 | 169 | 170)
         }));
     }
 
@@ -1266,10 +1376,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match builder.build() {
             Ok(el) => el,
             Err(e) => {
-                eprintln!(
-                    "[ruzt] X11 event loop unavailable ({e:?}); falling back to default backend"
-                );
-                winit::event_loop::EventLoop::<UserEvent>::with_user_event().build()?
+                // No X11/Xwayland: continuing on Wayland would panic inside
+                // wry (it requires an Xlib window handle on Linux). Fail
+                // fast with an actionable message instead of a blank window.
+                eprintln!("[ruzt] FATAL: X11 event loop unavailable ({e:?}). Ruzt on Linux currently requires X11 or Xwayland; the Wayland-native WebKitGTK 6.0 adapter is tracked in MASTER_PROMPT §5.3.");
+                std::process::exit(2);
             }
         }
     };
@@ -1288,6 +1399,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         proxy: Some(proxy),
         views_ready: false,
+        ready_deadline: None,
     };
     event_loop.run_app(&mut handler)?;
     Ok(())

@@ -20,9 +20,9 @@ Built on the web engines already in Windows, macOS, Linux and Android, so it sta
 > floating views. **v0.1.4 then regressed on a real GNOME Wayland host**
 > (window widened, then the app died): frame-extent feedback in layout
 > plus WebKitGTK's fractional-scaling viewport were the root causes; both
-> are fixed on `main` and verified headless (X11 + nested Weston). A real
-> GNOME session recheck is still pending — see [progres.md](progres.md)
-> §3.5 for evidence and release gates.
+> are fixed in `v0.1.5` and verified headless (X11 + nested Weston) and
+> on the reporter's real GNOME Wayland machine (normal, no crash,
+> 2026-12-11) — see [progres.md](progres.md) §3.5 for evidence.
 
 <br clear="all">
 
@@ -73,7 +73,7 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
 |---|---|---|---|
 | Windows | WebView2 Evergreen (system runtime) | Native WebView2 (unpacked folders) | ✅ Build + link green in CI (`.exe` shipped); GUI runtime not exercised by CI |
 | macOS | WKWebView (system) | Ruzt Extension Runtime (injected subset) | ✅ Build + link green in CI (`.dmg` shipped); GUI runtime not exercised by CI |
-| Linux | WebKitGTK 4.1 (system) | Ruzt Extension Runtime (injected subset) | ✅ X11 verified (full Xvfb regression, 2026-12-11). 🚧 Wayland: GTK-native shell verified under nested Weston (single composited window, no floating views); **v0.1.4 regressed on real GNOME** (window grew, then crashed) — root causes fixed on `main`, GNOME recheck pending. Experimental until checked on hardware. (`v0.1.3` was X11/Xwayland-only.) |
+| Linux | WebKitGTK 4.1 (system) | Ruzt Extension Runtime (injected subset) | ✅ X11 verified (full Xvfb regression, 2026-12-11). ✅ Wayland: GTK-native shell verified under nested Weston and on a real GNOME Wayland machine (normal after the `v0.1.5` fix; `v0.1.4` had regressed there — window grew, then crashed). (`v0.1.3` was X11/Xwayland-only.) |
 | Android | System WebView | — (none, by platform design) | ✅ Runs on Android 15 emulator: navigation, rendering, JS, JNI Rust budget; physical device not tested |
 | iOS | WKWebView | — (none, by platform design) | 🚧 Skeleton source (`apps/ios/`), needs Xcode to build |
 
@@ -125,9 +125,9 @@ cargo build --release -p ruzt-desktop
 ```
 
 - `main` (GTK-native): GTK picks **Wayland or X11** itself; do not force
-  `GDK_BACKEND`. Verified on X11 (Xvfb) and under nested Weston; GNOME
-  Wayland on real hardware is still unchecked — if anything looks off
-  there, `GDK_BACKEND=x11 ./ruzt-browser` falls back to Xwayland.
+  `GDK_BACKEND`. Verified on X11 (Xvfb), under nested Weston, and on a real
+  GNOME Wayland machine (normal on `v0.1.5`). If anything looks off on
+  other setups, `GDK_BACKEND=x11 ./ruzt-browser` falls back to Xwayland.
 - See [progres.md](progres.md) for what has actually been tested.
 
 > Rust ≥ 1.100 note (Linux dev hosts): if linking fails with
@@ -214,8 +214,8 @@ wizard and system light/dark chrome.
 
 Next, in order:
 
-1. Verify the Linux GTK shell on a real GNOME Wayland session (nested-Weston
-   check passed; hardware check pending).
+1. Keep testing the Linux GTK shell across more GNOME/HiDPI setups
+   (reporter's GNOME Wayland machine verified normal on `v0.1.5`).
 2. macOS/Windows runtime verification on real hardware; network adblock on
    macOS where the engine exposes it.
 3. Per-profile data stores, private tabs UI, find-in-page, permissions UI.

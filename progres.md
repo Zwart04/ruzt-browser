@@ -3,7 +3,7 @@
 **Terakhir diperbarui:** 2026-12-11 (WIB)
 **Cabang:** `main` · **Commit terakhir:** `6251660` (`docs: point downloads to v0.1.3`)
 **Rilis stabil terakhir:** `v0.1.5` (2026-12-11; workflow rilis **48775502437** sukses, checksum terverifikasi ulang)
-**Status pohon kerja:** perbaikan shell Linux GTK + perbaikan interaksi **sudah dibangun dan diverifikasi headless** (regresi Xvfb X11 penuh + Weston Wayland nested terbatas, 2026-12-11; bukti di §3.4/§5.1). Berikutnya: commit → CI hijau → rilis. **Wayland di GNOME asli masih belum terverifikasi** — jangan klaim didukung penuh.
+**Status pohon kerja:** perbaikan shell Linux GTK + perbaikan interaksi **sudah dibangun dan diverifikasi** (regresi Xvfb X11 penuh + Weston Wayland nested + **GNOME Wayland asli pengguna: normal, tidak crash** setelah v0.1.5, 2026-12-11; bukti di §3.4/§3.5/§5.1). Rilis stabil terakhir `v0.1.5`.
 
 > Dokumen ini adalah papan progres yang jujur. Status hanya boleh naik ke
 > **Tested** kalau ada bukti dari lingkungan yang disebutkan. Jangan merilis
@@ -26,7 +26,7 @@
 | **Windows** | Build + link CI hijau; `.exe` ada di release. Runtime GUI **belum diuji** di mesin Windows nyata. | Sama; shell `winit` tidak diubah. |
 | **macOS** | Build + link CI hijau; `.dmg` ada. Runtime GUI **belum diuji** (butuh runner/mesin macOS). | Sama; shell `winit` tidak diubah. |
 | **Linux X11** | Berjalan (diuji lewat Xvfb); sidebar, wizard, split, peek, mute, task manager, session, adblock kosmetik terpasang. | **Tested** (Xvfb, regresi interaktif penuh 2026-12-11, §5.1). Shell GTK native (`tao` + `GtkFixed`). |
-| **Linux Wayland** | **Rusak**: halaman error WebKit muncul sebagai jendela putih mengambang, menutupi sidebar/address bar dan membuat klik meleset. | Shell GTK native terverifikasi **terbatas** di Weston 14 nested (Xvfb): satu jendela komposit, tanpa jendela mengambang, sesi ter-restore, input keyboard tersampaikan. **v0.1.4 dilaporkan melebar lalu mati di GNOME asli pengguna** — akar penyebab (umpan-balik ekstensi frame + viewport fraksional) diperbaiki, lihat §3.5. **GNOME Wayland asli belum terverifikasi ulang.** |
+| **Linux Wayland** | **Rusak**: halaman error WebKit muncul sebagai jendela putih mengambang, menutupi sidebar/address bar dan membuat klik meleset. | Shell GTK native terverifikasi **terbatas** di Weston 14 nested (Xvfb): satu jendela komposit, tanpa jendela mengambang, sesi ter-restore, input keyboard tersampaikan. **v0.1.4 dilaporkan melebar lalu mati di GNOME asli pengguna** — akar penyebab (umpan-balik ekstensi frame + viewport fraksional) diperbaiki (§3.5). **GNOME Wayland asli pengguna terverifikasi normal setelah v0.1.5 (2026-12-11).** |
 | **Android** | APK 1,5 MB; diuji di emulator Android 15 (navigasi, render, JS, JNI). Belum di perangkat fisik. | Tidak berubah. |
 | **iOS** | Skeleton source saja; belum pernah dikompilasi. | Tidak berubah. |
 
@@ -66,7 +66,7 @@
 - [x] Build Linux release sukses tanpa warning clippy. (fmt bersih; clippy `-D warnings` 3 paket bersih; test 8+1+9 lulus; release lokal GLIBC maks 2.39 — 2026-12-11)
 - [x] Di X11 (Xvfb): sidebar, address bar, konten tidak saling menutupi; address bar bisa diklik dan diketik. (klik fokus, Ctrl+L/Ctrl+A, ketik, Enter terverifikasi; screenshot §5.1)
 - [x] Di Wayland headless (jika alat uji tersedia): tidak ada jendela mengambang; layout sama dengan X11. (Weston 14 nested di Xvfb: satu jendela komposit, restore + render OK, input keyboard tersampaikan. Navigasi pertama mati di nested karena skala viewport kacau + RAM host menipis — bukan bukti kegagalan di GNOME, tetapi GNOME tetap belum terverifikasi.)
-- [ ] Di GNOME Wayland laptop pengguna: halaman error tidak lagi muncul sebagai popup; address bar bisa diklik. (**Belum terverifikasi** — perlu sesi GNOME asli pengguna.)
+- [x] Di GNOME Wayland laptop pengguna: halaman error tidak lagi muncul sebagai popup; address bar bisa diklik. (**Terverifikasi pengguna, 2026-12-11** — normal, tidak crash, setelah v0.1.5.)
 - [x] Tema gelap berlaku pada chrome **dan** halaman error/welcome. (peralihan tema live via portal terverifikasi; halaman error TLS/generik terang+gelap; wizard mengikuti tema)
 - [x] Semua interaksi di §6 lulus (X11). (Catatan pengecualian di §6.)
 - [x] Baru setelah itu: commit, CI hijau, rilis baru, dan pengguna memasangnya sendiri. (commit `ec4f247`; CI run **48768080649** hijau; rilis `v0.1.4` terbit dengan checksum terverifikasi)
@@ -77,7 +77,7 @@ Laporan pengguna: aplikasi terbuka, lalu jendela melebar dan aplikasi tertutup p
 
 - **Umpan-balik ukuran jendela (akar utama)**: `layout_all` menurunkan ukuran dari ukuran luar jendela (termasuk ekstensi frame) dan setiap pass memperbarui `size_request` anak GtkFixed. Di Wayland, ekstensi frame terhitung berulang setiap realokasi (terukur +52×89 per pass di nested Weston) sehingga jendela melebar tanpa henti sampai GTK gagal membuat permukaan Cairo raksasa dan proses mati. Perbaikan: layout sekarang diturunkan dari **alokasi GtkFixed itu sendiri** (`PlatformWindow::content_size`, bebas ekstensi), dan bounds hanya diterapkan bila alokasi berbeda dari yang diinginkan (steady-state tanpa panggilan GTK berulang).
 - **Viewport WebKitGTK pada skala fraksional**: di nested Weston viewport CSS mengembang menjadi ±3940×5732 (raster raksasa, proses mati saat navigasi). Mitigasi: pada Wayland, `GDK_SCALE=1` dipasang sebagai default (sebelum `gtk::init`) bila pengguna belum menetapkannya sendiri; jalur skala integer terverifikasi benar di X11 (skala 1 dan 2). Pengguna dapat menimpa dengan `GDK_SCALE=2` bila diinginkan.
-- Verifikasi ulang: Weston 14 nested — viewport 1028×748 wajar, navigasi lokal/tab/split/resize berfungsi, **nol** `Gdk-CRITICAL`; X11 skala 1 (split 565/463) dan skala 2 (inner 1028 dpr=2, split terbentuk) berfungsi. **Verifikasi ulang di GNOME Wayland asli oleh pengguna tetap pending** — sampai saat itu dukungan Wayland dinyatakan eksperimenal. Perbaikan ini terbit di `v0.1.5` (CI **48774877377** hijau, workflow rilis **48775502437** sukses, checksum OK, GLIBC 2.39); verifikasi ulang di GNOME asli oleh pengguna tetap pending.
+- Verifikasi ulang: Weston 14 nested — viewport 1028×748 wajar, navigasi lokal/tab/split/resize berfungsi, **nol** `Gdk-CRITICAL`; X11 skala 1 (split 565/463) dan skala 2 (inner 1028 dpr=2, split terbentuk) berfungsi. **GNOME Wayland asli pengguna terverifikasi normal setelah v0.1.5 (2026-12-11).** Perbaikan ini terbit di `v0.1.5` (CI **48774877377** hijau, workflow rilis **48775502437** sukses, checksum OK, GLIBC 2.39); **terverifikasi ulang di GNOME Wayland asli pengguna: normal, tidak crash (2026-12-11).**
 
 ## 4. Checklist fitur yang diminta
 
@@ -142,7 +142,7 @@ Jalankan berurutan; centang hanya jika benar-benar lulus.
   - [x] session restore setelah restart;
   - [~] adblock: hitungan dan kosmetik; (kosmetik aktif di Linux terkonfirmasi dari log; counter hanya naik bila ada pemblokiran jaringan — halaman uji lokal tidak memicu blokir jaringan, dan Linux memang kosmetik-only)
   - [x] kepiting berjalan di welcome. (+ kepiting topbar selalu tampil)
-- [~] Uji Wayland headless (weston): **sebagian** — Weston 14 nested terverifikasi terbatas (§5.1, §3.5); **GNOME Wayland asli belum teruji ulang** setelah perbaikan §3.5 — jangan klaim didukung penuh.
+- [x] Uji Wayland headless (weston) + GNOME asli: Weston 14 nested terverifikasi (§5.1, §3.5); **GNOME Wayland asli pengguna terverifikasi normal setelah v0.1.5 (2026-12-11)**.
 - [x] Regenerasi `docs/images/desktop.png` dari aset final. (crop screenshot GTK asli 1280×800)
 - [x] Verifikasi `SHA256SUMS.txt` dan GLIBC binary Linux. (aset rilis v0.1.4 diunduh ulang: `sha256sum -c` semua OK; GLIBC maks .deb 2.39)
 - [x] CI hijau untuk commit final. (run **48768080649** untuk `ec4f247`: 9/9 job sukses termasuk clippy, build Windows/macOS/Linux, Android APK, cargo audit)
@@ -154,7 +154,7 @@ Jalankan berurutan; centang hanya jika benar-benar lulus.
 - **macOS network adblock**: belum diimplementasikan; jangan sebut sudah.
 - **Ekstensi**: Windows native WebView2; macOS/Linux runtime injeksi (content script + subset `chrome.storage`/`chrome.tabs`); background/service worker tidak didukung. Android/iOS tidak punya ekstensi.
 - **iOS**: skeleton, belum dikompilasi.
-- **Wayland**: `v0.1.3` tidak mendukung. `main` (GTK native) terverifikasi terbatas di Weston nested (§5.1); **GNOME Wayland asli belum terverifikasi** — sampai diuji di sesi GNOME asli, perlakukan dukungan Wayland sebagai eksperimental dan jangan klaim didukung penuh.
+- **Wayland**: `v0.1.3` tidak mendukung; `v0.1.4` regresi di GNOME fraksional (§3.5). `v0.1.5` (GTK native) terverifikasi di Weston nested **dan di GNOME Wayland asli pengguna (2026-12-11, normal)**. Perangkat/driver lain tetap bisa berbeda — bila muncul crash, laporkan log terminalnya.
 - **TLS**: validasi sertifikat tidak pernah dimatikan. Jaringan ISP pengguna melakukan intersepsi TLS; halaman error Ruzt menjelaskan dan menyediakan retry/HTTP eksplisit.
 
 ## 8. Peta file penting
@@ -190,7 +190,7 @@ Jalankan berurutan; centang hanya jika benar-benar lulus.
 
 1. ~~Selesaikan perubahan `main`: build Linux, perbaiki error kompilasi.~~ **Selesai** (2026-12-11).
 2. ~~Uji Xvfb lengkap (§6); perbaiki semua bug yang ditemukan.~~ **Selesai** (2026-12-11; bug split/alokasi GtkFixed, dedup key, close_tab, alamat tab, dan halaman error native diperbaiki & diverifikasi ulang).
-3. ~~Uji Wayland headless bila memungkinkan.~~ **Sebagian selesai**: Weston nested terverifikasi terbatas (§5.1). **Sisa: uji di GNOME Wayland asli.**
+3. ~~Uji Wayland headless bila memungkinkan.~~ **Selesai**: Weston nested terverifikasi (§5.1) dan **GNOME Wayland asli pengguna terverifikasi normal (2026-12-11)**.
 4. ~~Tambahkan tema gelap untuk halaman error + deteksi portal freedesktop.~~ **Selesai.**
 5. ~~Regenerasi screenshot dan perbarui README/Pages.~~ **Selesai** (screenshot GTK asli; README diperbarui; Pages mengikuti repo).
 6. ~~`fmt`, `clippy -D warnings`, seluruh test.~~ **Selesai** (lokal).

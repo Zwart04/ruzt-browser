@@ -145,15 +145,17 @@ nested-Weston check shows a single composited window. The published
 GNOME Wayland — see `progres.md`. Note: `v0.1.4` regressed on a real
 GNOME Wayland host (frame-extents layout feedback + fractional-scale
 viewport inflation widened the window until the renderer died); both
-root causes are fixed on `main` (content-area-derived layout, idempotent
-bounds application, integer scale on Wayland) — see `progres.md` §3.5.
+root causes are fixed in `v0.1.5` (content-area-derived layout,
+idempotent bounds application, integer scale on Wayland) and the fix was
+verified on the reporter's GNOME Wayland machine (normal, 2026-12-11) —
+see `progres.md` §3.5.
 
 Long-term preference: WebKitGTK 6.0 (GTK4) where the distro baseline
 allows. `WebKitNetworkSession` per profile, content filters where the
-engine exposes them, crash recovery for web processes. Full Wayland
-support is not claimed until the GTK shell is verified on a real GNOME
-Wayland session (nested-Weston verification only so far; see
-`progres.md` §3.4/§5.1/§6).
+engine exposes them, crash recovery for web processes. Wayland support
+was verified on a real GNOME Wayland session (reporter's machine,
+`v0.1.5`, 2026-12-11) after nested-Weston verification; other
+compositors/drivers may still differ (see `progres.md` §3.4/§5.1/§6).
 
 ### 5.4 Android — android.webkit.WebView (system WebView component)
 
@@ -471,7 +473,8 @@ Live detail and evidence: [`progres.md`](progres.md). Summary:
   `main` is built and verified headless (full Xvfb X11 regression +
   nested-Weston Wayland check, 2026-12-11); a real GNOME Wayland session
   remains unchecked. `v0.1.4` regressed there (window widened, then died);
-  root causes fixed on `main`, GNOME recheck pending (see `progres.md` §3.5).
+  root causes fixed in `v0.1.5` and verified on that same GNOME machine
+  (normal, 2026-12-11; see `progres.md` §3.5).
 - Release `v0.1.3`: Linux tarball + `.deb`, macOS `.dmg`, Windows `.zip`,
   Android `.apk`, `SHA256SUMS.txt`; all checksums re-verified; Linux
   binary needs GLIBC ≤ 2.39.
@@ -487,7 +490,7 @@ Live detail and evidence: [`progres.md`](progres.md). Summary:
    Done and verified headless (2026-12-11).
 2. Full interactive regression on X11 (Xvfb) and Wayland (headless if
    available), then on the user's GNOME Wayland host. (Xvfb + nested
-   Weston done; GNOME host pending.)
+   Weston done; GNOME host verified normal on `v0.1.5`, 2026-12-11.)
 3. ~~Dark error page + freedesktop portal theme detection; verify chrome
    and content together.~~ Done.
 4. ~~Regenerate `docs/images/desktop.png`; update README/Pages/progres.md.~~

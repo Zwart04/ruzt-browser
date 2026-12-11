@@ -3,11 +3,12 @@
  html,body{margin:0;height:100%;background:#ffffff;color:#1a1a1e;
   font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
  #row{display:flex;align-items:center;gap:8px;height:100%;padding:0 14px}
- .navbtn{flex:0 0 auto;width:30px;height:30px;border-radius:50%;background:transparent;border:0;
+ .navbtn{flex:0 0 auto;width:32px;height:32px;border-radius:50%;background:transparent;border:0;transition:background .15s ease,transform .1s ease}
+ .navbtn:active{transform:scale(.92)}
   color:#5a5a62;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;position:relative}
  .navbtn:hover{background:rgba(0,0,0,.06);color:#111114}
  #addrwrap{flex:1;display:flex;justify-content:center;min-width:0}
- #addr{width:min(640px,100%);height:33px;border:0;border-radius:999px;background:rgba(0,0,0,.06);color:#111114;
+ #addr{transition:background .15s ease;width:min(640px,100%);height:33px;border:0;border-radius:999px;background:rgba(0,0,0,.06);color:#111114;
   padding:0 16px;font-size:13.5px;outline:none;text-align:left}
  #addr:focus{background:rgba(0,0,0,.09)}
  #dlcount{position:absolute;top:0;right:-1px;background:#3d7bff;color:#fff;font-size:10px;font-weight:700;
@@ -15,19 +16,21 @@
  #extcount{position:absolute;top:0;right:-1px;background:#3d7bff;color:#fff;font-size:10px;font-weight:700;min-width:15px;height:15px;border-radius:8px;display:none;align-items:center;justify-content:center;padding:0 4px}
 </style></head><body>
 <div id="row">
+ <button class="navbtn" id="sidebtn" title="Toggle sidebar (Ctrl+B)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/></svg></button>
  <div id="addrwrap"><input id="addr" placeholder="Search or enter address" spellcheck="false"></div>
  <button class="navbtn" id="extbtn" title="Extensions"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0h6v6a2 2 0 1 0 0 4v6h-6a2 2 0 1 1-4 0H4v-6a2 2 0 1 0 0-4V4h6z"/></svg><span id="extcount"></span></button>
  <button class="navbtn" id="dlbtn" title="Downloads"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4 20h16"/></svg><span id="dlcount"></span></button>
  <button class="navbtn" id="new" title="New tab"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
- <button class="navbtn" id="sidebtn" title="Toggle sidebar (Ctrl+B)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+ 
 </div>
 <script>
  const addr=document.getElementById('addr');
  function post(m){ window.ipc.postMessage(m); }
  document.getElementById('new').onclick=()=>post('newtab');
  document.getElementById('sidebtn').onclick=()=>post('toggle_sidebar');
- document.getElementById('dlbtn').onclick=()=>post('toggle_sidebar');
- addr.addEventListener('keydown',e=>{ if(e.key==='Enter'){ post('nav:'+addr.value); }});
+ document.getElementById('dlbtn').onclick=()=>post('show_downloads');
+ document.getElementById('extbtn').onclick=()=>post('ext_menu');
+ addr.addEventListener('keydown',e=>{ if(e.key==='Enter'){ const v=addr.value; addr.blur(); post('nav:'+v); }});
  function setAddress(u){ if(document.activeElement!==addr) addr.value=u; }
  function setDlCount(n){ const e=document.getElementById('dlcount');
    e.textContent=n; e.style.display=n>0?'flex':'none'; }

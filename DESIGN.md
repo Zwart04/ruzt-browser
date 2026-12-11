@@ -9,44 +9,47 @@ behaviour and structure were studied; all visuals below are Ruzt's own.
 
 ## Layout (Search-faithful, desktop)
 
-Observed Search behaviour (strings in the shipped binary):
+Observed Search behaviour (strings + screenshots on searchbrowser.app):
 
 - "Above the page, the address has a row of its own across the top of the
   page … back, forward and reload before it, and the extensions after it.
   The sidebar gives those up while the row has them."
-- "Sidebar on the right" is a setting; "A new install starts with the tabs
-  down the side."
-- "Other spaces as dots" — spaces are a vertical dot rail.
-- "Tabs in a row or down the side, pinned tabs that keep their place, and
-  one field for addresses and searches."
-- Pinned rows, folders in pinned rows, favorites squares.
+- Screenshots show the default arrangement: **sidebar on the left**,
+  light page background tinted by the active space colour, pinned tiles
+  at the top of the sidebar, tab rows below, spaces as dots along the
+  bottom of the sidebar, small utility icons in the very bottom corner.
+- "Other spaces as dots", "pinned rows", "Tabs in a row or down the side".
 
-Ruzt layout implements exactly that structure:
+Ruzt layout implements that arrangement:
 
 ```
-┌──────────────────────────────┬──────────────┬─────┐
-│ ‹ › ↻   [  address pill  ] ext ↓ + ☰     │  R  │  P  │  ← topbar over content
-├──────────────────────────────┤  ⋮ sidebar   │  W  │
-│                              │  FAVORITES   │  S  │
-│        web content           │  PINNED      │     │
-│                              │  TODAY tabs  │  R  │  ← rail: spaces dots
-│                              │  + New Tab   │     │    (far right edge)
-│                              │  DOWNLOADS   │     │
-│                              │  magnet…     │     │
-└──────────────────────────────┴──────────────┴─────┘
-        content column                 right sidebar (252px)
+┌──────────────┬───────────────────────────────┐
+│ ‹ › ↻    ›   │  [   address pill        ] ext↓+│  ← helm in sidebar,
+├──────────────┤                               │    address over content
+│ ▢ ▢ ▢  pins  │                               │
+│ ▸ tab rows   │        web content            │
+│ + New tab    │                               │
+│  ● ○ ○  dots │                               │
+│ ⌂ 🔖 ↓ Ctrl+B│                               │
+└──────────────┴───────────────────────────────┘
+  left sidebar (252px, resizable 180–460,
+  3 states: tabs / icons-only 64px / hidden)
 ```
 
-- **Right sidebar (252 logical px, collapsible, Ctrl+B)** — rail with space
-  dots on the far-right edge (active space ringed), then wordmark, Favorites
-  circle grid, PINNED rows, TODAY tab rows (favicon letter avatar, title,
-  hover ×), dashed "+ New Tab", Downloads section with magnet input,
-  footer hint.
-- **Topbar over content only** — back/forward/reload before the pill
-  address field; extensions indicator, downloads badge button, new-tab and
-  sidebar-toggle buttons after it. Never duplicate nav controls in sidebar.
-- **Content takes all remaining space.** No cards, borders or chrome over
-  the page.
+- **Left sidebar**, background = active space tint (pastel). Header row
+  carries back/forward/reload. Pinned tabs are square tiles in a row at
+  the top; regular tabs are rows (grip, favicon square, title, × on
+  hover) with the active row filled white. "+ New tab" is a quiet text
+  row. Spaces are dots along the bottom of the list; the very bottom row
+  holds Home / Pin / Downloads icon buttons.
+- **Sidebar width is draggable** (8px edge handle, 180–460px) and the
+  sidebar animates between Full (252px), Icons-only (64px favicon
+  column) and Hidden via Ctrl+B or the collapse button.
+- **Topbar over content only**: pill address field centred, extension
+  puzzle button with count badge after it, downloads, new tab, and the
+  sidebar toggle at the far left of the row (aligned with its sidebar).
+- **Content takes all remaining space.** No cards, borders or chrome
+  over the page.
 
 Mobile (Android): same single address row on top + tab chips; no sidebar.
 iOS: same skeleton as macOS.

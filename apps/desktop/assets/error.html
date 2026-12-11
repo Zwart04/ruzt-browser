@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__HOST__ — connection error</title>
+<style>
+  body { margin:0; background:#ffffff; color:#111114;
+    font:16px/1.55 -apple-system,system-ui,"Segoe UI",sans-serif; }
+  .wrap { max-width:560px; margin:0 auto; padding:72px 24px; text-align:left; }
+  h1 { font-size:26px; font-weight:550; margin:0 0 10px; letter-spacing:-.01em; }
+  p { color:#55565c; margin:0 0 22px; }
+  p code { background:#f4f4f6; padding:1px 6px; border-radius:6px; font-size:14px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  button { border-radius:999px; padding:10px 20px; font-size:14.5px; cursor:pointer; font-weight:550; }
+  #retry { background:#111114; color:#fff; border:0; }
+  #retry:hover { background:#000; }
+  #http { background:#f4f4f6; color:#111114; border:1px solid #e4e4e8; }
+  #http:hover { background:#ececf0; }
+  .fine { color:#82828b; font-size:13px; margin-top:26px; }
+</style></head><body>
+<div class="wrap">
+  <h1>This site can&rsquo;t be reached securely</h1>
+  <p>Ruzt stopped loading <code>__HOST__</code> because the connection&rsquo;s
+  certificate could not be verified. This can happen on networks that
+  intercept encrypted traffic (some ISPs and public Wi-Fi do this).
+  Ruzt will not silently ignore certificate errors.</p>
+  <div class="row">
+    <button id="retry">Try again</button>
+    <button id="http">Continue via HTTP (insecure)</button>
+  </div>
+  <p class="fine">Original address: __URL__</p>
+</div>
+<script>
+  function post(m){ window.ipc.postMessage(m); }
+  document.getElementById('retry').onclick = function(){ post('retry:__URL__'); };
+  var httpBtn = document.getElementById('http');
+  var u = '__URL__';
+  if (u.indexOf('https://') === 0) {
+    httpBtn.onclick = function(){ post('retry:http://' + u.slice(8)); };
+  } else {
+    httpBtn.style.display = 'none';
+  }
+</script>
+</body></html>

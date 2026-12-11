@@ -93,6 +93,12 @@ enum UserEvent {
         msg: String,
     },
     OpenDownload(u64),
+    ResizeSidebar(f64),
+    RetryTab { tab_id: u64, url: String },
+    PageTitle { tab_id: u64, title: String },
+    Wakeup,
+    ShowDownloads,
+    ShowExtensions,
 }
 
 struct TabView {
@@ -204,16 +210,28 @@ fn open_download_path(path: &str) {
     let _ = std::process::Command::new("explorer").arg(&target).spawn();
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum SidebarMode {
+    #[default]
+    Full,
+    Icons,
+    Hidden,
+}
+
 #[derive(Default)]
 struct App {
     window: Option<Window>,
     chrome: Option<WebView>, // sidebar view (kept name from Phase-1 chrome)
     topbar: Option<WebView>,
-    sidebar_visible: bool,
+    sidebar_mode: SidebarMode,
+    sidebar_width_override: Option<f64>,
+    sidebar_anim_width: f64,
+    sync_signature: std::cell::RefCell<String>,
     spaces: Vec<SpaceDef>,
     active_space: u64,
     downloads: Vec<DownloadItem>,
     next_download_id: u64,
+    last_relayout: Option<Instant>,
     torrent_tx: Option<std::sync::mpsc::Sender<torrent::TorrentCmd>>,
     tabs: Vec<TabView>,
     active_tab: Option<TabId>,
@@ -393,6 +411,29 @@ fn welcome_needed() -> bool {
         && !welcome_marker_path().exists()
 }
 
+const ERROR_HTML: &str = include_str!("../assets/error.html");
+
+/// Local error page shown when the engine reports a TLS/ load failure.
+/// Certificate validation is NEVER disabled; this page only explains
+/// the failure and offers an explicit user retry (or insecure HTTP).
+fn error_html_for(url: &str) -> String {
+    let host = url
+        .split("://")
+        .nth(1)
+        .map(|rest| rest.split('/').next().unwrap_or(rest))
+        .unwrap_or(url);
+    ERROR_HTML.replace("__HOST__", host).replace("__URL__", url)
+}
+
+fn is_tls_error_title(title: &str) -> bool {
+    let t = title.trim().trim_matches('"');
+    t.contains("Unacceptable TLS certificate")
+        || t.contains("Web page not available")
+        || t.contains("Problem loading page")
+        || t.contains("can't be reached")
+        || t.contains("can’t be reached")
+}
+
 /// Map one chrome IPC message (sidebar or topbar) to a UserEvent.
 /// The if-chain reads better than combinator maps for protocol dispatch.
 #[allow(clippy::manual_map)]
@@ -407,6 +448,10 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::NewTab(None))
     } else if body == "toggle_sidebar" {
         Some(UserEvent::ToggleSidebar)
+    } else if body == "show_downloads" {
+        Some(UserEvent::ShowDownloads)
+    } else if body == "ext_menu" {
+        Some(UserEvent::ShowExtensions)
     } else if body == "home" {
         Some(UserEvent::Navigate(home_url()))
     } else if body == "toggle_pin" {
@@ -430,6 +475,8 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::SwitchSpace(id))
     } else if let Some(m) = body.strip_prefix("magnet:") {
         Some(UserEvent::TorrentAdd(m.to_string()))
+    } else if let Some(w) = body.strip_prefix("resize:").and_then(|s| s.parse::<f64>().ok()) {
+        Some(UserEvent::ResizeSidebar(w))
     } else if let Some(id) = body.strip_prefix("dl:").and_then(|s| s.parse::<u64>().ok()) {
         Some(UserEvent::OpenDownload(id))
     } else {
@@ -438,13 +485,35 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
 }
 
 impl App {
-    fn sidebar_width(&self) -> f64 {
-        if self.sidebar_visible {
-            SIDEBAR_W
-        } else {
-            0.0
+    fn sidebar_target_width(&self) -> f64 {
+        match self.sidebar_mode {
+            SidebarMode::Full => self.sidebar_width_override.unwrap_or(SIDEBAR_W),
+            SidebarMode::Icons => 64.0,
+            SidebarMode::Hidden => 0.0,
         }
     }
+
+    fn sidebar_width(&self) -> f64 {
+        self.sidebar_anim_width
+    }
+
+    /// One animation step toward the target width. Returns true while
+    /// still animating (caller keeps the event loop waking up).
+    fn step_sidebar_animation(&mut self) -> bool {
+        let target = self.sidebar_target_width();
+        let diff = target - self.sidebar_anim_width;
+        if diff.abs() < 1.0 {
+            if self.sidebar_anim_width != target {
+                self.sidebar_anim_width = target;
+                self.layout_all();
+            }
+            return false;
+        }
+        self.sidebar_anim_width += diff * 0.35;
+        self.layout_all();
+        true
+    }
+
 
     /// Search layout (screenshots on searchbrowser.app + REA strings):
     /// sidebar on the LEFT tinted by the active space, address row across
@@ -504,6 +573,23 @@ impl App {
     }
 
     fn sync_chrome(&self) {
+        // Throttle: skip rebuilds when nothing rendered has changed
+        // (navigation fires many times per page load).
+        {
+            let mut sig = String::new();
+            sig.push_str(&format!("{:?}|{:?}|{}|", self.sidebar_mode, self.active_tab, self.active_space));
+            for t in &self.tabs {
+                sig.push_str(&format!("{}:{}:{}:{}:{};", t.record.id.0, t.record.url, t.record.title, t.record.pinned, t.record.space_id.0));
+            }
+            for d in &self.downloads {
+                sig.push_str(&format!("D{}:{}:{};", d.id, d.label, d.status));
+            }
+            sig.push_str(&format!("|ext{}", self.extensions_list.len()));
+            if *self.sync_signature.borrow() == sig {
+                return;
+            }
+            *self.sync_signature.borrow_mut() = sig;
+        }
         // Sidebar (spaces rail, pinned/today tabs, downloads, ext badge)
         if let Some(sidebar) = &self.chrome {
             let spaces: Vec<String> = self
@@ -520,6 +606,18 @@ impl App {
                 })
                 .collect();
             let _ = sidebar.evaluate_script(&format!("renderSpaces([{}])", spaces.join(",")));
+            let ext_text = if self.extensions_list.is_empty() {
+                "no extensions"
+            } else {
+                "ext"
+            };
+            let _ = sidebar.evaluate_script(&format!(
+                "setExtInfo('{} {}')",
+                ext_text,
+                if self.extensions_list.is_empty() { String::new() } else { self.extensions_list.len().to_string() }
+            ));
+            let mode_js = if self.sidebar_mode == SidebarMode::Icons { "icons" } else { "full" };
+            let _ = sidebar.evaluate_script(&format!("setMode('{mode_js}')"));
             let pinned: Vec<String> = self
                 .tabs
                 .iter()
@@ -584,6 +682,12 @@ impl App {
                     true
                 }
             })
+            .with_document_title_changed_handler({
+                let proxy = proxy.clone();
+                move |title: String| {
+                    let _ = proxy.send_event(UserEvent::PageTitle { tab_id, title });
+                }
+            })
             .with_new_window_req_handler({
                 let proxy = proxy.clone();
                 move |u, _features| {
@@ -632,7 +736,12 @@ impl App {
             let ipc_proxy = proxy.clone();
             builder = builder.with_ipc_handler(move |req: wry::http::Request<String>| {
                 let body = req.body().clone();
-                if let Some(choice) = body.strip_prefix("welcome:") {
+                if let Some(url) = body.strip_prefix("retry:") {
+                    let _ = ipc_proxy.send_event(UserEvent::RetryTab {
+                        tab_id,
+                        url: url.to_string(),
+                    });
+                } else if let Some(choice) = body.strip_prefix("welcome:") {
                     let _ = ipc_proxy.send_event(UserEvent::WelcomeDone(choice.to_string()));
                 } else if let Some(rest) = body.strip_prefix("ext:") {
                     eprintln!("[ruzt] ext ipc received tab={tab_id} len={}", rest.len());
@@ -757,10 +866,25 @@ impl App {
             .and_then(|t| t.view.as_ref())
     }
 
+    /// Ctrl+B / collapse button cycles Full -> Icons -> Hidden -> Full
+    /// (Search's icons-only column is the middle state).
     fn toggle_sidebar(&mut self) {
-        self.sidebar_visible = !self.sidebar_visible;
+        self.sidebar_mode = match self.sidebar_mode {
+            SidebarMode::Full => SidebarMode::Icons,
+            SidebarMode::Icons => SidebarMode::Hidden,
+            SidebarMode::Hidden => SidebarMode::Full,
+        };
         self.layout_all();
         self.sync_chrome();
+    }
+
+    fn set_sidebar_width(&mut self, width: f64) {
+        self.sidebar_width_override = Some(width.clamp(180.0, 460.0));
+        self.sidebar_anim_width = self.sidebar_width_override.unwrap();
+        if self.sidebar_mode == SidebarMode::Hidden {
+            self.sidebar_mode = SidebarMode::Full;
+        }
+        self.layout_all();
     }
 
     fn switch_space(&mut self, space_id: u64) -> Result<(), Box<dyn std::error::Error>> {
@@ -965,6 +1089,7 @@ impl AppWithProxy {
             }
             UserEvent::CloseTab(id) => app.close_tab(TabId(id)),
             UserEvent::NavigateMain(url) => {
+                let is_web = url.starts_with("http://") || url.starts_with("https://");
                 if let (Some(id), Some(t)) = (
                     app.active_tab,
                     app.tabs
@@ -974,9 +1099,10 @@ impl AppWithProxy {
                     let _ = id;
                     t.record.url = url.clone();
                     if t.record.title.is_empty() || t.record.title.starts_with("http") {
-                        t.record.title = url;
+                        t.record.title = url.clone();
                     }
                 }
+                let _ = is_web; // title/TLS detection now via native handler
                 app.sync_chrome();
             }
             UserEvent::WelcomeDone(choice) => {
@@ -1008,8 +1134,61 @@ impl AppWithProxy {
                 }
                 app.sync_chrome();
             }
+            UserEvent::ResizeSidebar(w) => app.set_sidebar_width(w),
+            UserEvent::RetryTab { tab_id, url } => {
+                if app.active_tab != Some(TabId(tab_id)) {
+                    let _ = app.switch_tab(TabId(tab_id));
+                }
+                if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
+                    t.record.url = url.clone();
+                    if let Some(v) = &t.view {
+                        let _ = v.load_url(&url);
+                    }
+                }
+                app.sync_chrome();
+            }
+            UserEvent::PageTitle { tab_id, title } => {
+                let title = title.trim().trim_matches('"').to_string();
+                if title.is_empty() {
+                    // nothing to do
+                } else if is_tls_error_title(&title) {
+                    eprintln!("[ruzt] TLS/load error page detected (tab {tab_id}): {title}");
+                    if let Some(t) = app.tabs.iter().find(|t| t.record.id.0 == tab_id) {
+                        let url = t.record.url.clone();
+                        if let Some(v) = &t.view {
+                            let _ = v.load_html(&error_html_for(&url));
+                        }
+                    }
+                } else if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
+                    t.record.title = title;
+                    app.sync_chrome();
+                }
+            }
             UserEvent::ExtMessage { tab_id, body } => {
                 app.handle_ext_message(tab_id, &body);
+            }
+            UserEvent::Wakeup => {}
+            UserEvent::ShowDownloads => {
+                if app.sidebar_mode != SidebarMode::Full {
+                    app.sidebar_mode = SidebarMode::Full;
+                }
+                if let Some(sidebar) = &app.chrome {
+                    let _ = sidebar.evaluate_script(
+                        "var d=document.getElementById('dl'); if(d){d.style.display=''; d.scrollIntoView({block:'nearest'});}",
+                    );
+                }
+                app.sync_chrome();
+            }
+            UserEvent::ShowExtensions => {
+                if app.sidebar_mode == SidebarMode::Hidden {
+                    app.sidebar_mode = SidebarMode::Full;
+                }
+                if let Some(sidebar) = &app.chrome {
+                    let _ = sidebar.evaluate_script(
+                        "var e=document.getElementById('extinfo'); if(e){e.scrollIntoView({block:'nearest'}); e.style.fontWeight='700'; setTimeout(function(){e.style.fontWeight='';},900);}",
+                    );
+                }
+                app.sync_chrome();
             }
             UserEvent::ToggleSidebar => app.toggle_sidebar(),
             UserEvent::TogglePinActive => {
@@ -1183,6 +1362,14 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
         // Safety net: if no Resized event arrives promptly, initialize
         // views anyway (see about_to_wait) so the window is never empty.
         self.ready_deadline = Some(Instant::now() + std::time::Duration::from_millis(700));
+        // Wake the loop at the deadline even if no native event arrives
+        // (about_to_wait alone never runs while the loop is asleep).
+        if let Some(wake_proxy) = self.proxy.clone() {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(750));
+                let _ = wake_proxy.send_event(UserEvent::Wakeup);
+            });
+        }
 
         let mut attrs = WindowAttributes::default();
         attrs.title = "Ruzt Browser".to_string();
@@ -1275,6 +1462,13 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
     }
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        // Sidebar slide animation: step toward target width; keep the
+        // loop waking briefly so the animation actually plays.
+        if self.views_ready && self.app.step_sidebar_animation() {
+            if let Some(proxy) = self.proxy.clone() {
+                let _ = proxy.send_event(UserEvent::Wakeup);
+            }
+        }
         if !self.views_ready
             && self
                 .ready_deadline
@@ -1284,11 +1478,20 @@ impl ApplicationHandler<UserEvent> for AppWithProxy {
             self.views_ready = true;
             self.init_views();
         }
-        // Re-apply bounds a few times early on: GtkSocket plugs embed
-        // asynchronously, and an early size can otherwise stick at 200x200.
-        if self.views_ready && self.relayouts < 6 {
-            self.relayouts += 1;
-            self.app.layout_all();
+        // Re-apply bounds a few times early on (spread over ~2s):
+        // GtkSocket plugs embed asynchronously and an early size can
+        // otherwise stick at 200x200.
+        if self.views_ready && self.relayouts < 3 {
+            let due = self
+                .app
+                .last_relayout
+                .map(|t| t.elapsed() >= std::time::Duration::from_millis(700))
+                .unwrap_or(true);
+            if due {
+                self.relayouts += 1;
+                self.app.last_relayout = Some(Instant::now());
+                self.app.layout_all();
+            }
         }
         #[cfg(target_os = "linux")]
         {
@@ -1455,7 +1658,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut handler = AppWithProxy {
         app: App {
             proxy: Some(proxy.clone()),
-            sidebar_visible: true,
+            sidebar_mode: SidebarMode::Full,
+            sidebar_anim_width: SIDEBAR_W,
             spaces: default_spaces(),
             active_space: 1,
             extensions_list,

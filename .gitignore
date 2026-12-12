@@ -7,3 +7,6 @@ local.properties
 keystore.properties
 
 dist/
+
+# Omnix workspace state (locks, handoffs) stays local
+.omnix/

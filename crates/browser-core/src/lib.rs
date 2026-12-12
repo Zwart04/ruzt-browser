@@ -394,12 +394,18 @@ pub fn plan_eviction(
         return Vec::new();
     }
 
+    let idle_limit = if can_suspend {
+        budget.sleep_after_s
+    } else {
+        budget.discard_after_s
+    };
+
     let mut candidates: Vec<&TabRecord> = live_background
         .iter()
         .copied()
         .filter(|t| t.id != active_tab && !visible_tab_ids.contains(&t.id))
         .filter(|t| t.is_auto_evictable())
-        .filter(|t| now_s.saturating_sub(t.last_activity_s) >= budget.sleep_after_s)
+        .filter(|t| now_s.saturating_sub(t.last_activity_s) >= idle_limit)
         .collect();
     // Least recently used first.
     candidates.sort_by_key(|t| t.last_activity_s);
@@ -476,14 +482,11 @@ pub fn restore_session(
 ) -> Vec<TabId> {
     let mut needs_renderer = Vec::new();
     for tab in tabs.iter_mut() {
-        let show_now = tab.id == active_tab || visible_tab_ids.contains(&tab.id);
         tab.renderer = None;
-        tab.state = if show_now {
+        tab.state = TabLifecycle::Unloaded;
+        if tab.id == active_tab || visible_tab_ids.contains(&tab.id) {
             needs_renderer.push(tab.id);
-            TabLifecycle::Unloaded // caller attaches renderer -> Loading
-        } else {
-            TabLifecycle::Unloaded
-        };
+        }
     }
     needs_renderer
 }
@@ -584,6 +587,21 @@ mod tests {
         apply_eviction(&mut tabs, &plan).unwrap();
         assert_eq!(tabs[0].state, TabLifecycle::Discarded);
         assert_eq!(tabs[0].renderer, None);
+    }
+
+    #[test]
+    fn engines_without_suspend_wait_for_the_discard_threshold() {
+        let tabs = [background(1, 10)];
+        let budget = MemoryBudget::custom(None, 0, 60, 120);
+        assert!(plan_eviction(&tabs, 129, TabId(0), &[], &budget, false).is_empty());
+        assert_eq!(
+            plan_eviction(&tabs, 130, TabId(0), &[], &budget, false),
+            [EvictionAction::Discard(TabId(1))]
+        );
+        assert_eq!(
+            plan_eviction(&tabs, 129, TabId(0), &[], &budget, true),
+            [EvictionAction::Sleep(TabId(1))]
+        );
     }
 
     #[test]

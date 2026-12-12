@@ -119,5 +119,8 @@ the binary is arm64 macOS and was not executed here):
   (Ghidra/Hopper/IDA/Kuna — none configured). Local LLVM tools filled the
   gap. No execution, no runtime tracing; all behaviour claims above are
   labelled observed-vs-claimed accordingly.
-- License/redistribution: proprietary © Office Commun app. Only the
-  *design lessons* above are reused; no code/assets/copy were taken.
+- The supplied DMG includes a signed Office Commun build. The current
+  [Search source](https://github.com/driceroland/Search) publishes under
+  MIT; its README reserves the app name and icon for Office Commun. The
+  Ruzt layout uses design observations only; no Search or Arc code or
+  artwork was copied.

@@ -56,22 +56,23 @@ fn storage_dir() -> PathBuf {
     extensions_dir().join("storage")
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 #[derive(Clone, Debug, Default)]
 pub struct ContentScript {
     pub matches: Vec<String>,
     pub js: Vec<String>,
-    /// CSS files are recorded (counted in logs) but not injected in this
-    /// runtime version — content-script CSS support is a tracked gap.
-    pub css: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct ExtensionInfo {
     pub dir_name: String,
+    #[cfg(not(target_os = "windows"))]
     pub path: PathBuf,
     pub manifest_name: Option<String>,
     pub manifest_version: Option<String>,
+    #[cfg(any(not(target_os = "windows"), test))]
     pub content_scripts: Vec<ContentScript>,
+    pub script_count: usize,
     /// Declared background entry (service_worker or page), if any.
     /// Presence is reported; execution is unsupported in this runtime.
     pub background: Option<String>,
@@ -108,43 +109,32 @@ fn parse_extension_dir(path: PathBuf) -> ExtensionInfo {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
     };
-    let content_scripts = manifest
-        .get("content_scripts")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .map(|entry| ContentScript {
-                    matches: entry
-                        .get("matches")
-                        .and_then(|v| v.as_array())
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|s| s.as_str().map(|s| s.to_string()))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    js: entry
-                        .get("js")
-                        .and_then(|v| v.as_array())
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|s| s.as_str().map(|s| s.to_string()))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    css: entry
-                        .get("css")
-                        .and_then(|v| v.as_array())
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|s| s.as_str().map(|s| s.to_string()))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
+    let scripts = manifest.get("content_scripts").and_then(|v| v.as_array());
+    #[cfg(any(not(target_os = "windows"), test))]
+    let content_scripts = scripts
+        .into_iter()
+        .flatten()
+        .map(|entry| ContentScript {
+            matches: entry
+                .get("matches")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str().map(|s| s.to_string()))
+                        .collect()
                 })
-                .collect()
+                .unwrap_or_default(),
+            js: entry
+                .get("js")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
-        .unwrap_or_default();
+        .collect();
     let background = manifest
         .get("background")
         .and_then(|b| {
@@ -155,14 +145,18 @@ fn parse_extension_dir(path: PathBuf) -> ExtensionInfo {
         .map(|s| s.to_string());
     ExtensionInfo {
         dir_name,
+        #[cfg(not(target_os = "windows"))]
         path,
         manifest_name: get_str("name"),
         manifest_version: get_str("version"),
+        #[cfg(any(not(target_os = "windows"), test))]
         content_scripts,
+        script_count: scripts.map_or(0, Vec::len),
         background,
     }
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn escape_regex(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
@@ -179,6 +173,7 @@ fn escape_regex(s: &str) -> String {
 
 /// Convert a Chrome match pattern to an anchored JS RegExp source.
 /// Returns None for patterns we cannot translate (no `://`).
+#[cfg(any(not(target_os = "windows"), test))]
 pub fn pattern_to_regex(pattern: &str) -> Option<String> {
     let p = pattern.trim();
     if p == "<all_urls>" {
@@ -226,6 +221,7 @@ pub fn pattern_to_regex(pattern: &str) -> Option<String> {
 /// from its match patterns. Selecting scripts by the tab's *creation*
 /// URL (the previous approach) meant extensions never ran after
 /// in-tab navigation; the guard makes them apply per navigation.
+#[cfg(not(target_os = "windows"))]
 pub fn injected_scripts(exts: &[ExtensionInfo]) -> Vec<String> {
     let mut out = Vec::new();
     for ext in exts {
@@ -352,15 +348,18 @@ pub fn extract_zip(data: &[u8], dest: &std::path::Path) -> Result<usize, String>
     let mut written = 0usize;
     let mut total_out: u64 = 0;
     for _ in 0..total {
-        if data.get(pos..pos + 4) != Some(&[0x50, 0x4b, 0x01, 0x02]) {
+        let header = data
+            .get(pos..pos + 46)
+            .ok_or("truncated ZIP entry header")?;
+        if header[..4] != [0x50, 0x4b, 0x01, 0x02] {
             return Err("corrupt ZIP central directory".to_string());
         }
-        let method = u16::from_le_bytes([data[pos + 10], data[pos + 11]]) as usize;
-        let comp_size = u32le(data, pos + 20).ok_or("truncated ZIP entry")?;
-        let name_len = u16::from_le_bytes([data[pos + 28], data[pos + 29]]) as usize;
-        let extra_len = u16::from_le_bytes([data[pos + 30], data[pos + 31]]) as usize;
-        let comment_len = u16::from_le_bytes([data[pos + 32], data[pos + 33]]) as usize;
-        let local_off = u32le(data, pos + 42).ok_or("truncated ZIP entry")?;
+        let method = u16::from_le_bytes([header[10], header[11]]);
+        let comp_size = u32le(header, 20).ok_or("truncated ZIP entry")?;
+        let name_len = u16::from_le_bytes([header[28], header[29]]) as usize;
+        let extra_len = u16::from_le_bytes([header[30], header[31]]) as usize;
+        let comment_len = u16::from_le_bytes([header[32], header[33]]) as usize;
+        let local_off = u32le(header, 42).ok_or("truncated ZIP entry")?;
         let name_bytes = data
             .get(pos + 46..pos + 46 + name_len)
             .ok_or("truncated ZIP entry name")?;
@@ -370,6 +369,7 @@ pub fn extract_zip(data: &[u8], dest: &std::path::Path) -> Result<usize, String>
         if name.is_empty()
             || name.starts_with('/')
             || name.contains('\\')
+            || name.contains(':')
             || name.split('/').any(|c| c == ".." || c == ".")
         {
             return Err(format!("unsafe ZIP entry path: {name}"));
@@ -380,26 +380,30 @@ pub fn extract_zip(data: &[u8], dest: &std::path::Path) -> Result<usize, String>
                 .map_err(|e| format!("cannot create directory for {name}: {e}"))?;
             continue;
         }
-        if data.get(local_off..local_off + 4) != Some(&[0x50, 0x4b, 0x03, 0x04]) {
+        let local = data
+            .get(local_off..local_off + 30)
+            .ok_or("truncated ZIP local header")?;
+        if local[..4] != [0x50, 0x4b, 0x03, 0x04] {
             return Err("corrupt ZIP local header".to_string());
         }
-        let l_name_len = u16::from_le_bytes([data[local_off + 26], data[local_off + 27]]) as usize;
-        let l_extra_len = u16::from_le_bytes([data[local_off + 28], data[local_off + 29]]) as usize;
+        let l_name_len = u16::from_le_bytes([local[26], local[27]]) as usize;
+        let l_extra_len = u16::from_le_bytes([local[28], local[29]]) as usize;
         let data_start = local_off + 30 + l_name_len + l_extra_len;
         let comp = data
             .get(data_start..data_start + comp_size)
             .ok_or("truncated ZIP entry data")?;
-        let mut plain: Vec<u8> = Vec::new();
-        match method {
-            0 => plain.extend_from_slice(comp),
+        let plain = match method {
+            0 => std::borrow::Cow::Borrowed(comp),
             8 => {
+                let mut plain = Vec::new();
                 flate2::read::DeflateDecoder::new(comp)
-                    .take(MAX_TOTAL + 1)
+                    .take(MAX_TOTAL - total_out + 1)
                     .read_to_end(&mut plain)
                     .map_err(|e| format!("deflate failed for {name}: {e}"))?;
+                std::borrow::Cow::Owned(plain)
             }
             _ => return Err(format!("unsupported ZIP compression method {method}")),
-        }
+        };
         total_out += plain.len() as u64;
         if total_out > MAX_TOTAL {
             return Err("extension exceeds 100 MiB extracted size cap".to_string());
@@ -408,7 +412,8 @@ pub fn extract_zip(data: &[u8], dest: &std::path::Path) -> Result<usize, String>
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create directory for {name}: {e}"))?;
         }
-        std::fs::write(&out_path, &plain).map_err(|e| format!("cannot write {name}: {e}"))?;
+        std::fs::write(&out_path, plain.as_ref())
+            .map_err(|e| format!("cannot write {name}: {e}"))?;
         written += 1;
     }
     Ok(written)
@@ -461,36 +466,78 @@ pub fn fetch_crx(id: &str) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-/// Install CRX bytes for `id` into the extensions folder (replacing any
-/// previous install of the same ID). Returns (extracted file count,
-/// manifest name).
+/// Install into a private staging directory before replacing a live install.
 pub fn install_crx_bytes(bytes: &[u8], id: &str) -> Result<(usize, String), String> {
     if !valid_ext_id(id) {
         return Err("invalid extension ID (32 letters a-p)".to_string());
     }
     let off = crx_zip_offset(bytes)?;
-    let dest = extensions_dir().join(id);
-    if dest.exists() {
-        std::fs::remove_dir_all(&dest)
-            .map_err(|e| format!("cannot replace existing install: {e}"))?;
+    let root = extensions_dir();
+    let dest = root.join(id);
+    let mut staging_name = root
+        .file_name()
+        .ok_or("extensions directory must have a name")?
+        .to_os_string();
+    staging_name.push(".staging");
+    let staging = root.with_file_name(staging_name);
+    let stage = staging.join(id);
+    let backup = staging.join(format!("{id}.backup"));
+    std::fs::create_dir_all(&root).map_err(|e| format!("cannot create extensions folder: {e}"))?;
+    std::fs::create_dir_all(&staging)
+        .map_err(|e| format!("cannot create extension staging area: {e}"))?;
+    std::fs::create_dir(&stage).map_err(|e| format!("cannot stage extension: {e}"))?;
+    let result = (|| {
+        let count = extract_zip(&bytes[off..], &stage)?;
+        let manifest_text = std::fs::read_to_string(stage.join("manifest.json"))
+            .map_err(|e| format!("cannot read extension manifest: {e}"))?;
+        let manifest: serde_json::Value = serde_json::from_str(&manifest_text)
+            .map_err(|e| format!("invalid extension manifest: {e}"))?;
+        let name = manifest
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|name| !name.is_empty())
+            .ok_or("extension manifest has no name")?;
+        if backup.exists() {
+            return Err(format!(
+                "recover previous install from {} first",
+                backup.display()
+            ));
+        }
+        let replacing = dest.exists();
+        if replacing {
+            std::fs::rename(&dest, &backup)
+                .map_err(|e| format!("cannot back up extension: {e}"))?;
+        }
+        if let Err(err) = std::fs::rename(&stage, &dest) {
+            if replacing {
+                std::fs::rename(&backup, &dest).map_err(|rollback| {
+                    format!(
+                        "cannot install ({err}) or restore ({rollback}); previous files kept at {}",
+                        backup.display()
+                    )
+                })?;
+            }
+            return Err(format!("cannot install extension: {err}"));
+        }
+        if replacing {
+            if let Err(err) = std::fs::remove_dir_all(&backup) {
+                eprintln!(
+                    "failed to remove replaced extension backup {}: {err}",
+                    backup.display()
+                );
+            }
+        }
+        Ok((count, name.to_owned()))
+    })();
+    if result.is_err() {
+        if let Err(err) = std::fs::remove_dir_all(&stage) {
+            eprintln!(
+                "failed to clean extension staging directory {}: {err}",
+                stage.display()
+            );
+        }
     }
-    std::fs::create_dir_all(&dest).map_err(|e| format!("cannot create extensions folder: {e}"))?;
-    let count = extract_zip(&bytes[off..], &dest)?;
-    let manifest_path = dest.join("manifest.json");
-    if !manifest_path.is_file() {
-        let _ = std::fs::remove_dir_all(&dest);
-        return Err("downloaded package has no manifest.json".to_string());
-    }
-    let manifest_text = std::fs::read_to_string(&manifest_path).unwrap_or_default();
-    let name = serde_json::from_str::<serde_json::Value>(&manifest_text)
-        .ok()
-        .and_then(|v| {
-            v.get("name")
-                .and_then(|n| n.as_str())
-                .map(|s| s.to_string())
-        })
-        .unwrap_or_else(|| id.to_string());
-    Ok((count, name))
+    result
 }
 
 // ---------------------------------------------------------------- storage
@@ -630,14 +677,8 @@ pub fn init_extensions() -> Vec<ExtensionInfo> {
     let found = discover_extensions(&dir);
     let runtime = if cfg!(target_os = "windows") {
         "Windows: WebView2 NATIVE extensions enabled for unpacked folders in this dir"
-    } else if cfg!(target_os = "macos") {
-        "macOS: Ruzt Extension Runtime ACTIVE (injected content scripts + \
-         chrome.storage/tabs subset; background/service-worker unsupported)"
-    } else if cfg!(target_os = "linux") {
-        "Linux: Ruzt Extension Runtime ACTIVE (injected content scripts + \
-         chrome.storage/tabs subset; background/service-worker unsupported)"
     } else {
-        "unknown desktop platform — extensions not loaded"
+        "Injected content scripts and limited chrome.* APIs; background workers unsupported"
     };
     eprintln!(
         "[ruzt] extensions dir: {} ({} extension(s) found)",
@@ -645,14 +686,12 @@ pub fn init_extensions() -> Vec<ExtensionInfo> {
         found.len()
     );
     for ext in &found {
-        let css_files: usize = ext.content_scripts.iter().map(|c| c.css.len()).sum();
         eprintln!(
-            "[ruzt]   - {} ({}) v{} content_scripts={} css_files={} (css not injected yet) background={:?}",
+            "[ruzt]   - {} ({}) v{} content_scripts={} background={:?}",
             ext.dir_name,
             ext.manifest_name.as_deref().unwrap_or("unnamed"),
             ext.manifest_version.as_deref().unwrap_or("?"),
-            ext.content_scripts.len(),
-            css_files,
+            ext.script_count,
             ext.background.as_deref().unwrap_or("-")
         );
     }
@@ -661,19 +700,13 @@ pub fn init_extensions() -> Vec<ExtensionInfo> {
 }
 
 /// Apply platform extension configuration to a tab WebView builder.
-/// Windows: real WebView2 extension loading. macOS/Linux: builder
-/// unchanged here — the injected runtime is applied in `create_tab_view`.
+/// Windows: real WebView2 extension loading for unpacked folders.
 #[cfg(target_os = "windows")]
 pub fn apply_extension_config(builder: wry::WebViewBuilder) -> wry::WebViewBuilder {
     use wry::WebViewBuilderExtWindows;
     builder
         .with_browser_extensions_enabled(true)
         .with_extensions_path(extensions_dir())
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn apply_extension_config(builder: wry::WebViewBuilder) -> wry::WebViewBuilder {
-    builder
 }
 
 #[cfg(test)]
@@ -791,6 +824,8 @@ mod tests {
         assert_eq!(std::fs::read(dest.join("sub/b.txt")).unwrap(), b"world");
         let evil = stored_zip(&[("../evil.txt", b"x")]);
         assert!(extract_zip(&evil, &dest).is_err());
+        let windows_path = stored_zip(&[("C:/escape.txt", b"x")]);
+        assert!(extract_zip(&windows_path, &dest).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -814,10 +849,15 @@ mod tests {
         let dest = base.join("cjpalhdlnbpafiamejdnhcphjbkeiagm");
         assert!(dest.join("manifest.json").is_file());
         assert!(dest.join("a.js").is_file());
+        let incomplete = stored_zip(&[("manifest.json", b"not JSON")]);
+        assert!(install_crx_bytes(&incomplete, "cjpalhdlnbpafiamejdnhcphjbkeiagm").is_err());
+        assert_eq!(std::fs::read(dest.join("manifest.json")).unwrap(), manifest);
+        assert!(dest.join("a.js").is_file());
         // Bad ID rejected before touching disk.
         assert!(install_crx_bytes(&crx, "nope").is_err());
         std::env::remove_var("RUZT_EXTENSIONS_DIR");
         let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(base.with_extension("staging"));
     }
 
     #[test]

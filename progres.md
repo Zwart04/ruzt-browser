@@ -1,9 +1,7 @@
 # Progres Ruzt Browser
 
-**Terakhir diperbarui:** 2026-12-11 (WIB)
-**Cabang:** `main` · **Commit terakhir:** `6251660` (`docs: point downloads to v0.1.3`)
-**Rilis stabil terakhir:** `v0.1.5` (2026-12-11; workflow rilis **48775502437** sukses, checksum terverifikasi ulang)
-**Status pohon kerja:** perbaikan shell Linux GTK + perbaikan interaksi **sudah dibangun dan diverifikasi** (regresi Xvfb X11 penuh + Weston Wayland nested + **GNOME Wayland asli pengguna: normal, tidak crash** setelah v0.1.5, 2026-12-11; bukti di §3.4/§3.5/§5.1). Rilis stabil terakhir `v0.1.5`.
+**Terakhir diperbarui:** 2026-12-12 (WIB)
+**Rilis terakhir:** `v0.1.6`. Perbaikan di bawah belum masuk paket unduhan.
 
 > Dokumen ini adalah papan progres yang jujur. Status hanya boleh naik ke
 > **Tested** kalau ada bukti dari lingkungan yang disebutkan. Jangan merilis
@@ -21,16 +19,16 @@
 
 ## 2. Status per platform
 
-| Platform | Rilis `v0.1.3` | `main` (belum rilis) |
-|---|---|---|
-| **Windows** | Build + link CI hijau; `.exe` ada di release. Runtime GUI **belum diuji** di mesin Windows nyata. | Sama; shell `winit` tidak diubah. |
-| **macOS** | Build + link CI hijau; `.dmg` ada. Runtime GUI **belum diuji** (butuh runner/mesin macOS). | Sama; shell `winit` tidak diubah. |
-| **Linux X11** | Berjalan (diuji lewat Xvfb); sidebar, wizard, split, peek, mute, task manager, session, adblock kosmetik terpasang. | **Tested** (Xvfb, regresi interaktif penuh 2026-12-11, §5.1). Shell GTK native (`tao` + `GtkFixed`). |
-| **Linux Wayland** | **Rusak**: halaman error WebKit muncul sebagai jendela putih mengambang, menutupi sidebar/address bar dan membuat klik meleset. | Shell GTK native terverifikasi **terbatas** di Weston 14 nested (Xvfb): satu jendela komposit, tanpa jendela mengambang, sesi ter-restore, input keyboard tersampaikan. **v0.1.4 dilaporkan melebar lalu mati di GNOME asli pengguna** — akar penyebab (umpan-balik ekstensi frame + viewport fraksional) diperbaiki (§3.5). **GNOME Wayland asli pengguna terverifikasi normal setelah v0.1.5 (2026-12-11).** |
-| **Android** | APK 1,5 MB; diuji di emulator Android 15 (navigasi, render, JS, JNI). Belum di perangkat fisik. | Tidak berubah. |
-| **iOS** | Skeleton source saja; belum pernah dikompilasi. | Tidak berubah. |
+| Platform | Verifikasi revisi belum rilis |
+|---|---|
+| **Windows** | Pemeriksaan silang `cargo xwin check` x86_64 MSVC lulus pada revisi shell sebelumnya dari Debian 13 (2026-12-12). Build/link dan GUI native belum diuji. |
+| **macOS** | Cross-check lokal berhenti di dependensi C (`network-interface`: `sys/param.h` tidak tersedia untuk target Apple). Build dan GUI belum terverifikasi. |
+| **Linux X11** | **Tested**, Debian 13 x86_64, Xvfb + Openbox (2026-12-12): navigasi, riwayat, tab baru/tutup, resize, unduhan berulang, dan pemulihan sesi. |
+| **Linux Wayland** | **Tested terbatas**, Debian 13 x86_64, Weston 14.0.2 nested di Xvfb (2026-12-12): klien tanpa `DISPLAY`, navigasi, riwayat, tab baru/tutup, unduhan berulang, fullscreen dan kembali ke ukuran awal, serta pemulihan sesi. GNOME fisik belum diuji ulang. |
+| **Android** | **Tested di emulator**, Android 15/API 35 x86_64 tanpa jendela, host Debian 13 (2026-12-12): APK debug, redirect, tautan, Back/Forward, tambah/pindah tab, dan Rust JNI. Perangkat fisik belum diuji. |
+| **iOS** | Sumber shell saja; belum ada build pada perangkat atau simulator. |
 
-## 3. Perbaikan yang sedang dikerjakan (belum di-commit)
+## 3. Riwayat perbaikan desktop
 
 ### 3.1 Gejala yang dilaporkan
 1. Ada jendela putih mengambang berisi error WebKit yang menutupi sidebar dan address bar.
@@ -132,6 +130,15 @@ Perubahan dari temuan itu:
 - **Audit stabil**: settings/session korup (bukan JSON) → fallback default dan jalan normal; fuzz resize 24× acak 500×350–1400×850 → hidup, layout waras, 0 Gdk-CRITICAL; typo nama file log `ruzst.log` → `ruzt.log` diperbaiki. Test desktop 12 lulus (1 ignored jaringan) setelah race env antar-test diperbaiki dengan kunci env yang sama.
 - Rilis `v0.1.6` diterbitkan dari audit ini (tag `v0.1.6` pada `3aeb888`): workflow Release hijau semua platform (linux/windows/macos/android + publish), seluruh aset terunduh ulang dan `sha256sum -c` OK untuk kelima paket + SHA256SUMS, isi deb dan GLIBC maks `GLIBC_2.39` terverifikasi. Verifikasi GNOME asli atas `v0.1.6` oleh pengguna tetap gerbang terakhir.
 
+### 3.10 Jendela terpadu dan viewport (belum rilis)
+
+- Toolbar memuat kontrol jendela, navigasi dan alamat. Bungkus GTK tidak lagi mempunyai baris judul kedua; ukuran anak WebKit tidak menentukan ukuran minimum jendela. Sidebar, tab strip, Downloads dan Extensions memakai kontrol render yang sama.
+- Setup bisa digulir tanpa menutupi Back/Skip/Continue/Start. Animasi kepiting dipertahankan. Saran alamat memakai situs dikenal dan tab lokal; teks ketikan tidak dikirim ke mesin pencari sebelum navigasi.
+- Renderer tab latar tidak didiscard pada ambang tidur bila mesin tidak mendukung suspend. Tab yang terlihat di split dikecualikan dari eviksi.
+- Di Linux, unduhan tidak lagi mengganti halaman dengan error; mengunduh berkas yang sama dua kali menyimpan dua salinan. Sesi menyimpan alamat terbaru meski jendela dibiarkan idle.
+- Di Android, address bar mengikuti halaman aktif setelah redirect dan saat Back/Forward.
+- Belum dirilis. Hasil terbaru per platform ada di §2 dan §6; daftar bertanggal 2026-12-11 di bawah merupakan bukti historis, bukan verifikasi revisi ini.
+
 ## 4. Checklist fitur yang diminta
 
 | Fitur | Status | Bukti / catatan |
@@ -176,30 +183,17 @@ Perubahan dari temuan itu:
 
 ## 6. Gerbang verifikasi sebelum rilis berikutnya
 
-Jalankan berurutan; centang hanya jika benar-benar lulus.
+- [x] Linux, Debian 13 x86_64 (2026-12-12): build debug, `cargo fmt --all -- --check`, Clippy desktop/JNI dengan `-D warnings`, 13 tes desktop (1 torrent jaringan diabaikan), 10 tes core/engine-api, dan cek sintaks JavaScript.
+- [x] Xvfb/Openbox dan Weston nested tanpa `DISPLAY` pada klien (Debian 13, 2026-12-12): redirect, Back/Forward, tambah/tutup tab, unduh dua kali tanpa mengganti halaman, dan pulihkan sesi lalu render halaman semula. Resize X11 dan fullscreen/restore Wayland lulus; pemulihan dari gagal koneksi lulus di X11.
+- [x] APK debug dibangun dengan JNI untuk `arm64-v8a` dan `x86_64`; navigasi dan tab lulus pada emulator Android 15 x86_64 (Debian 13, 2026-12-12). ABI ARM64 belum diuji di perangkat.
+- [x] `actionlint` lulus untuk CI dan Release. Validasi ref menerima tag `vX.Y.Z` dan menolak branch serta tag prarilis.
+- [x] Tema gelap mengikuti preferensi sistem dan kepiting berubah antar-frame pada setup (Xvfb, Debian 13, 2026-12-12).
+- [ ] Resize dan interaksi ulang pada GNOME Wayland fisik, termasuk skala 125% dan 150%.
+- [ ] Build/link, GUI native, dan pemasangan paket Windows/macOS; build dan uji iOS pada simulator atau perangkat; uji APK pada perangkat Android fisik.
+- [ ] Pemutaran YouTube, render 3D Google Earth, dan soak lintas platform. Kedua situs sempat terbuka di Linux (Debian 13, 2026-12-12); itu bukan verifikasi media atau 3D.
+- [ ] CI untuk revisi final, tinjau hasil audit, verifikasi checksum dan batas GLIBC paket baru, serta penandatanganan paket.
 
-- [x] `node --check` untuk script `sidebar.html`, `topbar.html`, `welcome.html`, `error.html`. (4/4 OK)
-- [x] `cargo fmt --all -- --check` (bersih)
-- [x] `cargo clippy -p ruzt-desktop --offline -- -D warnings` (dijalankan untuk 3 paket: browser-core + engine-api + ruzt-desktop — bersih)
-- [x] `cargo test -p browser-core -p engine-api -p ruzt-desktop --offline` (8 + 1 + 9 passed, 1 ignored manual-network)
-- [x] Build Linux release dengan `RUSTFLAGS` yang tercatat di `AGENTS.md`. (lokal sukses; GLIBC maks 2.39)
-- [x] Uji Xvfb (X11), tanpa jendela di layar pengguna:
-  - [x] address bar fokus + ketik + Enter;
-  - [x] back / forward / reload;
-  - [x] new tab, close tab, pindah tab (`Ctrl+1..9`);
-  - [x] sidebar drag, icons-only, hidden, toggle kiri;
-  - [x] wizard: semua langkah, Back/Skip/Continue/Start; (make-default tidak diklik di host pengujian)
-  - [x] tema terang/gelap (chrome + halaman error); (peralihan live via portal terverifikasi)
-  - [x] split view dan peek (Shift+klik, `Esc`);
-  - [x] mute dan task manager/Discard;
-  - [x] session restore setelah restart;
-  - [~] adblock: hitungan dan kosmetik; (kosmetik aktif di Linux terkonfirmasi dari log; counter hanya naik bila ada pemblokiran jaringan — halaman uji lokal tidak memicu blokir jaringan, dan Linux memang kosmetik-only)
-  - [x] kepiting berjalan di welcome. (+ kepiting topbar selalu tampil)
-- [x] Uji Wayland headless (weston) + GNOME asli: Weston 14 nested terverifikasi (§5.1, §3.5); **GNOME Wayland asli pengguna terverifikasi normal setelah v0.1.5 (2026-12-11)**.
-- [x] Regenerasi `docs/images/desktop.png` dari aset final. (crop screenshot GTK asli 1280×800)
-- [x] Verifikasi `SHA256SUMS.txt` dan GLIBC binary Linux. (aset rilis v0.1.4 diunduh ulang: `sha256sum -c` semua OK; GLIBC maks .deb 2.39)
-- [x] CI hijau untuk commit final. (run **48768080649** untuk `ec4f247`: 9/9 job sukses termasuk clippy, build Windows/macOS/Linux, Android APK, cargo audit)
-- [~] Update README, Pages, dan dokumen ini sebelum/sesudah rilis. (progres.md + README diperbarui; Pages mengikuti repo)
+Audit lokal mengikuti pengecualian CI `RUSTSEC-2026-0293`; masih ada lima peringatan, termasuk `glib` (`RUSTSEC-2024-0429`). Runner Windows/macOS dan job emulator CI belum dijalankan untuk revisi ini.
 
 ## 7. Batasan yang diketahui (jangan dihilangkan dari dokumen)
 
@@ -242,11 +236,5 @@ Jalankan berurutan; centang hanya jika benar-benar lulus.
 
 ## 10. Langkah berikutnya (urut)
 
-1. ~~Selesaikan perubahan `main`: build Linux, perbaiki error kompilasi.~~ **Selesai** (2026-12-11).
-2. ~~Uji Xvfb lengkap (§6); perbaiki semua bug yang ditemukan.~~ **Selesai** (2026-12-11; bug split/alokasi GtkFixed, dedup key, close_tab, alamat tab, dan halaman error native diperbaiki & diverifikasi ulang).
-3. ~~Uji Wayland headless bila memungkinkan.~~ **Selesai**: Weston nested terverifikasi (§5.1) dan **GNOME Wayland asli pengguna terverifikasi normal (2026-12-11)**.
-4. ~~Tambahkan tema gelap untuk halaman error + deteksi portal freedesktop.~~ **Selesai.**
-5. ~~Regenerasi screenshot dan perbarui README/Pages.~~ **Selesai** (screenshot GTK asli; README diperbarui; Pages mengikuti repo).
-6. ~~`fmt`, `clippy -D warnings`, seluruh test.~~ **Selesai** (lokal).
-7. ~~Commit + push, tunggu CI hijau.~~ **Selesai** (`ec4f247`, CI **48768080649** hijau).
-8. Baru terbitkan rilis berikutnya; verifikasi checksum + GLIBC; pengguna memasang sendiri.
+1. Selesaikan gerbang terbuka di §6 pada build yang sama.
+2. Workflow Release hanya membuat draft dari tag versi yang sudah ada. Publikasikan setelah semua gerbang §6 lulus. Pengguna memasang sendiri.

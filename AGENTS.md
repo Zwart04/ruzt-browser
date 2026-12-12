@@ -14,11 +14,10 @@
 - Linux desktop build on this dev host needs:
   `RUSTFLAGS="-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"`
   (rustc 1.100 lld system-library lookup). CI ubuntu job sets the same.
-- Linux desktop is migrating from winit + wry X11 child views to a real
-  GTK window (tao) with all WebViews in one `GtkFixed` (`build_gtk`), so
-  X11 and Wayland share one code path. Until that migration builds and is
-  interactively verified on this host, do **not** claim Wayland support;
-  the published `v0.1.3` remains X11/Xwayland-only.
+- Linux desktop uses a native GTK window (`tao`) and `build_gtk` on both
+  X11 and Wayland. View bounds come from the `GtkLayout` allocation, not
+  the outer window or child size requests. Report only the environments
+  verified for the revision under test; see `progres.md`.
 - Android: `JAVA_HOME` must point at a JDK 17 (any location; dev-host copy
   was removed during cleanup — reinstall via Adoptium Temurin 17 tarball),
   SDK at `~/Android/Sdk` on the dev host (kept). Rebuild `.so` files before

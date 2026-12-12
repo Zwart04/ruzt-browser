@@ -135,27 +135,15 @@ arm64 + x86_64.
 
 ### 5.3 Linux — WebKitGTK
 
-Current path on `main` (verified headless 2026-12-11): WebKitGTK 4.1
-(GTK3) inside a real GTK window (`tao`), with every WebView placed in one
-`GtkFixed` through wry's `build_gtk`. This is the combination wry
-documents for **Wayland and X11**; there is no X11 plug/socket and no
-detached child window. Full Xvfb X11 interaction regression passes; a
-nested-Weston check shows a single composited window. The published
-`v0.1.3` used `winit` + `build_as_child` (X11-only) and is broken on
-GNOME Wayland — see `progres.md`. Note: `v0.1.4` regressed on a real
-GNOME Wayland host (frame-extents layout feedback + fractional-scale
-viewport inflation widened the window until the renderer died); both
-root causes are fixed in `v0.1.5` (content-area-derived layout,
-idempotent bounds application, integer scale on Wayland) and the fix was
-verified on the reporter's GNOME Wayland machine (normal, 2026-12-11) —
-see `progres.md` §3.5.
+Desktop uses WebKitGTK 4.1 in a native GTK3 window (`tao` and wry
+`build_gtk`) on X11 and Wayland. `GtkLayout` keeps renderer sizes out of
+window size negotiation; derive view bounds from the content allocation.
+The old `build_as_child` path was X11-only (`v0.1.3`). See `progres.md`
+for regression history and current verification by release and compositor.
 
 Long-term preference: WebKitGTK 6.0 (GTK4) where the distro baseline
 allows. `WebKitNetworkSession` per profile, content filters where the
-engine exposes them, crash recovery for web processes. Wayland support
-was verified on a real GNOME Wayland session (reporter's machine,
-`v0.1.5`, 2026-12-11) after nested-Weston verification; other
-compositors/drivers may still differ (see `progres.md` §3.4/§5.1/§6).
+engine exposes them, crash recovery for web processes.
 
 ### 5.4 Android — android.webkit.WebView (system WebView component)
 
@@ -192,7 +180,7 @@ user approval.
 - Shared: `browser-core` (zero-dependency policy/state logic),
   `engine-api` (capability/error model), `core-ffi` (JNI).
 - Desktop shell prototype: `wry` 0.57 with `winit` 0.30 on Windows/macOS
-  and `tao` 0.37 + GTK3 (`build_gtk` + `GtkFixed`) on Linux
+  and `tao` 0.37 + GTK3 (`build_gtk` + `GtkLayout`) on Linux
   (WebView2/WKWebView/WebKitGTK-4.1 abstraction). Hand-rolled bindings per
   OS remain an evaluation track (windows-rs, objc2-web-kit, webkit6) —
   decide with Phase-0 prototypes measuring embedding, resize/clipping,
@@ -399,10 +387,10 @@ extension churn, big-session restore, long graphics/media soak.
 
 ### 23.1 CI (mandatory for "all OS" claims)
 
-`.github/workflows/ci.yml` runs on `ubuntu-latest`, `windows-latest`,
-`macos-latest` and an Android job (JDK 17 + Android SDK/NDK + Gradle).
-Cross-compile `cargo check` from Linux is a *supplement*, never a
-substitute, for these runners. Emulator UI tests are a follow-up job.
+`.github/workflows/ci.yml` defines native Ubuntu, Windows, and macOS build
+and browser smoke checks, plus an Android 15 emulator UI check. A passing
+cross-compile supplements these checks; it is not evidence of GUI behavior.
+CI smoke tests do not replace the device and package checks in `progres.md`.
 
 ## 24. Packaging & Updates
 

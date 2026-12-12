@@ -1,42 +1,25 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-//! Ruzt desktop — Phase-1 shell.
-//!
-//! Deliberately simple, mirroring the Search.dmg reference findings
-//! (docs/REFERENCE_ANALYSIS.md): system engine only (wry = WebView2 on
-//! Windows, WKWebView on macOS, WebKitGTK 4.1 on Linux), one compact
-//! address row, content gets the rest of the window. Tabs are real
-//! multi-tab state: inactive tabs run through `browser-core`'s lifecycle
-//! and the adaptive memory manager can destroy idle background renderers
-//! (metadata survives, renderer lazily recreated on switch-back).
-//!
-//! Known MVP limitations (documented, not hidden):
-//! - wry does not expose WebView2 TrySuspendAsync, so `can_suspend=false`
-//!   everywhere here: eviction = discard, never fake "sleep".
-//! - Extensions: Windows loads unpacked WebView2 extensions from the Ruzt
-//!   extensions dir; macOS/Linux run the injected Ruzt Extension Runtime
-//!   (content scripts + chrome.storage/tabs subset, see `extensions`).
-//!   Background/service workers unsupported there. Adblocking not wired yet.
-//! - On Linux the focused WebKit view may consume Ctrl+L/Ctrl+T before
-//!   winit sees them; accelerators work when the chrome bar has focus.
+//! Ruzt desktop shell over WebView2, WKWebView or WebKitGTK.
 
+use std::cell::{Cell, RefCell};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use browser_core::*;
 #[cfg(target_os = "linux")]
 use tao::{
-    event::{ElementState, Event, WindowEvent},
+    event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    keyboard::{KeyCode, ModifiersState},
-    window::WindowBuilder,
+    window::{Icon, WindowBuilder},
 };
+#[cfg(target_os = "macos")]
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 #[cfg(not(target_os = "linux"))]
 use winit::{
     application::ApplicationHandler,
-    event::{ElementState, KeyEvent, WindowEvent},
+    event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoopProxy},
-    keyboard::{KeyCode, ModifiersState, PhysicalKey},
-    window::{WindowAttributes, WindowId},
+    window::{Icon, WindowAttributes, WindowId},
 };
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, WebView, WebViewBuilder};
@@ -50,35 +33,32 @@ mod torrent;
 
 use platform_window::PlatformWindow;
 
-const SIDEBAR_W: f64 = 252.0;
-const TOPBAR_H: f64 = 52.0;
+const SIDEBAR_W: i32 = 224;
+const TOPBAR_H: i32 = 44;
+const MIN_WINDOW: LogicalSize<i32> = LogicalSize::new(480, 320);
+const DEFAULT_WINDOW: LogicalSize<i32> = LogicalSize::new(1100, 700);
 
-/// Start page: `RUZT_START_URL` override (testing/packaging), else HOME_URL.
+fn initial_window_size(available: LogicalSize<i32>) -> LogicalSize<i32> {
+    LogicalSize::new(
+        (available.width * 9 / 10).clamp(MIN_WINDOW.width, DEFAULT_WINDOW.width),
+        (available.height * 6 / 7).clamp(MIN_WINDOW.height, DEFAULT_WINDOW.height),
+    )
+}
+
+/// Start page override for testing and packaging.
 fn home_url() -> String {
     match std::env::var("RUZT_START_URL") {
         Ok(v) if !v.trim().is_empty() => v,
-        _ => start_url_for(&load_settings().start_page.clone()),
+        _ => start_url_for(&load_settings().start_page),
     }
 }
 
 /// Window/taskbar icon from the bundled Ruzt logo.
-#[cfg(target_os = "linux")]
-fn window_icon() -> Option<tao::window::Icon> {
-    const LOGO: &[u8] = include_bytes!("../../../assets/logo-square.png");
-    let img = image::load_from_memory(LOGO).ok()?;
-    let rgba = img.to_rgba8();
-    let (w, h) = (rgba.width(), rgba.height());
-    tao::window::Icon::from_rgba(rgba.into_raw(), w, h).ok()
-}
-
-/// Window/taskbar icon from the bundled Ruzt logo.
-#[cfg(not(target_os = "linux"))]
-fn window_icon() -> Option<winit::window::Icon> {
-    const LOGO: &[u8] = include_bytes!("../../../assets/logo-square.png");
-    let img = image::load_from_memory(LOGO).ok()?;
-    let rgba = img.to_rgba8();
-    let (w, h) = (rgba.width(), rgba.height());
-    winit::window::Icon::from_rgba(rgba.into_raw(), w, h).ok()
+fn window_icon() -> Option<Icon> {
+    let img = image::load_from_memory(include_bytes!("../../../assets/icon-512.png")).ok()?;
+    let rgba = img.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    Icon::from_rgba(rgba.into_raw(), width, height).ok()
 }
 
 #[derive(Clone, Debug)]
@@ -101,6 +81,17 @@ enum UserEvent {
     ToggleSidebar,
     TogglePinActive,
     SwitchSpace(u64),
+    ToggleLayout,
+    ClosePanel,
+    ClosePeek,
+    FocusAddress,
+    ChromeReady(bool), // true for the toolbar, false for the sidebar
+    #[cfg(target_os = "linux")]
+    WindowStateChanged,
+    #[cfg(target_os = "linux")]
+    ViewportChanged,
+    #[cfg(target_os = "linux")]
+    MaintenanceTick,
     DownloadStarted {
         label: String,
         detail: String,
@@ -110,7 +101,10 @@ enum UserEvent {
         success: bool,
     },
     TorrentAdd(String),
-    WelcomeDone(String), // first-run setup finished (start-page choice)
+    WelcomeDone {
+        tab_id: u64,
+        choice: WelcomeChoice,
+    },
     TorrentProgress {
         id: u64,
         label: String,
@@ -121,35 +115,25 @@ enum UserEvent {
         msg: String,
     },
     OpenDownload(u64),
-    ResizeSidebar(f64),
-    RetryTab {
-        tab_id: u64,
-        url: String,
-    },
+    ResizeSidebar(i32),
     PageTitle {
         tab_id: u64,
         title: String,
     },
+    #[cfg(target_os = "linux")]
     LoadFailed {
         tab_id: u64,
         tls: bool,
         uri: String,
     },
     Favicon {
-        tab_id: u64,
         host: String,
         icon: Option<String>,
     },
-    FocusCheck(bool),
     CycleSearchEngine,
-    SuggestVisible(bool),
+    SuggestRows(u8),
     SuggestQuery(String),
-    SuggestResults {
-        q: String,
-        items: Vec<String>,
-    },
     CloseActiveTab,
-    Wakeup,
     WinClose,
     WinMin,
     WinMax,
@@ -160,13 +144,12 @@ enum UserEvent {
         id: String,
         result: Result<String, String>,
     },
-    ExtInstallBanner(String),
-    ResizeTabbar(f64),
+    ResizeTabbar(i32),
     TabbarResizeDone,
     DragWindow,
     ShowDownloads,
     ShowExtensions,
-    MakeDefault,
+    MakeDefault(u64),
     SwitchTabIndex(usize),
     ToggleSplit,
     PeekTab(u64),
@@ -179,6 +162,7 @@ struct TabView {
     record: TabRecord,
     view: Option<WebView>, // None == discarded/unloaded (metadata only)
     icon: Option<String>,  // favicon data URL for the tab's current host
+    shown: Cell<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -193,17 +177,17 @@ fn default_spaces() -> Vec<SpaceDef> {
         SpaceDef {
             id: 1,
             name: "Personal",
-            color: "#8fbcff",
+            color: "#71869b",
         },
         SpaceDef {
             id: 2,
             name: "Work",
-            color: "#7ee2a0",
+            color: "#668470",
         },
         SpaceDef {
             id: 3,
             name: "Study",
-            color: "#ffd479",
+            color: "#94746f",
         },
     ]
 }
@@ -224,16 +208,12 @@ fn downloads_dir() -> std::path::PathBuf {
         .filter(|v| !v.trim().is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| {
-            std::env::var("HOME").ok().map(|h| {
-                #[cfg(target_os = "windows")]
-                {
-                    std::path::PathBuf::from(h).join("Downloads").join("Ruzt")
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    std::path::PathBuf::from(h).join("Downloads").join("Ruzt")
-                }
-            })
+            let home = if cfg!(target_os = "windows") {
+                "USERPROFILE"
+            } else {
+                "HOME"
+            };
+            std::env::var_os(home).map(|path| std::path::PathBuf::from(path).join("Downloads/Ruzt"))
         })
         .unwrap_or_else(|| std::path::PathBuf::from("Downloads/Ruzt"));
     let _ = std::fs::create_dir_all(&base);
@@ -293,24 +273,38 @@ enum SidebarMode {
     Hidden,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Panel {
+    Downloads,
+    Extensions,
+    Tasks,
+}
+
+fn view_rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
+    Rect {
+        position: LogicalPosition::new(x, y).into(),
+        size: LogicalSize::new(width.max(1), height.max(1)).into(),
+    }
+}
+
 #[derive(Default)]
 struct App {
-    window: Option<PlatformWindow>,
-    chrome: Option<WebView>, // sidebar view (kept name from Phase-1 chrome)
+    sidebar: Option<WebView>,
+    sidebar_shown: Cell<bool>,
     topbar: Option<WebView>,
     settings: Settings,
-    layout_strip: bool,
     theme_dark: bool,
+    #[cfg(target_os = "linux")]
     last_theme_check: Option<Instant>,
     sidebar_mode: SidebarMode,
-    sidebar_width_override: Option<f64>,
-    sidebar_anim_width: f64,
-    sync_signature: std::cell::RefCell<String>,
+    sidebar_width: i32,
+    panel: Option<Panel>,
+    ext_status: String,
+    chrome_scripts: RefCell<(String, String)>,
     spaces: Vec<SpaceDef>,
     active_space: u64,
     downloads: Vec<DownloadItem>,
     next_download_id: u64,
-    last_relayout: Option<Instant>,
     split_tab: Option<TabId>,
     peek_view: Option<WebView>,
     peek_tab: Option<TabId>,
@@ -320,36 +314,23 @@ struct App {
     active_tab: Option<TabId>,
     next_tab_id: u64,
     next_handle: u64,
+    #[cfg(target_os = "macos")]
     modifiers: ModifiersState,
+    #[cfg(target_os = "windows")]
+    resize_direction: Option<winit::window::ResizeDirection>,
+    #[cfg(not(target_os = "linux"))]
     last_eviction_check: Option<Instant>,
     budget: Option<MemoryBudget>,
     proxy: Option<EventLoopProxy<UserEvent>>,
     extensions_list: Vec<extensions::ExtensionInfo>,
-    /// Focus the address bar on upcoming Wakeups (startup/new tab).
     focus_address_pending: bool,
-    /// Suggestions dropdown is open (topbar view grows to fit it).
-    suggest_open: bool,
-    /// Tab-strip row height (tabstrip layout only; 28..=84, persisted).
-    tabstrip_h: f64,
-    /// A resize/focus event asked for a delayed relayout (see Wakeup arm).
-    relayout_until: Option<Instant>,
-    focus_attempts: u8,
+    topbar_ready: bool,
+    sidebar_ready: bool,
+    suggest_height: i32,
     /// host -> favicon data URL (None = fetch failed; don't retry this run)
     favicon_cache: std::collections::HashMap<String, Option<String>>,
     favicon_pending: std::collections::HashSet<String>,
-}
-
-/// Move a background tab's view offscreen instead of hiding it.
-/// `set_visible(false)` destroys the GTK/GLX surface, which raced winit's
-/// X11 input-focus handling into a GLXBadWindow panic on this host.
-/// A 1x1 view far offscreen keeps the surface alive (cheap) until the
-/// memory manager discards the renderer entirely.
-fn hide_view_offscreen(window: &PlatformWindow, v: &WebView) {
-    let _ = v.set_bounds(Rect {
-        position: LogicalPosition::new(-10000.0, -10000.0).into(),
-        size: LogicalSize::new(1.0, 1.0).into(),
-    });
-    window.move_view(v, -10000, -10000);
+    window: Option<PlatformWindow>,
 }
 
 fn now_s() -> u64 {
@@ -439,13 +420,11 @@ fn normalize_with(input: &str, engine: &str) -> String {
     if t.contains("://") {
         return t.to_string();
     }
-    let single_token = !t.contains(' ') && !t.contains('.') && !t.starts_with('.') && !t.is_empty();
-    if single_token {
-        if let Some(site) = known_site(&t.to_ascii_lowercase()) {
-            return format!("https://{site}");
-        }
+    if let Some(site) = known_site(&t.to_ascii_lowercase()) {
+        return format!("https://{site}");
     }
-    let looks_like_host = !t.contains(' ') && t.contains('.') && !t.starts_with('.');
+    let looks_like_host =
+        !t.contains(char::is_whitespace) && t.contains('.') && !t.starts_with('.');
     if looks_like_host {
         format!("https://{t}")
     } else {
@@ -473,11 +452,11 @@ fn url_host(url: &str) -> Option<String> {
 }
 
 /// Fetch `https://<host>/favicon.ico` on a background thread and report
-/// back a data URL (the shell never uses third-party favicon services).
-fn spawn_favicon_fetch(proxy: EventLoopProxy<UserEvent>, tab_id: u64, host: String) {
+/// back a data URL shared by tabs from the same host.
+fn spawn_favicon_fetch(proxy: EventLoopProxy<UserEvent>, host: String) {
     std::thread::spawn(move || {
         let icon = fetch_favicon(&host);
-        let _ = proxy.send_event(UserEvent::Favicon { tab_id, host, icon });
+        let _ = proxy.send_event(UserEvent::Favicon { host, icon });
     });
 }
 
@@ -503,7 +482,7 @@ fn fetch_favicon_scheme(host: &str, scheme: &str) -> Option<String> {
     let mut buf = Vec::new();
     resp.into_body()
         .into_reader()
-        .take(65_536)
+        .take(65_537)
         .read_to_end(&mut buf)
         .ok()?;
     if buf.is_empty() || buf.len() > 65_536 {
@@ -526,67 +505,6 @@ fn fetch_favicon_scheme(host: &str, scheme: &str) -> Option<String> {
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(&buf)
     ))
-}
-
-/// Search suggestions from the active engine (best-effort; empty on failure).
-fn fetch_suggestions(engine: &str, q: &str) -> Vec<String> {
-    use std::io::Read as _;
-    let enc = urlencoding(q);
-    let url = match engine {
-        "google" => format!("https://www.google.com/complete/search?client=firefox&q={enc}"),
-        "bing" => format!("https://www.bing.com/AS/Suggestions?qry={enc}&type=AS&nn=8"),
-        _ => format!("https://duckduckgo.com/ac/?q={enc}&type=list"),
-    };
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(5)))
-        .build()
-        .new_agent();
-    let resp = match agent
-        .get(&url)
-        .header("User-Agent", "Mozilla/5.0 RuztBrowser")
-        .call()
-    {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    let mut buf = Vec::new();
-    if resp
-        .into_body()
-        .into_reader()
-        .take(65_536)
-        .read_to_end(&mut buf)
-        .is_err()
-    {
-        return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&buf);
-    // Tolerate a JSONP-ish wrapper by slicing the outermost array.
-    let start = text.find('[').unwrap_or(0);
-    let end = text.rfind(']').map(|i| i + 1).unwrap_or(text.len());
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text[start..end]) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    if let Some(arr) = v.get(1).and_then(|x| x.as_array()) {
-        for item in arr {
-            let s = item.as_str().map(|s| s.to_string()).or_else(|| {
-                // Bing variants: {"txt": "..."}, ["...", ...], or plain strings.
-                item.get("txt")
-                    .and_then(|x| x.as_str())
-                    .or_else(|| item.get(0).and_then(|x| x.as_str()))
-                    .map(|s| s.to_string())
-            });
-            if let Some(s) = s {
-                if !s.is_empty() && s != q {
-                    out.push(s);
-                }
-            }
-            if out.len() >= 7 {
-                break;
-            }
-        }
-    }
-    out
 }
 
 fn urlencoding(s: &str) -> String {
@@ -621,88 +539,21 @@ fn js_str(s: &str) -> String {
 
 const SIDEBAR_HTML: &str = include_str!("../assets/sidebar.html");
 const TOPBAR_HTML: &str = include_str!("../assets/topbar.html");
+const CHROME_JS: &str = include_str!("../assets/chrome.js");
+const CHROME_CSS: &str = include_str!("../assets/chrome.css");
 const WELCOME_HTML: &str = include_str!("../assets/welcome.html");
 const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 /// Internal sentinel URL for the first-run welcome tab (never navigated to).
 const WELCOME_SENTINEL: &str = "ruzt://welcome";
-/// Internal sentinel URL for new-tab pages (never navigated to). Explicit
-/// new tabs open this page; the startup/first tab opens the configured
-/// start page instead, like other browsers.
 const NEW_TAB_URL: &str = "ruzt://newtab";
-/// Internal sentinel URL for the extensions page (tabstrip layout).
-const EXT_URL: &str = "ruzt://extensions";
 
-fn new_tab_html(engine: &str) -> String {
-    let action = match engine {
-        "google" => "https://www.google.com/search",
-        "bing" => "https://www.bing.com/search",
-        _ => "https://duckduckgo.com/",
-    };
-    NEW_TAB_HTML.replace("__RUZT_SEARCH_ACTION__", action)
-}
-
-/// Address-bar text for a tab record URL (internal pages show empty).
+/// Internal tabs use the same empty address field as a new tab.
 fn address_display(url: &str) -> &str {
-    if url == NEW_TAB_URL || url == EXT_URL {
+    if matches!(url, NEW_TAB_URL | WELCOME_SENTINEL) {
         ""
     } else {
         url
     }
-}
-
-/// Internal extensions page (tabstrip layout; sidebar layout uses the
-/// sidebar panel instead). Lists unpacked extensions from the
-/// extensions folder, with links to the Chrome Web Store and the
-/// folder itself.
-fn extensions_page_html(list: &[extensions::ExtensionInfo]) -> String {
-    let dir = extensions::extensions_dir();
-    let mut rows = String::new();
-    if list.is_empty() {
-        rows.push_str(
-            "<p class=\"none\">No extensions installed yet. Browse the Chrome Web \
-             Store, download a CRX, unzip it, and put its folder into the \
-             extensions folder below — then reopen this page.</p>",
-        );
-    }
-    for e in list {
-        let bg = if e.background.is_some() {
-            " · background declared (not run by this runtime)"
-        } else {
-            ""
-        };
-        rows.push_str(&format!(
-            "<div class=\"row\"><div class=\"nm\">{}</div><div class=\"dt\">v{} · {} content script(s){} · {}</div></div>",
-            html_escape(e.manifest_name.as_deref().unwrap_or(&e.dir_name)),
-            html_escape(e.manifest_version.as_deref().unwrap_or("?")),
-            e.content_scripts.len(),
-            bg,
-            html_escape(&e.dir_name)
-        ));
-    }
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Extensions</title><style>\
-         html,body{{margin:0;font:14px -apple-system,system-ui,\"Segoe UI\",sans-serif;background:#f4f4f6;color:#17171a}}\
-         main{{max-width:640px;margin:40px auto;padding:0 20px}}\
-         h1{{font-size:20px;margin:0 0 4px}} .sub{{opacity:.65;font-size:12.5px;margin:0 0 20px}}\
-         .row{{background:#fff;border-radius:10px;padding:10px 14px;margin:0 0 8px;box-shadow:0 1px 4px rgba(0,0,0,.08)}}\
-         .nm{{font-weight:650}} .dt{{opacity:.65;font-size:12px;margin-top:2px}} .none{{opacity:.75;line-height:1.5}}\
-         .btns{{display:flex;gap:8px;margin:18px 0;flex-wrap:wrap}}\
-         .btn{{background:#17171a;color:#fff;border:0;border-radius:9px;padding:9px 14px;font-size:13px;cursor:pointer;text-decoration:none}}\
-         .note{{opacity:.65;font-size:12px;line-height:1.55}}\
-         code{{font-family:ui-monospace,monospace;font-size:11.5px}}\
-         @media (prefers-color-scheme:dark){{html,body{{background:#17171a;color:#ececf0}} .row{{background:rgba(255,255,255,.08);box-shadow:none}} .btn{{background:rgba(255,255,255,.12)}}}}\
-         </style></head><body><main>\
-         <h1>Extensions</h1><p class=\"sub\">Unpacked Chrome extensions from <code>{}</code></p>\
-         {rows}\
-         <div class=\"btns\"><a class=\"btn\" href=\"https://chromewebstore.google.com/category/extensions\">Chrome Web Store</a>\
-         <button class=\"btn\" onclick=\"window.ipc.postMessage('extdir')\">Open extensions folder</button></div>\
-         <div class=\"btns\"><input id=\"extid\" placeholder=\"Extension ID (32 letters from the store URL)\" spellcheck=\"false\" style=\"flex:1;min-width:200px;border-radius:9px;padding:9px 12px;font-size:13px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit\">\
-         <button class=\"btn\" onclick=\"var v=document.getElementById('extid').value.trim(); if(v) window.ipc.postMessage('extinstall:'+v);\">Install by ID</button></div>\
-         <p class=\"note\">Install by ID downloads the CRX from the Chrome Web Store update service and unpacks it into the folder above. Or download a CRX yourself, unzip it, and copy its folder there manually. New tabs pick up content scripts automatically (reload existing pages to apply). Ruzt is not Chromium: the store's own &quot;Add to Chrome&quot; install cannot run here, and background service workers are not supported by this engine. On Windows, WebView2 loads unpacked extensions natively.</p>\
-         </main></body></html>",
-        html_escape(&dir.display().to_string()),
-        rows = rows
-    )
 }
 
 /// JSON array (as JS source) of extension summaries for the sidebar panel.
@@ -711,12 +562,11 @@ fn ext_items_json(list: &[extensions::ExtensionInfo]) -> String {
         .iter()
         .map(|e| {
             format!(
-                "{{\"name\":{},\"ver\":{},\"scripts\":{},\"bg\":{},\"dir\":{}}}",
+                "{{\"name\":{},\"ver\":{},\"scripts\":{},\"bg\":{}}}",
                 js_str(e.manifest_name.as_deref().unwrap_or(&e.dir_name)),
                 js_str(e.manifest_version.as_deref().unwrap_or("?")),
-                e.content_scripts.len(),
-                e.background.is_some(),
-                js_str(&e.dir_name)
+                e.script_count,
+                e.background.is_some()
             )
         })
         .collect();
@@ -748,7 +598,7 @@ fn config_dir_path() -> std::path::PathBuf {
     std::path::PathBuf::from(".ruzt-config")
 }
 
-/// Append a line to `<config>/Ruzt/ruzst.log` so silent GUI launch
+/// Append to `ruzt.log` so silent GUI launch
 /// failures are diagnosable after the fact.
 fn startup_log(msg: &str) {
     let path = config_dir_path().join("ruzt.log");
@@ -793,6 +643,22 @@ fn default_tabstrip_h() -> f64 {
     40.0
 }
 
+fn default_controls() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "macos"
+    }
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+struct WelcomeChoice {
+    start: String,
+    layout: String,
+    icons: String,
+    controls: String,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Settings {
     start_page: String,
@@ -812,7 +678,7 @@ impl Default for Settings {
             start_page: "duckduckgo".to_string(),
             layout: "sidebar".to_string(),
             tab_icons: "site".to_string(),
-            controls: "native".to_string(),
+            controls: default_controls().to_string(),
             search_engine: default_search_engine(),
             tabstrip_h: default_tabstrip_h(),
         }
@@ -848,77 +714,36 @@ fn start_url_for(choice: &str) -> String {
     }
 }
 
-/// Does the OS currently prefer a dark appearance?
-/// Linux: freedesktop portal color-scheme, then gsettings/GTK fallback.
-/// macOS: AppleInterfaceStyle. Windows: AppsUseLightTheme registry value.
-/// Falls back to light.
+/// Linux follows the portal first, then desktop GTK settings.
+#[cfg(target_os = "linux")]
 fn system_prefers_dark() -> bool {
-    #[cfg(target_os = "linux")]
+    use gtk::prelude::*;
+    if let Some(dark) = portal_prefers_dark() {
+        return dark;
+    }
+    if let Some(schema) = gtk::gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
+        .filter(|schema| schema.has_key("color-scheme"))
     {
-        // xdg-desktop-portal is the cross-desktop source of truth (GNOME,
-        // KDE, etc.). `gsettings` only reflects GNOME and returned light
-        // on KDE even when the desktop was dark.
-        if let Some(dark) = portal_prefers_dark() {
-            return dark;
+        let settings =
+            gtk::gio::Settings::new_full(&schema, None::<&gtk::gio::SettingsBackend>, None);
+        match settings.string("color-scheme").as_str() {
+            "prefer-dark" => return true,
+            "prefer-light" => return false,
+            _ => {}
         }
-        if let Ok(out) = std::process::Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
-            .output()
+        if schema.has_key("gtk-theme")
+            && settings
+                .string("gtk-theme")
+                .to_ascii_lowercase()
+                .contains("dark")
         {
-            let v = String::from_utf8_lossy(&out.stdout).to_lowercase();
-            if v.contains("prefer-dark") {
-                return true;
-            }
-            if v.contains("prefer-light") {
-                return false;
-            }
+            return true;
         }
-        if let Ok(out) = std::process::Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
-            .output()
-        {
-            let v = String::from_utf8_lossy(&out.stdout).to_lowercase();
-            return v.contains("dark");
-        }
-        use gtk::prelude::*;
-        if let Some(settings) = gtk::Settings::default() {
-            if settings.is_gtk_application_prefer_dark_theme() {
-                return true;
-            }
-            if let Some(theme) = settings.gtk_theme_name() {
-                return theme.to_ascii_lowercase().contains("dark");
-            }
-        }
-        false
     }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("defaults")
-            .args(["read", "-g", "AppleInterfaceStyle"])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).contains("Dark"))
-            .unwrap_or(false)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                "/v",
-                "AppsUseLightTheme",
-            ])
-            .output()
-            .map(|o| {
-                let v = String::from_utf8_lossy(&o.stdout);
-                v.contains("0x0") && !v.contains("0x1")
-            })
-            .unwrap_or(false)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    {
-        false
-    }
+    gtk::Settings::default()
+        .and_then(|s| s.gtk_theme_name())
+        .is_some_and(|name| name.to_ascii_lowercase().contains("dark"))
 }
 
 fn welcome_marker_path() -> std::path::PathBuf {
@@ -933,11 +758,13 @@ fn welcome_needed() -> bool {
         && !welcome_marker_path().exists()
 }
 
+#[cfg(any(target_os = "linux", test))]
 const ERROR_HTML: &str = include_str!("../assets/error.html");
 
 /// Escape text/attribute values before inserting them into the local
 /// error page. The URL comes from the web and must never become markup or
 /// executable script inside Ruzt's privileged error page.
+#[cfg(any(target_os = "linux", test))]
 fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -956,16 +783,21 @@ fn html_escape(s: &str) -> String {
 /// Local error page shown when the engine reports a TLS/ load failure.
 /// Certificate validation is NEVER disabled; this page only explains
 /// the failure and offers an explicit user retry (or insecure HTTP).
+#[cfg(any(target_os = "linux", test))]
 fn error_html_kind(url: &str, tls: bool) -> String {
     let host = url
         .split("://")
         .nth(1)
         .map(|rest| rest.split('/').next().unwrap_or(rest))
         .unwrap_or(url);
-    let http = url
+    let http_link = url
         .strip_prefix("https://")
-        .map(|rest| format!("http://{rest}"))
-        .unwrap_or_default();
+        .map_or_else(String::new, |rest| {
+            format!(
+                "<a id=\"http\" href=\"http://{}\">Continue via HTTP (insecure)</a>",
+                html_escape(rest)
+            )
+        });
     let host_esc = html_escape(host);
     let (heading, detail) = if tls {
         (
@@ -982,37 +814,28 @@ fn error_html_kind(url: &str, tls: bool) -> String {
             ),
         )
     };
-    ERROR_HTML
-        .replace("__HEADING__", heading)
-        .replace("__DETAIL__", &detail)
-        .replace("__HOST__", &host_esc)
-        .replace("__URL_ATTR__", &html_escape(url))
-        .replace("__HTTP_ATTR__", &html_escape(&http))
-        .replace("__URL_TEXT__", &html_escape(url))
-}
-
-/// TLS/certificate failure page (certificate validation is never bypassed).
-fn error_html_for(url: &str) -> String {
-    error_html_kind(url, true)
-}
-
-/// Generic load-failure page (DNS, connection refused, server error, ...).
-fn error_html_generic(url: &str) -> String {
-    error_html_kind(url, false)
-}
-
-fn is_tls_error_title(title: &str) -> bool {
-    let t = title.trim().trim_matches('"');
-    t.contains("Unacceptable TLS certificate")
-        || t.contains("Web page not available")
-        || t.contains("Problem loading page")
-        || t.contains("can't be reached")
-        || t.contains("can’t be reached")
+    let mut html = String::with_capacity(ERROR_HTML.len() + detail.len());
+    let mut rest = ERROR_HTML;
+    let escaped_url = html_escape(url);
+    for (marker, value) in [
+        ("__HOST__", host_esc.as_str()),
+        ("__HEADING__", heading),
+        ("__DETAIL__", detail.as_str()),
+        ("__URL_ATTR__", escaped_url.as_str()),
+        ("__HTTP_LINK__", http_link.as_str()),
+        ("__URL_TEXT__", escaped_url.as_str()),
+    ] {
+        let (before, after) = rest.split_once(marker).expect("error page marker");
+        html.push_str(before);
+        html.push_str(value);
+        rest = after;
+    }
+    html.push_str(rest);
+    html
 }
 
 /// Map one chrome IPC message (sidebar or topbar) to a UserEvent.
-/// The if-chain reads better than combinator maps for protocol dispatch.
-#[allow(clippy::manual_map)]
+/// Only the dedicated chrome views may dispatch these actions.
 fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
     if body == "back" {
         Some(UserEvent::Back)
@@ -1024,6 +847,14 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::NewTab(None))
     } else if body == "toggle_sidebar" {
         Some(UserEvent::ToggleSidebar)
+    } else if body == "toggle_layout" {
+        Some(UserEvent::ToggleLayout)
+    } else if body == "close_panel" {
+        Some(UserEvent::ClosePanel)
+    } else if body == "chrome_ready" {
+        Some(UserEvent::ChromeReady(true))
+    } else if body == "chrome_ready:sidebar" {
+        Some(UserEvent::ChromeReady(false))
     } else if body == "winclose" {
         Some(UserEvent::WinClose)
     } else if body == "winmin" {
@@ -1044,7 +875,7 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::TabbarResizeDone)
     } else if let Some(h) = body
         .strip_prefix("tabbarresize:")
-        .and_then(|s| s.parse::<f64>().ok())
+        .and_then(|s| s.parse::<i32>().ok())
     {
         Some(UserEvent::ResizeTabbar(h))
     } else if body == "drag_window" {
@@ -1070,17 +901,13 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::DiscardTab(id))
     } else if body == "show_downloads" {
         Some(UserEvent::ShowDownloads)
-    } else if body == "close_active" {
-        Some(UserEvent::CloseActiveTab)
-    } else if let Some(n) = body
-        .strip_prefix("tabindex:")
-        .and_then(|s| s.parse::<usize>().ok())
-    {
-        Some(UserEvent::SwitchTabIndex(n))
     } else if let Some(q) = body.strip_prefix("suggestq:") {
         Some(UserEvent::SuggestQuery(q.to_string()))
-    } else if let Some(v) = body.strip_prefix("suggest:") {
-        Some(UserEvent::SuggestVisible(v == "1"))
+    } else if let Some(rows) = body
+        .strip_prefix("suggest:")
+        .and_then(|n| n.parse::<u8>().ok())
+    {
+        Some(UserEvent::SuggestRows(rows))
     } else if body == "cycle_engine" {
         Some(UserEvent::CycleSearchEngine)
     } else if body == "ext_menu" {
@@ -1110,368 +937,310 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::TorrentAdd(m.to_string()))
     } else if let Some(w) = body
         .strip_prefix("resize:")
-        .and_then(|s| s.parse::<f64>().ok())
+        .and_then(|s| s.parse::<i32>().ok())
     {
         Some(UserEvent::ResizeSidebar(w))
-    } else if let Some(id) = body.strip_prefix("dl:").and_then(|s| s.parse::<u64>().ok()) {
-        Some(UserEvent::OpenDownload(id))
     } else {
-        None
+        body.strip_prefix("dl:")
+            .and_then(|s| s.parse().ok())
+            .map(UserEvent::OpenDownload)
     }
 }
 
 impl App {
-    fn sidebar_target_width(&self) -> f64 {
-        if self.layout_strip {
-            return 0.0;
-        }
-        match self.sidebar_mode {
-            SidebarMode::Full => self.sidebar_width_override.unwrap_or(SIDEBAR_W),
-            SidebarMode::Icons => 64.0,
-            SidebarMode::Hidden => 0.0,
-        }
+    fn uses_tabstrip(&self) -> bool {
+        self.settings.layout == "tabstrip"
     }
 
-    fn sidebar_width(&self) -> f64 {
-        self.sidebar_anim_width
-    }
-
-    /// One animation step toward the target width. Returns true while
-    /// still animating (caller keeps the event loop waking up).
-    fn step_sidebar_animation(&mut self) -> bool {
-        let target = self.sidebar_target_width();
-        let diff = target - self.sidebar_anim_width;
-        if diff.abs() < 1.0 {
-            if self.sidebar_anim_width != target {
-                self.sidebar_anim_width = target;
-                self.layout_all();
-            }
-            return false;
-        }
-        self.sidebar_anim_width += diff * 0.35;
-        self.layout_all();
-        true
-    }
-
-    /// Search layout (screenshots on searchbrowser.app + REA strings):
-    /// sidebar on the LEFT tinted by the active space, address row across
-    /// the top of the content column, spaces as dots in the sidebar.
-    fn sidebar_bounds(&self, _w: f64, h: f64) -> Rect {
-        Rect {
-            position: LogicalPosition::new(0.0, 0.0).into(),
-            size: LogicalSize::new(self.sidebar_width(), h).into(),
-        }
-    }
-
-    fn topbar_h(&self) -> f64 {
-        let base = if self.layout_strip {
-            TOPBAR_H + self.tabstrip_h.clamp(28.0, 84.0)
+    fn regions(&self, size: LogicalSize<i32>) -> (Rect, Option<Rect>, Rect) {
+        let sidebar_width = if self.panel.is_some() {
+            self.sidebar_width
+        } else if self.uses_tabstrip() {
+            0
         } else {
-            TOPBAR_H
+            match self.sidebar_mode {
+                SidebarMode::Full => self.sidebar_width,
+                SidebarMode::Icons => 52,
+                SidebarMode::Hidden => 0,
+            }
+        }
+        .min((size.width - 300).max(0));
+        let strip_height = if self.uses_tabstrip() {
+            self.tabstrip_height()
+        } else {
+            0
         };
-        // The suggestions dropdown lives inside the topbar view, so the
-        // view grows while it is open (overlaying the page top).
-        base + if self.suggest_open { 184.0 } else { 0.0 }
+        let top = (TOPBAR_H + strip_height + self.suggest_height).min((size.height - 1).max(1));
+        (
+            view_rect(0, 0, size.width, top),
+            (sidebar_width > 0).then(|| view_rect(0, top, sidebar_width, size.height - top)),
+            view_rect(
+                sidebar_width,
+                top,
+                size.width - sidebar_width,
+                size.height - top,
+            ),
+        )
     }
 
-    fn topbar_bounds(&self, w: f64, _h: f64) -> Rect {
-        let x = self.sidebar_width();
-        Rect {
-            position: LogicalPosition::new(x, 0.0).into(),
-            size: LogicalSize::new((w - x).max(1.0), self.topbar_h()).into(),
-        }
-    }
-
-    fn main_bounds(&self, w: f64, h: f64) -> Rect {
-        let x = self.sidebar_width();
-        Rect {
-            position: LogicalPosition::new(x, self.topbar_h()).into(),
-            size: LogicalSize::new((w - x).max(1.0), (h - self.topbar_h()).max(1.0)).into(),
-        }
+    fn tabstrip_height(&self) -> i32 {
+        self.settings.tabstrip_h.clamp(28.0, 84.0).round() as i32
     }
 
     fn layout_all(&self) {
         let Some(window) = &self.window else { return };
-        // Content-area size (extents-free), falling back to the window's
-        // logical inner size before the GtkFixed has been allocated.
-        // Per-dimension minimum of the two: after a shrink the GtkFixed
-        // allocation can lag at its old requisition height while the
-        // window itself is already smaller (and vice versa on grow);
-        // the smaller value is the one the user actually sees.
-        let size = match window.content_size() {
-            Some((w, h)) => {
-                let inner = window.inner_size().to_logical::<f64>(window.scale_factor());
-                LogicalSize::new(w.min(inner.width), h.min(inner.height))
+        let size = window.content_size();
+        if size.width <= 1 || size.height <= 1 {
+            return;
+        }
+        let (header, sidebar, page) = self.regions(size);
+        if let Some(view) = &self.topbar {
+            window.set_view_bounds(view, header);
+        }
+        if let Some(view) = &self.sidebar {
+            let shown = sidebar.is_some();
+            if self.sidebar_shown.replace(shown) != shown {
+                let _ = view.set_visible(shown);
             }
-            None => window.inner_size().to_logical::<f64>(window.scale_factor()),
+            if let Some(bounds) = sidebar {
+                window.set_view_bounds(view, bounds);
+            }
+        }
+
+        let (x, y) = page.position.to_logical::<i32>(1.0).into();
+        let (width, height) = page.size.to_logical::<i32>(1.0).into();
+        let split = self.split_tab.filter(|id| {
+            Some(*id) != self.active_tab
+                && self.active_tab.is_some()
+                && self
+                    .tabs
+                    .iter()
+                    .any(|t| t.record.id == *id && t.view.is_some())
+        });
+        let left = if split.is_some() {
+            width * 55 / 100
+        } else {
+            width
         };
-        let scale = window.scale_factor();
-        // Bounds are applied only when the current allocation differs:
-        // redundant set_bounds/move calls trigger container reallocations,
-        // and on Wayland those feed frame extents back as endless growth
-        // (window widens every layout pass until the renderer dies).
-        // Steady state must be call-free. Size requests track the desired
-        // bounds (applied only on mismatch, like the bounds themselves),
-        // so container reallocations restore the same geometry; the
-        // window's small minimum size is bounded separately via the tao
-        // builder (`with_min_inner_size`). move_view runs only when the
-        // stored position actually changes: it queues a reallocation.
-        if let Some(sidebar) = &self.chrome {
-            let b = self.sidebar_bounds(size.width, size.height);
-            let p = b.position.to_logical::<i32>(scale);
-            let s = b.size.to_logical::<i32>(scale);
-            let before = window.allocation_of(sidebar);
-            if before != Some((p.x, p.y, s.width, s.height)) {
-                let _ = sidebar.set_bounds(b);
-                if before.map(|a| (a.0, a.1)) != Some((p.x, p.y)) {
-                    window.move_view(sidebar, p.x, p.y);
-                }
-                window.request_size(sidebar, s.width, s.height);
-            }
-        }
-        if let Some(topbar) = &self.topbar {
-            let b = self.topbar_bounds(size.width, size.height);
-            let p = b.position.to_logical::<i32>(scale);
-            let s = b.size.to_logical::<i32>(scale);
-            let before = window.allocation_of(topbar);
-            if before != Some((p.x, p.y, s.width, s.height)) {
-                let _ = topbar.set_bounds(b);
-                if before.map(|a| (a.0, a.1)) != Some((p.x, p.y)) {
-                    window.move_view(topbar, p.x, p.y);
-                }
-                window.request_size(topbar, s.width, s.height);
-            }
-        }
-        let cx = self.sidebar_width();
-        let cy = self.topbar_h();
-        let cw = (size.width - cx).max(1.0);
-        let ch = (size.height - cy).max(1.0);
-        let split_active = self
-            .split_tab
-            .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
-            .map(|t| t.view.is_some())
-            .unwrap_or(false)
-            && self.active_tab.is_some();
-        let left_w = if split_active { cw * 0.55 } else { cw };
-        for t in &self.tabs {
-            if let Some(v) = &t.view {
-                let rect = if Some(t.record.id) == self.active_tab {
-                    Some(Rect {
-                        position: LogicalPosition::new(cx, cy).into(),
-                        size: LogicalSize::new(left_w, ch).into(),
-                    })
-                } else if split_active && Some(t.record.id) == self.split_tab {
-                    Some(Rect {
-                        position: LogicalPosition::new(cx + left_w, cy).into(),
-                        size: LogicalSize::new((cw - left_w).max(1.0), ch).into(),
-                    })
+        for tab in &self.tabs {
+            if let Some(view) = &tab.view {
+                let bounds = if Some(tab.record.id) == self.active_tab {
+                    Some(view_rect(x, y, left, height))
+                } else if Some(tab.record.id) == split {
+                    Some(view_rect(x + left, y, width - left, height))
                 } else {
                     None
                 };
-                if let Some(rect) = rect {
-                    let p = rect.position.to_logical::<i32>(scale);
-                    let s = rect.size.to_logical::<i32>(scale);
-                    let before = window.allocation_of(v);
-                    if before != Some((p.x, p.y, s.width, s.height)) {
-                        let _ = v.set_bounds(rect);
-                        if before.map(|a| (a.0, a.1)) != Some((p.x, p.y)) {
-                            window.move_view(v, p.x, p.y);
-                        }
-                        window.request_size(v, s.width, s.height);
-                    }
+                let shown = bounds.is_some();
+                if tab.shown.replace(shown) != shown {
+                    let _ = view.set_visible(shown);
+                }
+                if let Some(bounds) = bounds {
+                    window.set_view_bounds(view, bounds);
                 }
             }
         }
-        if let Some(peek) = &self.peek_view {
-            let pw = cw * 0.62;
-            let ph = ch * 0.72;
-            let px = cx + (cw - pw) / 2.0;
-            let py = cy + (ch - ph) / 2.0;
-            let rect = Rect {
-                position: LogicalPosition::new(px, py).into(),
-                size: LogicalSize::new(pw.max(1.0), ph.max(1.0)).into(),
-            };
-            let p = rect.position.to_logical::<i32>(scale);
-            let s = rect.size.to_logical::<i32>(scale);
-            let before = window.allocation_of(peek);
-            if before != Some((p.x, p.y, s.width, s.height)) {
-                let _ = peek.set_bounds(rect);
-                if before.map(|a| (a.0, a.1)) != Some((p.x, p.y)) {
-                    window.move_view(peek, p.x, p.y);
-                }
-                window.request_size(peek, s.width, s.height);
-            }
+        if let Some(view) = &self.peek_view {
+            let w = width * 62 / 100;
+            let h = height * 72 / 100;
+            window.set_view_bounds(
+                view,
+                view_rect(x + (width - w) / 2, y + (height - h) / 2, w, h),
+            );
         }
     }
 
-    fn tab_json(&self, t: &TabView) -> String {
+    fn tab_json(&self, t: &TabView, icons: bool) -> String {
         let on = Some(t.record.id) == self.active_tab;
         format!(
-            "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{},\"muted\":{},\"state\":{},\"live\":{},\"est\":{},\"icon\":{}}}",
+            "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{},\"pinned\":{},\"muted\":{},\"state\":{},\"live\":{},\"est\":{},\"icon\":{}}}",
             t.record.id.0,
             js_str(&t.record.url),
             js_str(&t.record.title),
             on,
+            t.record.pinned,
             t.record.muted,
             js_str(&format!("{:?}", t.record.state)),
             t.view.is_some(),
             t.record.estimated_renderer_mib.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            js_str(t.icon.as_deref().unwrap_or(""))
+            js_str(if icons { t.icon.as_deref().unwrap_or("") } else { "" })
         )
     }
 
     fn sync_chrome(&self) {
-        // Throttle: skip rebuilds when nothing rendered has changed
-        // (navigation fires many times per page load).
-        {
-            let mut sig = String::new();
-            sig.push_str(&format!(
-                "{:?}|{:?}|{}|",
-                self.sidebar_mode, self.active_tab, self.active_space
-            ));
-            for t in &self.tabs {
-                sig.push_str(&format!(
-                    "{}:{}:{}:{}:{}:{}:{:?}:{};",
-                    t.record.id.0,
-                    t.record.url,
-                    t.record.title,
-                    t.record.pinned,
-                    t.record.space_id.0,
-                    t.record.muted,
-                    t.record.state,
-                    t.icon.is_some()
-                ));
-            }
-            for d in &self.downloads {
-                sig.push_str(&format!("D{}:{}:{};", d.id, d.label, d.status));
-            }
-            sig.push_str(&format!(
-                "|ext{}|strip={}|dark={}|icons={}|ctl={}|eng={}",
-                self.extensions_list.len(),
-                self.layout_strip,
-                self.theme_dark,
-                self.settings.tab_icons,
-                self.settings.controls,
-                self.settings.search_engine
-            ));
-            if *self.sync_signature.borrow() == sig {
-                return;
-            }
-            *self.sync_signature.borrow_mut() = sig;
-        }
-        // Sidebar (spaces rail, pinned/today tabs, downloads, ext badge)
-        if let Some(sidebar) = &self.chrome {
-            let spaces: Vec<String> = self
-                .spaces
-                .iter()
-                .map(|s| {
-                    format!(
-                        "{{\"id\":{},\"name\":{},\"color\":{},\"on\":{}}}",
-                        s.id,
-                        js_str(s.name),
-                        js_str(s.color),
-                        s.id == self.active_space
-                    )
-                })
-                .collect();
-            let _ = sidebar.evaluate_script(&format!("renderSpaces([{}])", spaces.join(",")));
-            let blocked = adblock::blocked_count();
-            let extinfo = if self.extensions_list.is_empty() {
-                if blocked > 0 {
-                    format!("ads blocked {blocked}")
-                } else {
-                    "no extensions".to_string()
-                }
-            } else if blocked > 0 {
-                format!(
-                    "ext {} · ads blocked {}",
-                    self.extensions_list.len(),
-                    blocked
-                )
-            } else {
-                format!("ext {}", self.extensions_list.len())
-            };
-            let _ = sidebar.evaluate_script(&format!("setExtInfo({})", js_str(&extinfo)));
-            let mode_js = if self.sidebar_mode == SidebarMode::Icons {
-                "icons"
-            } else {
-                "full"
-            };
-            let _ = sidebar.evaluate_script(&format!("setMode('{mode_js}')"));
-            let theme_js = if self.theme_dark { "dark" } else { "light" };
-            let _ = sidebar.evaluate_script(&format!("setTheme('{theme_js}')"));
-            let _ =
-                sidebar.evaluate_script(&format!("setIconStyle('{}')", self.settings.tab_icons));
-            let pinned: Vec<String> = self
-                .tabs
-                .iter()
-                .filter(|t| t.record.space_id.0 == self.active_space && t.record.pinned)
-                .map(|t| self.tab_json(t))
-                .collect();
-            let today: Vec<String> = self
-                .tabs
-                .iter()
-                .filter(|t| t.record.space_id.0 == self.active_space && !t.record.pinned)
-                .map(|t| self.tab_json(t))
-                .collect();
-            let _ = sidebar.evaluate_script(&format!(
-                "renderTabs([{}],[{}])",
-                pinned.join(","),
-                today.join(",")
-            ));
-            let dls: Vec<String> = self
-                .downloads
-                .iter()
-                .map(|d| {
-                    format!(
-                        "{{\"id\":{},\"label\":{},\"status\":{},\"detail\":{},\"kind\":{}}}",
-                        d.id,
-                        js_str(&d.label),
-                        js_str(&d.status),
-                        js_str(&d.detail),
-                        js_str(d.kind)
-                    )
-                })
-                .collect();
-            let _ = sidebar.evaluate_script(&format!("renderDownloads([{}])", dls.join(",")));
-            let tasks: Vec<String> = self.tabs.iter().map(|t| self.tab_json(t)).collect();
-            let _ = sidebar.evaluate_script(&format!("renderTask([{}])", tasks.join(",")));
-        }
-        // Topbar (address pill + download badge)
-        if let Some(topbar) = &self.topbar {
-            let _ = topbar.evaluate_script(&format!("setDlCount({})", self.downloads.len()));
-            let theme_js2 = if self.theme_dark { "dark" } else { "light" };
-            let _ = topbar.evaluate_script(&format!("setTheme('{theme_js2}')"));
-            let _ =
-                topbar.evaluate_script(&format!("setWinControls('{}')", self.settings.controls));
-            let _ = topbar.evaluate_script(&format!("setStrip({})", self.layout_strip));
-            if self.layout_strip {
-                let strip_tabs: Vec<String> = self
-                    .tabs
+        let theme = if self.theme_dark { "dark" } else { "light" };
+        let icons = self.settings.tab_icons == "site";
+        let address = self
+            .active_tab
+            .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
+            .map_or("", |t| address_display(&t.record.url));
+        let (panel, panel_data) = match self.panel {
+            Some(Panel::Downloads) => (
+                "downloads",
+                self.downloads
                     .iter()
-                    .filter(|t| t.record.space_id.0 == self.active_space)
-                    .map(|t| self.tab_json(t))
-                    .collect();
-                let _ =
-                    topbar.evaluate_script(&format!("renderTabsTop([{}])", strip_tabs.join(",")));
-                let _ = topbar.evaluate_script(&format!(
-                    "setTabstripH({})",
-                    self.tabstrip_h.clamp(28.0, 84.0) as i32
-                ));
-            }
-            let _ = topbar.evaluate_script(&format!("setExt({})", self.extensions_list.len()));
-            let _ =
-                topbar.evaluate_script(&format!("setEngine('{}')", self.settings.search_engine));
-            if let Some(active) = self
-                .active_tab
-                .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
-            {
-                let _ = topbar.evaluate_script(&format!(
-                    "setAddress({})",
-                    js_str(address_display(&active.record.url))
-                ));
+                    .map(|d| {
+                        serde_json::json!({
+                "id":d.id, "label":d.label, "detail":d.detail, "status":d.status, "kind":d.kind
+            }).to_string()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            Some(Panel::Extensions) => ("extensions", ext_items_json(&self.extensions_list)),
+            Some(Panel::Tasks) => (
+                "tasks",
+                self.tabs
+                    .iter()
+                    .map(|t| self.tab_json(t, false))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            None => ("", String::new()),
+        };
+        let controls = match self.settings.controls.as_str() {
+            "macos" => "macos",
+            "windows" => "windows",
+            _ => default_controls(),
+        };
+        let spaces = self
+            .spaces
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "id":s.id, "name":s.name, "color":s.color, "on":s.id == self.active_space
+                })
+                .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let tabstrip = self.uses_tabstrip();
+        let list = if tabstrip || self.panel.is_none() {
+            self.tabs
+                .iter()
+                .filter(|t| t.record.space_id.0 == self.active_space)
+                .map(|t| self.tab_json(t, icons))
+                .collect::<Vec<_>>()
+                .join(",")
+        } else {
+            String::new()
+        };
+        let strip = if tabstrip { list.as_str() } else { "" };
+        let sidebar_tabs = if !tabstrip && self.panel.is_none() {
+            list.as_str()
+        } else {
+            ""
+        };
+        let fullscreen = self
+            .window
+            .as_ref()
+            .is_some_and(PlatformWindow::is_fullscreen);
+        let maximized = self
+            .window
+            .as_ref()
+            .is_some_and(PlatformWindow::is_maximized);
+        let top = format!("updateToolbar('{theme}', '{controls}', {}, {}, {icons}, {}, {}, {}, {}, {fullscreen}, {maximized}, [{}])",
+            tabstrip, self.tabstrip_height(), self.downloads.len(), self.extensions_list.len(),
+            js_str(&self.settings.search_engine), js_str(address), strip);
+        let side = format!("updateSidebar('{theme}', {}, {icons}, [{spaces}], [{sidebar_tabs}], '{panel}', [{panel_data}], {})",
+            self.sidebar_mode == SidebarMode::Icons && self.panel.is_none(), js_str(&self.ext_status));
+        let mut scripts = self.chrome_scripts.borrow_mut();
+        if self.topbar_ready && scripts.0 != top {
+            if let Some(view) = &self.topbar {
+                let _ = view.evaluate_script(&top);
+                scripts.0 = top;
             }
         }
+        if self.sidebar_ready && scripts.1 != side {
+            if let Some(view) = &self.sidebar {
+                let _ = view.evaluate_script(&side);
+                scripts.1 = side;
+            }
+        }
+    }
+
+    fn focus_address(&mut self) {
+        if !self.topbar_ready {
+            self.focus_address_pending = true;
+        } else if let (Some(window), Some(view)) = (&self.window, &self.topbar) {
+            self.focus_address_pending = false;
+            window.focus_view(view);
+            let _ = view.evaluate_script("focusAddress()");
+        }
+    }
+
+    fn set_tabstrip_height(&mut self, height: i32) {
+        let next = f64::from(height.clamp(28, 84));
+        if self.settings.tabstrip_h == next {
+            return;
+        }
+        self.settings.tabstrip_h = next;
+        self.layout_all();
+        self.sync_chrome();
+    }
+
+    fn record_navigation(&mut self, tab_id: u64, url: String) {
+        // Internal HTML and failed provisional loads can report about:blank.
+        if url.is_empty() || url == "about:blank" {
+            return;
+        }
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) else {
+            return;
+        };
+        let host = url_host(&url);
+        if url_host(&tab.record.url) != host || tab.icon.is_none() {
+            tab.icon = None;
+            if let Some(host) = host {
+                if let Some(cached) = self.favicon_cache.get(&host) {
+                    tab.icon.clone_from(cached);
+                } else if self.favicon_pending.len() < 8
+                    && self.favicon_pending.insert(host.clone())
+                {
+                    if let Some(proxy) = &self.proxy {
+                        spawn_favicon_fetch(proxy.clone(), host);
+                    }
+                }
+            }
+        }
+        if tab.record.url != url {
+            tab.record.title.clone_from(&url);
+        }
+        tab.record.url = url;
+        self.sync_chrome();
+    }
+
+    fn address_suggestions(&self, query: &str) -> Vec<(String, String, &'static str)> {
+        let q = query.trim();
+        if q.is_empty() || q.len() > 2048 {
+            return Vec::new();
+        }
+        let q = q.to_lowercase();
+        let mut rows = Vec::new();
+        if let Some(site) = known_site(&q) {
+            rows.push((site.to_string(), format!("https://{site}"), "Visit"));
+        }
+        for tab in self.tabs.iter().rev().filter(|t| {
+            t.record.space_id.0 == self.active_space && Some(t.record.id) != self.active_tab
+        }) {
+            let url = &tab.record.url;
+            if !(url.starts_with("https://") || url.starts_with("http://"))
+                || rows.iter().any(|(_, found, _)| found == url)
+            {
+                continue;
+            }
+            if url.to_lowercase().contains(&q) || tab.record.title.to_lowercase().contains(&q) {
+                rows.push((tab.record.title.clone(), url.clone(), "Visit"));
+                if rows.len() == 5 {
+                    break;
+                }
+            }
+        }
+        rows
+    }
+    fn toggle_panel(&mut self, panel: Option<Panel>) {
+        self.panel = if self.panel == panel { None } else { panel };
+        self.layout_all();
+        self.sync_chrome();
     }
 
     /// Tab activation must replace the address text even when the user
@@ -1494,22 +1263,14 @@ impl App {
 
     fn create_tab_view(&mut self, idx: usize, url: &str) -> Result<(), Box<dyn std::error::Error>> {
         let window = self.window.as_ref().expect("window before views");
-        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         let proxy = self
             .proxy
             .clone()
             .expect("event loop proxy set in resumed()");
         let tab_id = self.tabs[idx].record.id.0;
         let mut builder = WebViewBuilder::new()
-            .with_bounds(self.main_bounds(size.width, size.height))
-            .with_navigation_handler(move |_u: String| {
-                // Deliberately do not sync the address bar from here: on
-                // Linux this fires for subframe navigations too (observed:
-                // Google Earth/gapi proxy iframes) and for provisional
-                // about:blank documents. The committed main-frame URI
-                // arrives via with_on_page_load_handler.
-                true
-            })
+            .with_visible(false)
+            .with_focused(false)
             .with_document_title_changed_handler({
                 let proxy = proxy.clone();
                 move |title: String| {
@@ -1568,50 +1329,47 @@ impl App {
                     let _ = proxy.send_event(UserEvent::DownloadFinished { label, success });
                 }
             });
-        // First-run welcome tab and new-tab pages are bundled pages,
-        // not network URLs.
-        if url == WELCOME_SENTINEL {
-            builder = builder.with_html(WELCOME_HTML);
-        } else if url == NEW_TAB_URL {
-            builder = builder.with_html(new_tab_html(&self.settings.search_engine));
-        } else if url == EXT_URL {
-            builder = builder.with_html(extensions_page_html(&self.extensions_list));
+        // Only the bundled welcome document receives this capability.
+        let welcome_key = if url == WELCOME_SENTINEL {
+            use base64::Engine as _;
+            let mut random = [0; 16];
+            getrandom::fill(&mut random).map_err(std::io::Error::other)?;
+            let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random) + ":";
+            builder = builder.with_html(
+                WELCOME_HTML
+                    .replace("__WELCOME_KEY__", &key)
+                    .replace("__DEFAULT_CONTROLS__", default_controls()),
+            );
+            Some(key)
         } else {
-            builder = builder.with_url(url);
-        }
-        // Universal page IPC: welcome actions (all platforms) and
-        // extension-runtime messages (macOS/Linux shim; ignored elsewhere).
-        {
-            let ipc_proxy = proxy.clone();
-            builder = builder.with_ipc_handler(move |req: wry::http::Request<String>| {
-                let body = req.body().clone();
-                if let Some(n) = body.strip_prefix("adx:") {
-                    if let Ok(count) = n.parse::<u64>() {
-                        adblock::BLOCKED_COUNT
-                            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
-                    }
-                } else if let Some(url) = body.strip_prefix("retry:") {
-                    let _ = ipc_proxy.send_event(UserEvent::RetryTab {
-                        tab_id,
-                        url: url.to_string(),
-                    });
-                } else if let Some(id) = body.strip_prefix("extinstall:") {
-                    let _ = ipc_proxy.send_event(UserEvent::ExtInstall(id.trim().to_string()));
-                } else if body == "extdir" {
-                    let _ = ipc_proxy.send_event(UserEvent::OpenExtDir);
-                } else if body == "welcome_default" {
-                    let _ = ipc_proxy.send_event(UserEvent::MakeDefault);
-                } else if let Some(choice) = body.strip_prefix("welcome:") {
-                    let _ = ipc_proxy.send_event(UserEvent::WelcomeDone(choice.to_string()));
-                } else if let Some(rest) = body.strip_prefix("ext:") {
-                    eprintln!("[ruzt] ext ipc received tab={tab_id} len={}", rest.len());
-                    let _ = ipc_proxy.send_event(UserEvent::ExtMessage {
-                        tab_id,
-                        body: rest.to_string(),
-                    });
+            builder = if url == NEW_TAB_URL {
+                builder.with_html(NEW_TAB_HTML)
+            } else {
+                builder.with_url(url)
+            };
+            None
+        };
+        let ipc_proxy = proxy.clone();
+        builder = builder.with_ipc_handler(move |req: wry::http::Request<String>| {
+            let body = req.body();
+            if let Some(action) = welcome_key.as_ref().and_then(|key| body.strip_prefix(key)) {
+                let event = if action == "default" {
+                    Some(UserEvent::MakeDefault(tab_id))
+                } else {
+                    serde_json::from_str(action)
+                        .ok()
+                        .map(|choice| UserEvent::WelcomeDone { tab_id, choice })
+                };
+                if let Some(event) = event {
+                    let _ = ipc_proxy.send_event(event);
                 }
-            });
-        }
+            } else if let Some(rest) = body.strip_prefix("ext:") {
+                let _ = ipc_proxy.send_event(UserEvent::ExtMessage {
+                    tab_id,
+                    body: rest.to_string(),
+                });
+            }
+        });
         // Ruzt Extension Runtime (injected): macOS/Linux only. Windows uses
         // native WebView2 extensions instead (apply_extension_config), so
         // injecting a chrome.* shim there would shadow the real APIs.
@@ -1632,18 +1390,15 @@ impl App {
                 builder = builder.with_initialization_script(wrapped);
             }
         }
-        let view = window.build_view(extensions::apply_extension_config(builder))?;
-        // Built-in adblock application (per-platform engine hooks).
-        #[cfg(target_os = "linux")]
-        adblock::apply_linux();
+        let page = self.regions(window.content_size()).2;
+        #[cfg(target_os = "windows")]
+        let builder = extensions::apply_extension_config(builder);
+        let view = window.build_view(builder, page)?;
+        #[cfg(target_os = "windows")]
+        connect_windows_shortcuts(&view, proxy.clone());
         #[cfg(target_os = "windows")]
         adblock::apply_windows(&view);
-        // Linux: native load-failure signals. WebKitGTK's built-in error
-        // pages do not reliably fire document-title-changed (so the
-        // PageTitle fallback below never sees them) and are unthemed
-        // white pages; intercept here and show Ruzt's own error page.
-        // Returning true marks the failure handled, suppressing the
-        // default WebKit error page.
+        // WebKitGTK reports TLS and provisional load failures separately.
         #[cfg(target_os = "linux")]
         {
             use webkit2gtk::WebViewExt as _;
@@ -1660,13 +1415,12 @@ impl App {
             });
             let fail_proxy = proxy.clone();
             raw.connect_load_failed(move |_wv, _event, uri, error| {
-                // A cancelled load was superseded by a newer navigation;
-                // never replace the page the user actually asked for.
-                if matches!(
-                    error.kind::<webkit2gtk::NetworkError>(),
-                    Some(webkit2gtk::NetworkError::Cancelled)
-                ) {
-                    return false;
+                // Downloads interrupt the provisional load without replacing
+                // the current document. Cancellations are not failures either.
+                if error.matches(webkit2gtk::NetworkError::Cancelled)
+                    || error.matches(webkit2gtk::PolicyError::FrameLoadInterruptedByPolicyChange)
+                {
+                    return true;
                 }
                 let _ = fail_proxy.send_event(UserEvent::LoadFailed {
                     tab_id,
@@ -1680,24 +1434,19 @@ impl App {
         self.next_handle += 1;
         let tab = &mut self.tabs[idx];
         tab.record.attach_renderer(handle, now_s())?;
+        tab.shown.set(false);
         tab.view = Some(view);
         Ok(())
     }
 
-    fn add_tab(
-        &mut self,
-        url: Option<String>,
-        new_tab_page: bool,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn add_tab(&mut self, url: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
         let previous = self.active_tab;
         let id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
-        let engine = self.settings.search_engine.clone();
-        let start = match url.as_deref() {
-            Some(u) => normalize_with(u, &engine),
-            None if new_tab_page => NEW_TAB_URL.to_string(),
-            None => home_url(),
-        };
+        let start = url.as_deref().map_or_else(
+            || NEW_TAB_URL.to_string(),
+            |u| normalize_with(u, &self.settings.search_engine),
+        );
         self.tabs.push(TabView {
             record: TabRecord::new_saved(
                 id,
@@ -1708,49 +1457,30 @@ impl App {
             ),
             view: None,
             icon: None,
+            shown: Cell::new(false),
         });
         let idx = self.tabs.len() - 1;
-        self.create_tab_view(idx, &start)?;
-        self.tabs[idx].record.mark_active(now_s())?;
-        self.tabs[idx].record.title = if start == NEW_TAB_URL {
-            "New Tab".to_string()
-        } else {
-            start.clone()
-        };
-        // Background the previous tab only once the new renderer exists,
-        // so a creation failure leaves the current page untouched.
-        // (Metadata stays; renderer stays alive until the memory manager
-        // reclaims it.)
-        if let Some(prev) = previous {
-            if let Some(t) = self.tabs.iter_mut().find(|t| t.record.id == prev) {
-                let _ = t.record.transition_to(TabLifecycle::Background);
-                if let Some(v) = &t.view {
-                    if let Some(window) = &self.window {
-                        hide_view_offscreen(window, v);
-                    }
-                }
-            }
+        if let Err(err) = self.create_tab_view(idx, &start) {
+            self.tabs.pop();
+            return Err(err);
         }
-        if let Some(v) = self.tabs[idx].view.as_ref() {
-            let _ = v.set_visible(true);
+        self.tabs[idx].record.mark_active(now_s())?;
+        self.tabs[idx].record.title = match start.as_str() {
+            NEW_TAB_URL => "New Tab".to_string(),
+            WELCOME_SENTINEL => "Welcome to Ruzt".to_string(),
+            _ => start.clone(),
+        };
+        if let Some(prev) = previous.and_then(|id| self.tabs.iter_mut().find(|t| t.record.id == id))
+        {
+            let _ = prev.record.transition_to(TabLifecycle::Background);
         }
         self.active_tab = Some(id);
-        // Force GtkFixed allocation for the new view now: builder bounds
-        // alone do not allocate a mid-run child on Linux, so without this
-        // the previous tab's page stays on screen.
         self.layout_all();
         self.sync_chrome();
         self.force_active_address();
         self.save_session_if_changed();
-        // New tabs focus the address bar shortly after mount, like other
-        // browsers; the delayed Wakeup lets the topbar settle first.
-        self.focus_address_pending = true;
-        self.focus_attempts = 14;
-        if let Some(proxy) = self.proxy.clone() {
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(350));
-                let _ = proxy.send_event(UserEvent::Wakeup);
-            });
+        if start == NEW_TAB_URL {
+            self.focus_address();
         }
         Ok(())
     }
@@ -1759,21 +1489,8 @@ impl App {
         if Some(id) == self.active_tab {
             return Ok(());
         }
-        if let Some(cur) = self.active_tab {
-            if let Some(t) = self.tabs.iter_mut().find(|t| t.record.id == cur) {
-                let _ = t.record.transition_to(TabLifecycle::Background);
-                if self.split_tab != Some(cur) {
-                    if let Some(v) = &t.view {
-                        if let Some(window) = &self.window {
-                            hide_view_offscreen(window, v);
-                        }
-                    }
-                }
-            }
-        }
-        let idx = match self.tabs.iter().position(|t| t.record.id == id) {
-            Some(i) => i,
-            None => return Ok(()),
+        let Some(idx) = self.tabs.iter().position(|t| t.record.id == id) else {
+            return Ok(());
         };
         if self.tabs[idx].view.is_none() {
             // Discarded/unloaded: lazy recreation from preserved metadata.
@@ -1781,8 +1498,14 @@ impl App {
             self.create_tab_view(idx, &url)?;
         }
         self.tabs[idx].record.mark_active(now_s())?;
-        if let Some(v) = self.tabs[idx].view.as_ref() {
-            let _ = v.set_visible(true);
+        if let Some(prev) = self
+            .active_tab
+            .and_then(|id| self.tabs.iter_mut().find(|t| t.record.id == id))
+        {
+            let _ = prev.record.transition_to(TabLifecycle::Background);
+        }
+        if self.split_tab == Some(id) {
+            self.split_tab = self.active_tab;
         }
         self.active_tab = Some(id);
         self.layout_all();
@@ -1802,22 +1525,24 @@ impl App {
             self.tabs.remove(pos); // drops the WebView -> renderer freed
         }
         if self.active_tab == Some(id) {
-            // Do not pre-set active_tab: switch_tab early-returns when the
-            // target is already active, which would leave the new tab's
-            // view offscreen and the window showing nothing.
-            match self.tabs.last().map(|t| t.record.id) {
-                Some(new_active) => {
-                    let _ = self.switch_tab(new_active);
-                    self.save_session_if_changed();
-                    return;
-                }
-                None => self.active_tab = None,
+            self.active_tab = None;
+            let next = self
+                .tabs
+                .iter()
+                .rfind(|t| t.record.space_id.0 == self.active_space)
+                .map(|t| t.record.id);
+            let result = if let Some(next) = next {
+                self.switch_tab(next)
+            } else {
+                self.add_tab(None)
+            };
+            if let Err(err) = result {
+                eprintln!("failed to open next tab: {err}");
             }
         }
+        self.layout_all();
         self.sync_chrome();
-        if !self.tabs.is_empty() {
-            self.save_session_if_changed();
-        }
+        self.save_session_if_changed();
     }
 
     fn active_view(&self) -> Option<&WebView> {
@@ -1831,13 +1556,12 @@ impl App {
     /// Ctrl+B / collapse button cycles Full -> Icons -> Hidden -> Full
     /// (Search's icons-only column is the middle state).
     fn toggle_sidebar(&mut self) {
-        if self.layout_strip {
-            self.layout_strip = false;
-            self.settings.layout = "sidebar".to_string();
-            save_settings(&self.settings);
-            self.sidebar_mode = SidebarMode::Full;
-            self.layout_all();
-            self.sync_chrome();
+        if self.panel.is_some() {
+            self.toggle_panel(None);
+            return;
+        }
+        if self.uses_tabstrip() {
+            self.toggle_layout();
             return;
         }
         self.sidebar_mode = match self.sidebar_mode {
@@ -1849,12 +1573,22 @@ impl App {
         self.sync_chrome();
     }
 
-    fn set_sidebar_width(&mut self, width: f64) {
-        self.sidebar_width_override = Some(width.clamp(180.0, 460.0));
-        self.sidebar_anim_width = self.sidebar_width_override.unwrap();
-        if self.sidebar_mode == SidebarMode::Hidden {
-            self.sidebar_mode = SidebarMode::Full;
+    fn toggle_layout(&mut self) {
+        self.panel = None;
+        self.sidebar_mode = SidebarMode::Full;
+        self.settings.layout = if self.uses_tabstrip() {
+            "sidebar"
+        } else {
+            "tabstrip"
         }
+        .to_string();
+        save_settings(&self.settings);
+        self.layout_all();
+        self.sync_chrome();
+    }
+
+    fn set_sidebar_width(&mut self, width: i32) {
+        self.sidebar_width = width.clamp(180, 460);
         self.layout_all();
     }
 
@@ -1863,6 +1597,8 @@ impl App {
             return Ok(());
         }
         self.active_space = space_id;
+        self.split_tab = None;
+        self.close_peek();
         // Activate the most recent tab in this space, or open a fresh one.
         let target = self
             .tabs
@@ -1872,7 +1608,7 @@ impl App {
             .map(|t| t.record.id);
         match target {
             Some(id) => self.switch_tab(id)?,
-            None => self.add_tab(None, true)?,
+            None => self.add_tab(None)?,
         }
         self.sync_chrome();
         Ok(())
@@ -1900,14 +1636,7 @@ impl App {
     }
 
     fn toggle_split(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(st) = self.split_tab.take() {
-            if let Some(t) = self.tabs.iter().find(|t| t.record.id == st) {
-                if let Some(v) = &t.view {
-                    if let Some(window) = &self.window {
-                        hide_view_offscreen(window, v);
-                    }
-                }
-            }
+        if self.split_tab.take().is_some() {
             self.layout_all();
             self.sync_chrome();
             eprintln!("[ruzt] split: off");
@@ -1916,7 +1645,7 @@ impl App {
         let Some(orig) = self.active_tab else {
             return Ok(());
         };
-        if let Err(e) = self.add_tab(None, true) {
+        if let Err(e) = self.add_tab(None) {
             eprintln!("[ruzt] split: failed to open pane: {e}");
             return Err(e);
         }
@@ -1957,9 +1686,7 @@ impl App {
             .unwrap_or_else(home_url);
         if let Some(v) = &self.peek_view {
             if url == NEW_TAB_URL {
-                let _ = v.load_html(&new_tab_html(&self.settings.search_engine));
-            } else if url == EXT_URL {
-                let _ = v.load_html(&extensions_page_html(&self.extensions_list));
+                let _ = v.load_html(NEW_TAB_HTML);
             } else {
                 v.load_url(&url)?;
             }
@@ -1969,13 +1696,17 @@ impl App {
         }
         let window = self.window.as_ref().expect("window before peek");
         let peek_builder = if url == NEW_TAB_URL {
-            WebViewBuilder::new().with_html(new_tab_html(&self.settings.search_engine))
-        } else if url == EXT_URL {
-            WebViewBuilder::new().with_html(extensions_page_html(&self.extensions_list))
+            WebViewBuilder::new().with_html(NEW_TAB_HTML)
         } else {
             WebViewBuilder::new().with_url(&url)
         };
-        let view = window.build_view(peek_builder)?;
+        #[cfg(target_os = "windows")]
+        let peek_builder = extensions::apply_extension_config(peek_builder);
+        let view = window.build_view(peek_builder, self.regions(window.content_size()).2)?;
+        #[cfg(target_os = "windows")]
+        if let Some(proxy) = &self.proxy {
+            connect_windows_shortcuts(&view, proxy.clone());
+        }
         self.peek_view = Some(view);
         self.peek_tab = Some(TabId(tab_id));
         self.layout_all();
@@ -2025,19 +1756,12 @@ impl App {
         let tabs = self
             .tabs
             .iter()
-            .map(|t| {
-                let url = if t.record.url == WELCOME_SENTINEL {
-                    start_url_for(&self.settings.start_page)
-                } else {
-                    t.record.url.clone()
-                };
-                session::SessionTab {
-                    id: t.record.id.0,
-                    url,
-                    title: t.record.title.clone(),
-                    pinned: t.record.pinned,
-                    space_id: t.record.space_id.0,
-                }
+            .map(|t| session::SessionTab {
+                id: t.record.id.0,
+                url: t.record.url.clone(),
+                title: t.record.title.clone(),
+                pinned: t.record.pinned,
+                space_id: t.record.space_id.0,
             })
             .collect();
         session::SessionData {
@@ -2079,7 +1803,11 @@ impl App {
                 id,
                 ProfileId(1),
                 SpaceId(st.space_id),
-                st.url.clone(),
+                if st.url == "ruzt://extensions" {
+                    NEW_TAB_URL.to_string()
+                } else {
+                    st.url.clone()
+                },
                 now_s(),
             );
             rec.title = st.title.clone();
@@ -2088,6 +1816,7 @@ impl App {
                 record: rec,
                 view: None,
                 icon: None,
+                shown: Cell::new(false),
             });
             if id.0 >= self.next_tab_id {
                 self.next_tab_id = id.0 + 1;
@@ -2179,7 +1908,7 @@ impl App {
                     .and_then(|v| v.as_str())
                     .unwrap_or("about:blank")
                     .to_string();
-                match self.add_tab(Some(url), false) {
+                match self.add_tab(Some(url)) {
                     Ok(()) => serde_json::json!({ "id": self.active_tab.map(|t| t.0) }).to_string(),
                     Err(e) => {
                         eprintln!("[ruzt] ext tabs.create failed: {e}");
@@ -2207,16 +1936,22 @@ impl App {
     /// honest platform fact that wry exposes no real suspension here.
     fn memory_pass(&mut self) {
         self.save_session_if_changed();
-        let budget = match &self.budget {
-            Some(b) => b.clone(),
-            None => return,
+        let Some(budget) = self.budget.as_ref() else {
+            return;
         };
         let Some(active) = self.active_tab else {
             return;
         };
         // Records-only view for planning (handles live in TabView).
         let records: Vec<TabRecord> = self.tabs.iter().map(|t| t.record.clone()).collect();
-        let plan = plan_eviction(&records, now_s(), active, &[], &budget, false);
+        let plan = plan_eviction(
+            &records,
+            now_s(),
+            active,
+            self.split_tab.as_slice(),
+            budget,
+            false,
+        );
         if plan.is_empty() {
             return;
         }
@@ -2234,122 +1969,51 @@ impl App {
             "[ruzt] memory pass: planned {:?} (budget max_bg={})",
             plan, budget.max_background_renderers
         );
+        self.sync_chrome();
     }
 }
 
-// EventLoopProxy is injected after loop creation via this field.
-struct AppWithProxy {
-    app: App,
-    proxy: Option<EventLoopProxy<UserEvent>>,
-    views_ready: bool,
-    ready_deadline: Option<Instant>,
-    ready_retries: u8,
-    relayouts: u32,
-    /// Keys currently held down, used to ignore duplicate key-press
-    /// deliveries (GTK delivers a press to both the window and the
-    /// focused web view on Linux) and X11 auto-repeat.
-    pressed_keys: std::collections::HashSet<KeyCode>,
-    /// When each accepted press started. Used with `tap_released_at` to
-    /// recognise GTK's duplicate press delivery: after a shortcut moves
-    /// focus to a new web view, the same physical press is delivered
-    /// again — after an almost-instant release. A genuine human repeat
-    /// holds the key measurably longer, so it is never suppressed.
-    press_started_at: std::collections::HashMap<KeyCode, Instant>,
-    /// Release time of the last near-instant tap (<40 ms hold) per key.
-    /// A re-press within 2500 ms of such a tap is the duplicate delivery
-    /// (focus-change replay can arrive seconds later on slow hosts).
-    /// Human repeats hold the key longer, so they never land here.
-    tap_released_at: std::collections::HashMap<KeyCode, Instant>,
-    /// Last accepted press per key. Handler execution time inflates the
-    /// apparent hold of the first delivery, so a duplicate arriving
-    /// right after the handler can look like a long hold; this short
-    /// press-to-press window catches that case.
-    last_accepted_at: std::collections::HashMap<KeyCode, Instant>,
-    /// Total key releases seen; paired with `last_accepted_counter` to
-    /// tell a stuck held-key (release lost when a shortcut moved focus)
-    /// apart from auto-repeat while a key is held.
-    key_release_counter: u64,
-    last_accepted_counter: std::collections::HashMap<KeyCode, u64>,
-    /// Set while a native key dispatch is inside `handle()` (see there).
-    native_dispatch: bool,
-    /// Ticks remaining for deferred relayout after a resize/focus event:
-    /// the GtkFixed allocation lags the window resize by a frame or two,
-    /// so layout re-runs for a few ticks until allocations settle.
-    relayout_ticks: u8,
+fn browser_shortcut(key: &str, command: bool) -> Option<UserEvent> {
+    match key {
+        "F11" => return Some(UserEvent::WinFull),
+        "Escape" => return Some(UserEvent::ClosePeek),
+        _ => {}
+    }
+    if !command {
+        return None;
+    }
+    Some(match key {
+        "l" | "L" => UserEvent::FocusAddress,
+        "t" | "T" => UserEvent::NewTab(None),
+        "w" | "W" => UserEvent::CloseActiveTab,
+        "b" | "B" => UserEvent::ToggleSidebar,
+        "r" | "R" => UserEvent::Reload,
+        "\\" => UserEvent::ToggleSplit,
+        _ => match key.as_bytes() {
+            [digit @ b'1'..=b'9'] => UserEvent::SwitchTabIndex((digit - b'1') as usize),
+            _ => return None,
+        },
+    })
 }
 
-impl AppWithProxy {
+impl App {
     fn handle(&mut self, ev: UserEvent) {
-        // The same physical shortcut can arrive twice: once from the
-        // topbar JS handler (IPC) and once from the native key path
-        // (bubble), in either order. Native dispatches are flagged by
-        // key_pressed; an IPC event within 250 ms of a native accept for
-        // the same key is the duplicate and is dropped, and every handled
-        // shortcut event stamps last_accepted_at so the other path's
-        // duplicate is likewise suppressed there.
-        let native = std::mem::replace(&mut self.native_dispatch, false);
-        let stamp = match &ev {
-            UserEvent::NewTab(_) => Some(KeyCode::KeyT),
-            UserEvent::CloseTab(_) | UserEvent::CloseActiveTab => Some(KeyCode::KeyW),
-            UserEvent::ToggleSidebar => Some(KeyCode::KeyB),
-            UserEvent::Reload => Some(KeyCode::KeyR),
-            UserEvent::ToggleSplit => Some(KeyCode::Backslash),
-            UserEvent::SwitchTabIndex(n) => [
-                KeyCode::Digit1,
-                KeyCode::Digit2,
-                KeyCode::Digit3,
-                KeyCode::Digit4,
-                KeyCode::Digit5,
-                KeyCode::Digit6,
-                KeyCode::Digit7,
-                KeyCode::Digit8,
-                KeyCode::Digit9,
-            ]
-            .get(*n)
-            .copied(),
-            _ => None,
-        };
-        if stamp.is_some() {
-            if !native {
-                let recent = stamp
-                    .and_then(|code| self.last_accepted_at.get(&code))
-                    .map(|t| t.elapsed() < std::time::Duration::from_millis(250))
-                    .unwrap_or(false);
-                if recent {
-                    return;
-                }
-            }
-            if let Some(code) = stamp {
-                self.last_accepted_at.insert(code, Instant::now());
-            }
-        }
-        let arm_relayout = matches!(
-            ev,
-            UserEvent::NewTab(_)
-                | UserEvent::SwitchTab(_)
-                | UserEvent::CloseTab(_)
-                | UserEvent::CloseActiveTab
-                | UserEvent::ToggleSplit
-                | UserEvent::PeekTab(_)
-                | UserEvent::SwitchTabIndex(_)
-                | UserEvent::SwitchSpace(_)
-                | UserEvent::DiscardTab(_)
-        );
-        let app = &mut self.app;
+        let app = self;
         match ev {
             UserEvent::Navigate(u) => {
                 if let Some(v) = app.active_view() {
                     let _ = v.load_url(&normalize_with(&u, &app.settings.search_engine));
+                    let _ = v.focus();
                 }
             }
             UserEvent::Back => {
                 if let Some(v) = app.active_view() {
-                    let _ = v.evaluate_script("history.back()");
+                    let _ = v.go_back();
                 }
             }
             UserEvent::Forward => {
                 if let Some(v) = app.active_view() {
-                    let _ = v.evaluate_script("history.forward()");
+                    let _ = v.go_forward();
                 }
             }
             UserEvent::Reload => {
@@ -2358,146 +2022,63 @@ impl AppWithProxy {
                 }
             }
             UserEvent::NewTab(url) => {
-                let new_tab_page = url.is_none();
-                let _ = app.add_tab(url, new_tab_page);
+                if let Err(err) = app.add_tab(url) {
+                    eprintln!("failed to open tab: {err}");
+                }
             }
             UserEvent::SwitchTab(id) => {
                 let _ = app.switch_tab(TabId(id));
             }
             UserEvent::CloseTab(id) => app.close_tab(TabId(id)),
-            UserEvent::NavigateMain { tab_id, url } => {
-                // Ignore provisional blank reports (WebKitGTK emits an
-                // intermediate about:blank during redirected loads); they
-                // must never overwrite the real address or saved session.
-                // Updates are scoped to the reporting tab, not whichever
-                // tab happens to be active.
-                if !url.is_empty() && url != "about:blank" {
-                    if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
-                        t.record.url = url.clone();
-                        if t.record.title.is_empty() || t.record.title.starts_with("http") {
-                            t.record.title = url.clone();
-                        }
-                    }
-                }
-                if !url.is_empty() && url != "about:blank" {
-                    if let Some(host) = url_host(&url) {
-                        match app.favicon_cache.get(&host).cloned() {
-                            Some(cached) => {
-                                if let Some(t) =
-                                    app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id)
-                                {
-                                    t.icon = cached;
-                                }
-                            }
-                            None => {
-                                if !app.favicon_pending.contains(&host) {
-                                    app.favicon_pending.insert(host.clone());
-                                    if let Some(proxy) = app.proxy.clone() {
-                                        spawn_favicon_fetch(proxy, tab_id, host);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                app.sync_chrome();
-            }
-            UserEvent::WelcomeDone(payload) => {
-                // Payload is wizard JSON {"start":..,"layout":..,"icons":..,"controls":..}
-                // (legacy plain start-page keys still accepted).
-                let parsed: Option<serde_json::Value> = serde_json::from_str(&payload).ok();
-                let get = |k: &str| {
-                    parsed
-                        .as_ref()
-                        .and_then(|v| v.get(k))
-                        .and_then(|x| x.as_str())
-                        .map(|x| x.to_string())
+            UserEvent::NavigateMain { tab_id, url } => app.record_navigation(tab_id, url),
+            UserEvent::WelcomeDone { tab_id, choice } => {
+                let Some(tab) = app
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.record.id.0 == tab_id && t.record.url == WELCOME_SENTINEL)
+                else {
+                    return;
                 };
-                let start_key = get("start").unwrap_or_else(|| payload.clone());
-                let layout = get("layout").unwrap_or_else(|| "sidebar".to_string());
-                let icons = get("icons").unwrap_or_else(|| "letters".to_string());
-                let controls = get("controls").unwrap_or_else(|| "native".to_string());
-                let engine = app.settings.search_engine.clone();
-                app.settings = Settings {
-                    start_page: start_key.clone(),
-                    layout: layout.clone(),
-                    tab_icons: icons,
-                    controls,
-                    search_engine: engine,
-                    tabstrip_h: app.tabstrip_h,
-                };
-                app.layout_strip = layout == "tabstrip";
+                if !matches!(choice.start.as_str(), "duckduckgo" | "google" | "bing")
+                    || !matches!(choice.layout.as_str(), "sidebar" | "tabstrip")
+                    || !matches!(choice.icons.as_str(), "site" | "letters")
+                    || !matches!(choice.controls.as_str(), "macos" | "windows")
+                {
+                    return;
+                }
+                app.settings.start_page = choice.start;
+                app.settings
+                    .search_engine
+                    .clone_from(&app.settings.start_page);
+                app.settings.layout = choice.layout;
+                app.settings.tab_icons = choice.icons;
+                app.settings.controls = choice.controls;
                 save_settings(&app.settings);
                 let marker = welcome_marker_path();
-                if let Some(parent) = marker.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                if let Err(err) = std::fs::write(&marker, &app.settings.start_page) {
+                    eprintln!("failed to save setup completion: {err}");
                 }
-                let start_url = match std::env::var("RUZT_START_URL") {
-                    Ok(v) if !v.trim().is_empty() => v,
-                    _ => start_url_for(&app.settings.start_page),
-                };
-                let _ = std::fs::write(&marker, format!("{start_key}\n{start_url}\n"));
-                eprintln!(
-                    "[ruzt] welcome done: start={start_url} layout={layout} marker={}",
-                    marker.display()
-                );
-                if let Some(id) = app.active_tab {
-                    if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id == id) {
-                        t.record.url = start_url.to_string();
-                        t.record.title = start_url.to_string();
-                        t.record.transition_to(TabLifecycle::Loading).ok();
-                        if let Some(v) = &t.view {
-                            let _ = v.load_url(&start_url);
-                        }
-                    }
+                let url = start_url_for(&app.settings.start_page);
+                tab.record.title.clone_from(&url);
+                tab.record.url = url;
+                if let Some(view) = &tab.view {
+                    let _ = view.load_url(&tab.record.url);
                 }
+                app.save_session_if_changed();
                 app.layout_all();
                 app.sync_chrome();
             }
             UserEvent::ResizeSidebar(w) => app.set_sidebar_width(w),
-            UserEvent::RetryTab { tab_id, url } => {
-                if app.active_tab != Some(TabId(tab_id)) {
-                    let _ = app.switch_tab(TabId(tab_id));
-                }
-                if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
-                    t.record.url = url.clone();
-                    if let Some(v) = &t.view {
-                        let _ = v.load_url(&url);
-                    }
-                }
-                app.sync_chrome();
-            }
             UserEvent::PageTitle { tab_id, title } => {
-                let title = title.trim().trim_matches('"').to_string();
-                if title.is_empty() {
-                    // nothing to do
-                } else if is_tls_error_title(&title) {
-                    eprintln!("[ruzt] TLS/load error page detected (tab {tab_id}): {title}");
-                    if let Some(t) = app.tabs.iter().find(|t| t.record.id.0 == tab_id) {
-                        let url = t.record.url.clone();
-                        if let Some(v) = &t.view {
-                            let _ = v.load_html(&error_html_for(&url));
-                        }
+                let title = title.trim();
+                if !title.is_empty() {
+                    if let Some(tab) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
+                        tab.record.title = title.to_string();
+                        app.sync_chrome();
                     }
-                } else if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
-                    t.record.title = title;
-                    // Title changes accompany SPA route changes, which
-                    // produce no load events; re-sync the committed URL.
-                    // Skip for our own error pages: their URI is still
-                    // about:blank/previous-document here, and LoadFailed
-                    // already recorded the attempted address.
-                    if !t.record.title.contains("connection error") {
-                        if let Some(v) = &t.view {
-                            if let Ok(cur) = v.url() {
-                                if !cur.is_empty() && cur != "about:blank" {
-                                    t.record.url = cur;
-                                }
-                            }
-                        }
-                    }
-                    app.sync_chrome();
                 }
             }
+            #[cfg(target_os = "linux")]
             UserEvent::LoadFailed { tab_id, tls, uri } => {
                 if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
                     let url = if uri.is_empty() {
@@ -2505,54 +2086,50 @@ impl AppWithProxy {
                     } else {
                         uri.clone()
                     };
-                    // Skip if this tab already shows our error page for the
-                    // same address (a TLS failure may report through more
-                    // than one signal on some WebKit versions).
-                    let already =
-                        t.record.url == url && t.record.title.contains("connection error");
-                    if !already {
-                        // Failed loads never reach on_page_load, so record
-                        // the attempted address here (address bar + session).
-                        t.record.url = url.clone();
-                        if let Some(v) = &t.view {
-                            let html = if tls {
-                                error_html_for(&url)
-                            } else {
-                                error_html_generic(&url)
-                            };
-                            let _ = v.load_html(&html);
+                    if !(url.starts_with("https://") || url.starts_with("http://")) {
+                        return;
+                    }
+                    if t.record.url != url || !t.record.title.ends_with(" — connection error") {
+                        t.record.title = format!(
+                            "{} — connection error",
+                            url_host(&url).as_deref().unwrap_or("Page")
+                        );
+                        if url_host(&t.record.url) != url_host(&url) {
+                            t.icon = None;
                         }
-                        eprintln!("[ruzt] load failed tab={tab_id} tls={tls} url={url}");
+                        t.record.url = url;
+                        if let Some(v) = &t.view {
+                            let _ = v.load_html(&error_html_kind(&t.record.url, tls));
+                        }
+                        app.sync_chrome();
                     }
                 }
             }
             UserEvent::ExtMessage { tab_id, body } => {
                 app.handle_ext_message(tab_id, &body);
             }
-            UserEvent::Favicon { tab_id, host, icon } => {
+            UserEvent::Favicon { host, icon } => {
                 app.favicon_pending.remove(&host);
-                app.favicon_cache.insert(host.clone(), icon.clone());
-                if let Some(t) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
-                    if url_host(&t.record.url).as_deref() == Some(host.as_str()) {
-                        t.icon = icon;
+                if app.favicon_cache.len() >= 128 {
+                    app.favicon_cache.clear();
+                }
+                for tab in &mut app.tabs {
+                    if url_host(&tab.record.url).as_deref() == Some(host.as_str()) {
+                        tab.icon.clone_from(&icon);
                     }
                 }
+                app.favicon_cache.insert(host, icon);
                 app.sync_chrome();
             }
-            UserEvent::SuggestQuery(q) => {
-                let engine = app.settings.search_engine.clone();
-                if let Some(proxy) = app.proxy.clone() {
-                    std::thread::spawn(move || {
-                        let items = fetch_suggestions(&engine, &q);
-                        let _ = proxy.send_event(UserEvent::SuggestResults { q, items });
-                    });
-                }
-            }
-            UserEvent::SuggestResults { q, items } => {
-                if let Some(topbar) = &app.topbar {
-                    let list = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
-                    let _ =
-                        topbar.evaluate_script(&format!("renderSuggest({}, {})", js_str(&q), list));
+            UserEvent::SuggestQuery(query) => {
+                if let (Some(topbar), Some((token, q))) = (&app.topbar, query.split_once(':')) {
+                    let Ok(token) = token.parse::<u64>() else {
+                        return;
+                    };
+                    let rows = app.address_suggestions(q);
+                    if let Ok(json) = serde_json::to_string(&rows) {
+                        let _ = topbar.evaluate_script(&format!("renderSuggest({token}, {json})"));
+                    }
                 }
             }
             UserEvent::CycleSearchEngine => {
@@ -2563,71 +2140,43 @@ impl AppWithProxy {
                 };
                 app.settings.search_engine = next.to_string();
                 save_settings(&app.settings);
-                if let Some(topbar) = &app.topbar {
-                    let _ = topbar.evaluate_script(&format!("setEngine('{next}')"));
-                }
+                app.sync_chrome();
             }
             UserEvent::CloseActiveTab => {
                 if let Some(id) = app.active_tab {
                     app.close_tab(id);
                 }
             }
-            UserEvent::SuggestVisible(open) => {
-                if app.suggest_open != open {
-                    app.suggest_open = open;
+            UserEvent::SuggestRows(rows) => {
+                let height = if rows == 0 {
+                    0
+                } else {
+                    (4 + 28 * i32::from(rows)).min(96)
+                };
+                if app.suggest_height != height {
+                    app.suggest_height = height;
                     app.layout_all();
                 }
             }
-            UserEvent::FocusCheck(focused) => {
-                if focused {
-                    app.focus_address_pending = false;
-                    app.focus_attempts = 0;
+            UserEvent::ChromeReady(toolbar) => {
+                if toolbar {
+                    app.topbar_ready = true;
+                } else {
+                    app.sidebar_ready = true;
+                }
+                app.sync_chrome();
+                if toolbar && app.focus_address_pending {
+                    app.focus_address();
                 }
             }
-            UserEvent::Wakeup => {
-                if app.relayout_until.is_some_and(|t| Instant::now() < t) {
-                    app.layout_all();
-                }
-                if app.focus_address_pending {
-                    if app.focus_attempts == 0 {
-                        app.focus_address_pending = false;
-                    } else {
-                        app.focus_attempts -= 1;
-                        let first_try = app.focus_attempts == 13;
-                        if let (Some(topbar), Some(proxy)) = (&app.topbar, app.proxy.clone()) {
-                            // GTK-level grab first: DOM focus alone does
-                            // not move keyboard focus to the topbar view.
-                            // First attempt forces selection (fresh tab:
-                            // previous text must not carry over); later
-                            // retries must not reselect while typing.
-                            // The callback reports real DOM focus so we
-                            // can stop retrying as soon as it lands
-                            // instead of burning a fixed attempt budget
-                            // before the topbar document has loaded.
-                            if let Some(w) = &app.window {
-                                w.focus_view(topbar);
-                            }
-                            let _ = topbar.focus();
-                            let script = if first_try {
-                                "focusAddressForce()"
-                            } else {
-                                "focusAddress()"
-                            };
-                            let _ = topbar.evaluate_script_with_callback(script, move |res| {
-                                let _ =
-                                    proxy.send_event(UserEvent::FocusCheck(res.trim() == "true"));
-                            });
-                        }
-                        if let Some(proxy) = app.proxy.clone() {
-                            std::thread::spawn(move || {
-                                std::thread::sleep(std::time::Duration::from_millis(300));
-                                let _ = proxy.send_event(UserEvent::Wakeup);
-                            });
-                        }
-                    }
-                }
-            }
-            UserEvent::WinClose => std::process::exit(0),
+            UserEvent::FocusAddress => app.focus_address(),
+            #[cfg(target_os = "linux")]
+            UserEvent::ViewportChanged => app.viewport_changed(),
+            #[cfg(target_os = "linux")]
+            UserEvent::WindowStateChanged => app.sync_chrome(),
+            #[cfg(target_os = "linux")]
+            UserEvent::MaintenanceTick => app.tick(),
+            UserEvent::WinClose => unreachable!("handled by the event loop"),
             UserEvent::WinMin => {
                 if let Some(w) = &app.window {
                     w.set_minimized(true);
@@ -2659,28 +2208,16 @@ impl AppWithProxy {
                     Err(e) => eprintln!("[ruzt] open extensions folder failed: {e}"),
                 }
             }
-            UserEvent::ResizeTabbar(h) => {
-                app.tabstrip_h = h.clamp(28.0, 84.0);
-                app.layout_all();
-            }
-            UserEvent::TabbarResizeDone => {
-                app.settings.tabstrip_h = app.tabstrip_h;
-                save_settings(&app.settings);
-            }
+            UserEvent::ResizeTabbar(h) => app.set_tabstrip_height(h),
+            UserEvent::TabbarResizeDone => save_settings(&app.settings),
             UserEvent::ExtInstall(id) => {
                 if !extensions::valid_ext_id(&id) {
-                    if let Some(proxy) = app.proxy.clone() {
-                        std::thread::spawn(move || {
-                            let _ = proxy.send_event(UserEvent::ExtInstallDone {
-                                id,
-                                result: Err(
-                                    "invalid extension ID (32 letters a-p, from the store URL)"
-                                        .to_string(),
-                                ),
-                            });
-                        });
-                    }
+                    app.ext_status =
+                        "Use the 32-letter extension ID from the store URL.".to_string();
+                    app.sync_chrome();
                 } else if let Some(proxy) = app.proxy.clone() {
+                    app.ext_status = "Installing extension…".to_string();
+                    app.sync_chrome();
                     std::thread::spawn(move || {
                         let result = extensions::fetch_crx(&id)
                             .and_then(|bytes| extensions::install_crx_bytes(&bytes, &id))
@@ -2690,64 +2227,30 @@ impl AppWithProxy {
                 }
             }
             UserEvent::ExtInstallDone { id, result } => {
-                app.extensions_list =
-                    extensions::discover_extensions(&extensions::extensions_dir());
-                let msg = match &result {
-                    Ok(name) => format!(
-                        "Installed {name} ({id}). New tabs pick it up — reload existing pages to apply."
-                    ),
-                    Err(e) => format!("Install failed: {e}"),
-                };
-                eprintln!("[ruzt] ext install {id}: {msg}");
-                if app.layout_strip {
-                    let is_ext_page = app
-                        .active_tab
-                        .and_then(|aid| app.tabs.iter().find(|t| t.record.id == aid))
-                        .map(|t| t.record.url == EXT_URL)
-                        .unwrap_or(false);
-                    if is_ext_page {
-                        if let Some(v) = app.active_view() {
-                            let _ = v.load_html(&extensions_page_html(&app.extensions_list));
-                        }
-                        if let Some(proxy) = app.proxy.clone() {
-                            std::thread::spawn(move || {
-                                std::thread::sleep(std::time::Duration::from_millis(900));
-                                let _ = proxy.send_event(UserEvent::ExtInstallBanner(msg));
-                            });
-                        }
+                app.ext_status = match result {
+                    Ok(name) => {
+                        app.extensions_list =
+                            extensions::discover_extensions(&extensions::extensions_dir());
+                        format!("Installed {name} ({id}). Open a new tab to use it.")
                     }
-                } else if let Some(sidebar) = &app.chrome {
-                    let _ = sidebar.evaluate_script(&format!(
-                        "refreshExtPanel([{}]); setExtStatus({})",
-                        ext_items_json(&app.extensions_list),
-                        js_str(&msg)
-                    ));
-                }
+                    Err(err) => format!("Install failed: {err}"),
+                };
                 app.sync_chrome();
             }
-            UserEvent::ExtInstallBanner(msg) => {
-                let is_ext_page = app
-                    .active_tab
-                    .and_then(|aid| app.tabs.iter().find(|t| t.record.id == aid))
-                    .map(|t| t.record.url == EXT_URL)
-                    .unwrap_or(false);
-                if is_ext_page {
-                    if let Some(v) = app.active_view() {
-                        let html = html_escape(&msg).replace('\\', "\\\\").replace('\'', "\\'");
-                        let _ = v.evaluate_script(&format!(
-                            "(function(){{var t=0;var iv=setInterval(function(){{var m=document.querySelector('main');if(m){{clearInterval(iv);m.insertAdjacentHTML('afterbegin','<p class=\"note\" id=\"extstatus\">{html}</p>');}}}},100);setTimeout(function(){{clearInterval(iv);}},3000);}})();"
-                        ));
-                    }
-                }
-            }
-            UserEvent::DragWindow =>
-            {
-                #[cfg(not(target_os = "macos"))]
+            UserEvent::DragWindow => {
                 if let Some(w) = &app.window {
                     w.drag_window();
                 }
             }
-            UserEvent::MakeDefault => {
+            UserEvent::MakeDefault(tab_id) => {
+                let Some(view) = app
+                    .tabs
+                    .iter()
+                    .find(|t| t.record.id.0 == tab_id && t.record.url == WELCOME_SENTINEL)
+                    .and_then(|t| t.view.as_ref())
+                else {
+                    return;
+                };
                 #[cfg(target_os = "linux")]
                 let ok = std::process::Command::new("xdg-settings")
                     .args(["set-default-web-browser", "ruzt-browser.desktop"])
@@ -2759,12 +2262,7 @@ impl AppWithProxy {
                     startup_log("make-default: use system Settings (not automatable here)");
                     false
                 };
-                if let Some(v) = app.active_view() {
-                    let _ = v.evaluate_script(&format!(
-                        "if(typeof setDefaultResult==='function') setDefaultResult({})",
-                        ok
-                    ));
-                }
+                let _ = view.evaluate_script(&format!("setDefaultResult({ok})"));
             }
             UserEvent::SwitchTabIndex(n) => {
                 let target = app
@@ -2785,54 +2283,22 @@ impl AppWithProxy {
             }
             UserEvent::ToggleMute(id) => app.toggle_mute(id),
             UserEvent::DiscardTab(id) => app.discard_tab(id),
-            UserEvent::TaskToggle => {
-                *app.sync_signature.borrow_mut() = String::new();
-                app.sync_chrome();
-            }
-            UserEvent::ShowDownloads => {
-                if app.sidebar_mode != SidebarMode::Full {
-                    app.sidebar_mode = SidebarMode::Full;
-                }
-                if let Some(sidebar) = &app.chrome {
-                    let _ = sidebar.evaluate_script(
-                        "var d=document.getElementById('dl'); if(d){d.style.display=''; d.scrollIntoView({block:'nearest'});}",
-                    );
-                }
-                app.sync_chrome();
-            }
+            UserEvent::TaskToggle => app.toggle_panel(Some(Panel::Tasks)),
+            UserEvent::ShowDownloads => app.toggle_panel(Some(Panel::Downloads)),
             UserEvent::ShowExtensions => {
-                if app.sidebar_mode == SidebarMode::Hidden {
-                    app.sidebar_mode = SidebarMode::Full;
+                if app.panel != Some(Panel::Extensions) {
+                    app.extensions_list =
+                        extensions::discover_extensions(&extensions::extensions_dir());
                 }
-                // Re-discover so unpacked extensions dropped into the
-                // folder appear (and inject into new tabs) without a
-                // restart.
-                app.extensions_list =
-                    extensions::discover_extensions(&extensions::extensions_dir());
-                if app.layout_strip {
-                    // No sidebar to host the panel: use the internal
-                    // extensions page tab (focused if already open).
-                    match app
-                        .tabs
-                        .iter()
-                        .find(|t| t.record.url == EXT_URL)
-                        .map(|t| t.record.id)
-                    {
-                        Some(id) => {
-                            let _ = app.switch_tab(id);
-                        }
-                        None => {
-                            let _ = app.add_tab(Some(EXT_URL.to_string()), false);
-                        }
-                    }
-                } else if let Some(sidebar) = &app.chrome {
-                    let _ = sidebar.evaluate_script(&format!(
-                        "renderExtPanel([{}])",
-                        ext_items_json(&app.extensions_list)
-                    ));
-                }
-                app.sync_chrome();
+                app.toggle_panel(Some(Panel::Extensions));
             }
+            UserEvent::ClosePanel => app.toggle_panel(None),
+            UserEvent::ClosePeek => {
+                if app.peek_view.is_some() {
+                    app.close_peek();
+                }
+            }
+            UserEvent::ToggleLayout => app.toggle_layout(),
             UserEvent::ToggleSidebar => app.toggle_sidebar(),
             UserEvent::TogglePinActive => {
                 if let Some(id) = app.active_tab {
@@ -2850,14 +2316,11 @@ impl AppWithProxy {
                 app.next_download_id += 1;
                 app.upsert_download(DownloadItem {
                     id,
-                    label: label.clone(),
+                    label,
                     status: "downloading".to_string(),
                     detail,
                     kind: "http",
                 });
-                // Remember the id->label pairing via detail reuse: finished
-                // events carry the label, matched in DownloadFinished below.
-                let _ = id;
             }
             UserEvent::DownloadFinished { label, success } => {
                 if let Some(item) = app
@@ -2871,13 +2334,6 @@ impl AppWithProxy {
                     } else {
                         "failed".to_string()
                     };
-                    let detail = item.detail.clone();
-                    if success {
-                        item.label = std::path::Path::new(&detail)
-                            .file_name()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| label.clone());
-                    }
                 }
                 app.sync_chrome();
             }
@@ -2885,8 +2341,8 @@ impl AppWithProxy {
                 let magnet = magnet.trim().to_string();
                 if magnet.starts_with("magnet:") {
                     app.ensure_torrent_service();
-                    app.next_download_id += 1;
                     let id = app.next_download_id;
+                    app.next_download_id += 1;
                     app.upsert_download(DownloadItem {
                         id,
                         label: "Torrent".to_string(),
@@ -2930,470 +2386,372 @@ impl AppWithProxy {
                 }
             }
         }
-        if arm_relayout {
-            self.app.relayout_until = Some(Instant::now() + std::time::Duration::from_millis(700));
-            self.relayout_ticks = 3;
-            if let Some(proxy) = self.proxy.clone() {
-                for ms in [120u64, 300, 600] {
-                    let p = proxy.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(ms));
-                        let _ = p.send_event(UserEvent::Wakeup);
-                    });
-                }
-            }
-        }
     }
 }
 
-impl AppWithProxy {
-    /// Create sidebar/topbar/tab webviews once GTK has allocated the
-    /// window content. Creating WebKit views into a 1x1 GtkFixed wedges
-    /// the whole layout at 1x1, so `maybe_init_views` waits for that.
-    fn init_views(&mut self) {
-        let Some(window) = self.app.window.as_ref() else {
+impl App {
+    fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
+        adblock::init();
+        let settings = load_settings();
+        Self {
+            proxy: Some(proxy),
+            settings,
+            #[cfg(target_os = "linux")]
+            theme_dark: system_prefers_dark(),
+            sidebar_width: SIDEBAR_W,
+            spaces: default_spaces(),
+            active_space: 1,
+            next_tab_id: 1,
+            next_handle: 1,
+            budget: Some(MemoryBudget::for_system(
+                total_ram_mib(),
+                PerformanceMode::Balanced,
+            )),
+            extensions_list: extensions::init_extensions(),
+            ..Self::default()
+        }
+    }
+
+    fn viewport_changed(&mut self) {
+        let Some(window) = self.window.as_ref() else {
             return;
         };
-        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-        let proxy = self.proxy.clone().expect("proxy created in main()");
-        self.app.proxy = Some(proxy.clone());
-        // Sidebar view (Arc-style, left, full height).
-        let sidebar_proxy = proxy.clone();
-        let sidebar_builder = WebViewBuilder::new()
-            .with_bounds(Rect {
-                position: LogicalPosition::new(0.0, 0.0).into(),
-                size: LogicalSize::new(SIDEBAR_W, size.height).into(),
-            })
-            .with_html(SIDEBAR_HTML)
-            .with_ipc_handler(move |req: wry::http::Request<String>| {
-                if let Some(ev) = chrome_ipc_event(req.body()) {
-                    let _ = sidebar_proxy.send_event(ev);
-                }
-            });
-        let sidebar = window.build_view(sidebar_builder);
-        match sidebar {
-            Ok(c) => self.app.chrome = Some(c),
-            Err(e) => eprintln!("failed to create sidebar view: {e}"),
+        let size = window.content_size();
+        if size.width <= 1 || size.height <= 1 {
+            return;
+        }
+        if self.topbar.is_none() {
+            if let Err(err) = self.init_views() {
+                fatal_exit(&format!("failed to open browser views: {err}"));
+            }
+        } else {
+            self.layout_all();
+        }
+    }
+
+    fn init_views(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let window = self.window.as_ref().expect("window before views");
+        let (header, sidebar, _) = self.regions(window.content_size());
+        let theme = if self.theme_dark { "dark" } else { "light" };
+        let proxy = self.proxy.as_ref().expect("event loop proxy");
+        // WebView2 disallows sharing a data folder between environments
+        // with different extension settings. Keep trusted UI out of the
+        // tab environment entirely.
+        #[cfg(target_os = "windows")]
+        let chrome_context = RefCell::new(wry::WebContext::new(Some(
+            config_dir_path().join("chrome-webview"),
+        )));
+        let build = |template: &str, visible: bool, bounds| {
+            let proxy = proxy.clone();
+            let html = template
+                .replace("__THEME__", theme)
+                .replace("__CHROME_CSS__", CHROME_CSS)
+                .replace("__CHROME_JS__", CHROME_JS);
+            #[cfg(target_os = "windows")]
+            let mut context = chrome_context.borrow_mut();
+            #[cfg(target_os = "windows")]
+            let builder = WebViewBuilder::new_with_web_context(&mut context);
+            #[cfg(not(target_os = "windows"))]
+            let builder = WebViewBuilder::new();
+            window.build_view(
+                builder
+                    .with_visible(visible)
+                    .with_incognito(true)
+                    .with_background_color(if self.theme_dark {
+                        (28, 28, 31, 255)
+                    } else {
+                        (247, 247, 248, 255)
+                    })
+                    .with_focused(false)
+                    .with_html(html)
+                    .with_navigation_handler(|url| url == "about:blank")
+                    .with_ipc_handler(move |req: wry::http::Request<String>| {
+                        if let Some(event) = chrome_ipc_event(req.body()) {
+                            let _ = proxy.send_event(event);
+                        }
+                    }),
+                bounds,
+            )
+        };
+        let bar = build(TOPBAR_HTML, true, header)?;
+        #[cfg(target_os = "linux")]
+        window.capture_drag_press(&bar);
+        #[cfg(target_os = "windows")]
+        connect_windows_shortcuts(&bar, proxy.clone());
+        self.topbar = Some(bar);
+        self.sidebar = Some(build(
+            SIDEBAR_HTML,
+            sidebar.is_some(),
+            sidebar.unwrap_or_else(|| view_rect(0, 0, 1, 1)),
+        )?);
+        self.sidebar_shown.set(sidebar.is_some());
+        #[cfg(target_os = "windows")]
+        if let Some(sidebar) = &self.sidebar {
+            connect_windows_shortcuts(sidebar, proxy.clone());
         }
 
-        // Topbar view (address pill over the content column).
-        let topbar_proxy = proxy.clone();
-        let topbar_builder = WebViewBuilder::new()
-            .with_bounds(Rect {
-                position: LogicalPosition::new(SIDEBAR_W, 0.0).into(),
-                size: LogicalSize::new((size.width - SIDEBAR_W).max(1.0), TOPBAR_H).into(),
-            })
-            .with_html(TOPBAR_HTML)
-            .with_ipc_handler(move |req: wry::http::Request<String>| {
-                if let Some(ev) = chrome_ipc_event(req.body()) {
-                    let _ = topbar_proxy.send_event(ev);
-                }
-            });
-        let topbar = window.build_view(topbar_builder);
-        match topbar {
-            Ok(c) => self.app.topbar = Some(c),
-            Err(e) => eprintln!("failed to create topbar view: {e}"),
-        }
-
-        if self.app.restore_session_data() {
+        if self.restore_session_data() {
             startup_log("session restored");
         } else if welcome_needed() {
-            eprintln!("[ruzt] first run: opening welcome setup tab");
-            if let Err(e) = self.app.add_tab(Some(WELCOME_SENTINEL.to_string()), false) {
-                eprintln!("failed to create welcome tab: {e}");
-            }
-        } else if let Err(e) = self.app.add_tab(None, false) {
-            eprintln!("failed to create first tab: {e}");
+            self.add_tab(Some(WELCOME_SENTINEL.to_string()))?;
+        } else {
+            self.add_tab(Some(home_url()))?;
         }
-        self.app.layout_all();
-        self.app.sync_chrome();
-        // Fresh windows start with the address bar focused.
-        self.app.focus_address_pending = true;
-        self.app.focus_attempts = 14;
-        if let Some(proxy) = self.proxy.clone() {
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(350));
-                let _ = proxy.send_event(UserEvent::Wakeup);
-            });
-        }
+        self.layout_all();
+        self.sync_chrome();
+        self.focus_address_pending = self
+            .active_tab
+            .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
+            .is_some_and(|t| t.record.url != WELCOME_SENTINEL);
         startup_log("views ready");
+        Ok(())
+    }
+
+    fn tick(&mut self) {
+        #[cfg(target_os = "linux")]
+        if self
+            .last_theme_check
+            .is_none_or(|t| t.elapsed().as_secs() >= 10)
+        {
+            self.last_theme_check = Some(Instant::now());
+            let dark = system_prefers_dark();
+            if dark != self.theme_dark {
+                self.theme_dark = dark;
+                apply_gtk_dark_preference(dark);
+                self.sync_chrome();
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            if self
+                .last_eviction_check
+                .is_some_and(|t| t.elapsed().as_secs() < 5)
+            {
+                return;
+            }
+            self.last_eviction_check = Some(Instant::now());
+        }
+        if self.active_tab.is_some() {
+            self.memory_pass();
+        }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-impl ApplicationHandler<UserEvent> for AppWithProxy {
+impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        // Proxy was created before run_app() in main() (winit's
-        // ActiveEventLoop has no create_proxy in 0.30).
-        let proxy = self.proxy.clone().expect("proxy created in main()");
-        self.app.proxy = Some(proxy.clone());
-        // Safety net: if no Resized event arrives promptly, initialize
-        // views anyway (see tick) so the window is never empty.
-        self.ready_deadline = Some(Instant::now() + std::time::Duration::from_millis(700));
-        // Wake the loop at the deadline even if no native event arrives
-        // (the wait loop alone never runs while it is asleep).
-        if let Some(wake_proxy) = self.proxy.clone() {
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(750));
-                let _ = wake_proxy.send_event(UserEvent::Wakeup);
-            });
+        if self.window.is_some() {
+            return;
         }
-
-        let mut attrs = WindowAttributes::default();
-        attrs.title = "Ruzt Browser".to_string();
-        attrs.inner_size = Some(LogicalSize::new(1280.0, 800.0).into());
-        attrs.decorations = self.app.settings.controls == "native";
-        attrs.window_icon = window_icon();
-        let window = match event_loop.create_window(attrs) {
-            Ok(w) => w,
-            Err(e) => {
-                eprintln!("failed to create window: {e}");
-                event_loop.exit();
-                return;
-            }
+        let size = event_loop
+            .primary_monitor()
+            .or_else(|| event_loop.available_monitors().next())
+            .map(|monitor| initial_window_size(monitor.size().to_logical(monitor.scale_factor())))
+            .unwrap_or(DEFAULT_WINDOW);
+        let attrs = WindowAttributes::default()
+            .with_title("Ruzt Browser")
+            .with_inner_size(size)
+            .with_min_inner_size(MIN_WINDOW)
+            .with_window_icon(window_icon());
+        #[cfg(target_os = "windows")]
+        let attrs = {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attrs.with_decorations(false).with_undecorated_shadow(true)
         };
-
-        self.app.window = Some(PlatformWindow::new(window));
-        self.app.budget = Some(MemoryBudget::for_system(
-            total_ram_mib(),
-            PerformanceMode::Balanced,
-        ));
-        self.app.next_tab_id = 1;
-        self.app.next_handle = 1;
+        #[cfg(target_os = "macos")]
+        let attrs = {
+            use winit::platform::macos::WindowAttributesExtMacOS;
+            attrs
+                .with_title_hidden(true)
+                .with_titlebar_transparent(true)
+                .with_titlebar_buttons_hidden(true)
+                .with_fullsize_content_view(true)
+        };
+        let window = event_loop
+            .create_window(attrs)
+            .unwrap_or_else(|err| fatal_exit(&format!("failed to create window: {err}")));
+        self.theme_dark = window.theme() == Some(winit::window::Theme::Dark);
+        self.window = Some(PlatformWindow::new(window));
+        self.viewport_changed();
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
-        self.handle(event);
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        if matches!(event, UserEvent::WinClose) {
+            self.save_session_if_changed();
+            event_loop.exit();
+        } else {
+            self.handle(event);
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(true) | WindowEvent::Resized(_) => {
-                self.app.layout_all();
-                self.maybe_init_views();
-                self.relayout_ticks = 3;
-                self.app.relayout_until =
-                    Some(Instant::now() + std::time::Duration::from_millis(700));
-                if let Some(proxy) = self.proxy.clone() {
-                    for ms in [120u64, 300, 600] {
-                        let p = proxy.clone();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_millis(ms));
-                            let _ = p.send_event(UserEvent::Wakeup);
-                        });
-                    }
+            WindowEvent::CloseRequested => self.user_event(event_loop, UserEvent::WinClose),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.viewport_changed();
+                self.sync_chrome();
+            }
+            #[cfg(target_os = "windows")]
+            WindowEvent::CursorMoved { position, .. } => {
+                self.resize_direction = self
+                    .window
+                    .as_ref()
+                    .and_then(|w| w.resize_direction(position));
+            }
+            #[cfg(target_os = "windows")]
+            WindowEvent::CursorLeft { .. } => self.resize_direction = None,
+            #[cfg(target_os = "windows")]
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: winit::event::MouseButton::Left,
+                ..
+            } => {
+                if let (Some(window), Some(direction)) = (&self.window, self.resize_direction) {
+                    window.begin_resize(direction);
                 }
             }
-            WindowEvent::Focused(false) => {
-                self.pressed_keys.clear();
-                self.press_started_at.clear();
-                self.tap_released_at.clear();
-                self.last_accepted_at.clear();
-                self.key_release_counter = 0;
-                self.last_accepted_counter.clear();
+            WindowEvent::ThemeChanged(theme) => {
+                self.theme_dark = theme == winit::window::Theme::Dark;
+                self.sync_chrome();
             }
-            WindowEvent::ModifiersChanged(m) => self.app.modifiers = m.state(),
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(code),
-                        state,
-                        ..
-                    },
-                ..
-            } => match state {
-                ElementState::Pressed => self.key_pressed(code),
-                ElementState::Released => self.key_released(code),
-                _ => {}
-            },
+            #[cfg(target_os = "macos")]
+            WindowEvent::Focused(false) => self.modifiers = ModifiersState::empty(),
+            #[cfg(target_os = "macos")]
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            #[cfg(target_os = "macos")]
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed && !event.repeat =>
+            {
+                let key = match &event.logical_key {
+                    Key::Named(NamedKey::F11) => "F11",
+                    Key::Named(NamedKey::Escape) => "Escape",
+                    Key::Character(key) => key.as_str(),
+                    _ => return,
+                };
+                let command = self.modifiers.super_key()
+                    && !self.modifiers.alt_key()
+                    && !self.modifiers.shift_key();
+                if let Some(event) = browser_shortcut(key, command) {
+                    self.handle(event);
+                }
+            }
             _ => {}
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.tick();
+        event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
+            Instant::now() + std::time::Duration::from_secs(5),
+        ));
     }
 }
 
-impl AppWithProxy {
-    /// Create the chrome views only once GTK has allocated the container.
-    /// On X11/Wayland the first `Resized` event arrives before GtkFixed has
-    /// a real size; creating WebKit views into a 1x1 fixed wedges the whole
-    /// layout at 1x1, so wait for the allocation instead.
-    fn maybe_init_views(&mut self) {
-        if self.views_ready {
-            return;
-        }
-        let ready = self
-            .app
-            .window
-            .as_ref()
-            .map(|w| w.content_ready())
-            .unwrap_or(false);
-        if ready {
-            self.views_ready = true;
-            self.init_views();
-        }
-    }
+#[cfg(target_os = "windows")]
+fn connect_windows_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) {
+    use webview2_com::{AcceleratorKeyPressedEventHandler, Microsoft::Web::WebView2::Win32::*};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_ESCAPE, VK_F11, VK_MENU, VK_OEM_5, VK_SHIFT,
+    };
+    use wry::WebViewExtWindows;
 
-    /// Apply a key press once. GTK can deliver the same X event to the
-    /// window twice (window and focused view propagation); auto-repeat
-    /// also arrives as press events without a release. Tracking held keys
-    /// keeps shortcuts to one action per physical press.
-    fn key_pressed(&mut self, code: KeyCode) {
-        let now = Instant::now();
-        if !self.pressed_keys.insert(code) {
-            // Already held: duplicate delivery, auto-repeat, or a release
-            // lost when an earlier shortcut moved focus to a new web
-            // view. Recover only when the last accept is old and other
-            // keys have cycled since — auto-repeat while holding this
-            // key satisfies neither.
-            let recover = self
-                .last_accepted_at
-                .get(&code)
-                .map(|t| now.duration_since(*t) > std::time::Duration::from_millis(4000))
-                .unwrap_or(false)
-                && self
-                    .last_accepted_counter
-                    .get(&code)
-                    .map(|c| self.key_release_counter.saturating_sub(*c) >= 2)
-                    .unwrap_or(false);
-            if !recover {
-                return;
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+        let mut key = 0;
+        // WebView2 supplies the keystroke and expects synchronous cancellation.
+        unsafe {
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+        }
+        if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+            return Ok(());
+        }
+        let mut buffer = [0; 4];
+        let key = match key {
+            key if key == u32::from(VK_F11.0) => "F11",
+            key if key == u32::from(VK_ESCAPE.0) => "Escape",
+            key if key == u32::from(VK_OEM_5.0) => "\\",
+            key @ (48..=57 | 65..=90) => (key as u8 as char).encode_utf8(&mut buffer),
+            _ => return Ok(()),
+        };
+        let down = |key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
+            GetKeyState(i32::from(key.0)) < 0
+        };
+        let Some(event) =
+            browser_shortcut(key, down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_MENU))
+        else {
+            return Ok(());
+        };
+        let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+        unsafe {
+            args.PhysicalKeyStatus(&mut status)?;
+            if key != "Escape" {
+                args.SetHandled(true)?;
             }
         }
-        let duplicate = self
-            .tap_released_at
-            .get(&code)
-            .map(|t| now.duration_since(*t) < std::time::Duration::from_millis(2500))
-            .unwrap_or(false)
-            || self
-                .last_accepted_at
-                .get(&code)
-                .map(|t| now.duration_since(*t) < std::time::Duration::from_millis(250))
-                .unwrap_or(false);
-        if !duplicate {
-            self.press_started_at.insert(code, now);
-            self.last_accepted_at.insert(code, now);
-            self.last_accepted_counter
-                .insert(code, self.key_release_counter);
-            self.native_dispatch = true;
-            self.shortcut(code);
-            self.native_dispatch = false;
+        if !status.WasKeyDown.as_bool() {
+            let _ = proxy.send_event(event);
         }
-    }
-
-    fn key_released(&mut self, code: KeyCode) {
-        self.key_release_counter = self.key_release_counter.wrapping_add(1);
-        self.pressed_keys.remove(&code);
-        if let Some(start) = self.press_started_at.remove(&code) {
-            let now = Instant::now();
-            if now.duration_since(start) < std::time::Duration::from_millis(40) {
-                self.tap_released_at.insert(code, now);
-            } else {
-                self.tap_released_at.remove(&code);
-            }
-        }
-    }
-
-    /// Keyboard shortcuts shared by both event-loop backends.
-    fn shortcut(&mut self, code: KeyCode) {
-        if code == KeyCode::Escape {
-            self.app.close_peek();
-            return;
-        }
-        let ctrl_or_cmd = self.app.modifiers.control_key() || self.app.modifiers.super_key();
-        if !ctrl_or_cmd {
-            return;
-        }
-        match code {
-            KeyCode::KeyL => {
-                if let Some(c) = &self.app.topbar {
-                    if let Some(w) = &self.app.window {
-                        w.focus_view(c);
-                    }
-                    let _ = c.focus();
-                    let _ = c.evaluate_script("focusAddress()");
-                }
-            }
-            KeyCode::Digit1 => self.handle(UserEvent::SwitchTabIndex(0)),
-            KeyCode::Digit2 => self.handle(UserEvent::SwitchTabIndex(1)),
-            KeyCode::Digit3 => self.handle(UserEvent::SwitchTabIndex(2)),
-            KeyCode::Digit4 => self.handle(UserEvent::SwitchTabIndex(3)),
-            KeyCode::Digit5 => self.handle(UserEvent::SwitchTabIndex(4)),
-            KeyCode::Digit6 => self.handle(UserEvent::SwitchTabIndex(5)),
-            KeyCode::Digit7 => self.handle(UserEvent::SwitchTabIndex(6)),
-            KeyCode::Digit8 => self.handle(UserEvent::SwitchTabIndex(7)),
-            KeyCode::Digit9 => self.handle(UserEvent::SwitchTabIndex(8)),
-            KeyCode::Backslash => self.handle(UserEvent::ToggleSplit),
-            KeyCode::KeyB => self.handle(UserEvent::ToggleSidebar),
-            KeyCode::KeyR => self.handle(UserEvent::Reload),
-            KeyCode::KeyT => self.handle(UserEvent::NewTab(None)),
-            KeyCode::KeyW => {
-                if let Some(id) = self.app.active_tab {
-                    self.handle(UserEvent::CloseTab(id.0));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Periodic work shared by both event-loop backends.
-    fn tick(&mut self) {
-        // Deferred relayout: the GtkFixed allocation lags a resize by a
-        // frame or two (and applying bounds can itself trigger a container
-        // reallocation), so re-run layout for a few ticks until settled.
-        if self.relayout_ticks > 0 {
-            self.relayout_ticks -= 1;
-            self.app.layout_all();
-        }
-        if self.app.relayout_until.is_some_and(|t| Instant::now() >= t) {
-            self.app.relayout_until = None;
-        }
-        // (No unconditional per-tick layout: repaints from constant
-        // reallocation checks made hover/resize flicker on Wayland.
-        // Tab-affecting events arm scheduled relayouts in handle().)
-        // Sidebar slide animation: step toward target width; keep the
-        // loop waking briefly so the animation actually plays.
-        if self.views_ready && self.app.step_sidebar_animation() {
-            if let Some(proxy) = self.proxy.clone() {
-                let _ = proxy.send_event(UserEvent::Wakeup);
-            }
-        }
-        if !self.views_ready {
-            self.maybe_init_views();
-            let deadline_passed = self
-                .ready_deadline
-                .map(|t| Instant::now() >= t)
-                .unwrap_or(false);
-            if !self.views_ready && deadline_passed && self.ready_retries < 30 {
-                self.ready_retries += 1;
-                if let Some(proxy) = self.proxy.clone() {
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(100));
-                        let _ = proxy.send_event(UserEvent::Wakeup);
-                    });
-                }
-            }
-        }
-        // Re-apply bounds a few times early on (spread over ~2s) so a
-        // late GTK/WebKit allocation cannot leave a view at its default
-        // 1x1 or an intermediate size.
-        if self.views_ready && self.relayouts < 3 {
-            let due = self
-                .app
-                .last_relayout
-                .map(|t| t.elapsed() >= std::time::Duration::from_millis(700))
-                .unwrap_or(true);
-            if due {
-                self.relayouts += 1;
-                self.app.last_relayout = Some(Instant::now());
-                self.app.layout_all();
-            }
-        }
-        // Follow live desktop light/dark switches (portal/gsettings may
-        // change while Ruzt is running).
-        let theme_due = self
-            .app
-            .last_theme_check
-            .map(|t| t.elapsed().as_secs() >= 10)
-            .unwrap_or(true);
-        if theme_due {
-            self.app.last_theme_check = Some(Instant::now());
-            let dark = system_prefers_dark();
-            if dark != self.app.theme_dark {
-                self.app.theme_dark = dark;
-                self.app.apply_system_appearance();
-                self.app.sync_chrome();
-            }
-        }
-        let due = self
-            .app
-            .last_eviction_check
-            .map(|t| t.elapsed().as_secs() >= 5)
-            .unwrap_or(true);
-        if due {
-            self.app.memory_pass();
-            self.app.last_eviction_check = Some(Instant::now());
-        }
+        Ok(())
+    }));
+    let mut token = 0;
+    if let Err(err) = unsafe {
+        view.controller()
+            .add_AcceleratorKeyPressed(&handler, &mut token)
+    } {
+        eprintln!("WebView2 keyboard shortcuts unavailable: {err}");
     }
 }
 
 #[cfg(target_os = "linux")]
-fn run_linux(
-    event_loop: tao::event_loop::EventLoop<UserEvent>,
-    mut state: AppWithProxy,
-    window: PlatformWindow,
-) -> ! {
-    state.app.window = Some(window);
-    state.app.budget = Some(MemoryBudget::for_system(
-        total_ram_mib(),
-        PerformanceMode::Balanced,
-    ));
-    state.app.next_tab_id = 1;
-    state.app.next_handle = 1;
-    state.ready_deadline = Some(Instant::now() + std::time::Duration::from_millis(700));
-    if let Some(wake_proxy) = state.proxy.clone() {
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(750));
-            let _ = wake_proxy.send_event(UserEvent::Wakeup);
-        });
-    }
-    event_loop.run(move |event, _event_loop, control_flow| {
-        *control_flow = ControlFlow::Wait;
-        match event {
-            Event::WindowEvent { event, .. } => match event {
-                WindowEvent::CloseRequested => *control_flow = ControlFlow::Exit,
-                WindowEvent::Focused(true) | WindowEvent::Resized(_) => {
-                    state.app.layout_all();
-                    state.maybe_init_views();
-                    state.relayout_ticks = 3;
-                    state.app.relayout_until =
-                        Some(Instant::now() + std::time::Duration::from_millis(700));
-                    if let Some(proxy) = state.proxy.clone() {
-                        for ms in [120u64, 300, 600] {
-                            let p = proxy.clone();
-                            std::thread::spawn(move || {
-                                std::thread::sleep(std::time::Duration::from_millis(ms));
-                                let _ = p.send_event(UserEvent::Wakeup);
-                            });
-                        }
-                    }
-                }
-                WindowEvent::Focused(false) => {
-                    state.pressed_keys.clear();
-                    state.press_started_at.clear();
-                    state.tap_released_at.clear();
-                    state.last_accepted_at.clear();
-                    state.key_release_counter = 0;
-                    state.last_accepted_counter.clear();
-                }
-                WindowEvent::ModifiersChanged(m) => state.app.modifiers = m,
-                WindowEvent::KeyboardInput { event, .. } => match event.state {
-                    ElementState::Pressed => state.key_pressed(event.physical_key),
-                    ElementState::Released => state.key_released(event.physical_key),
-                    _ => {}
-                },
-                _ => {}
-            },
-            Event::UserEvent(ev) => state.handle(ev),
-            Event::MainEventsCleared => state.tick(),
-            _ => {}
-        }
-    })
-}
+fn connect_linux_shortcuts(window: &gtk::ApplicationWindow, proxy: EventLoopProxy<UserEvent>) {
+    use gtk::{
+        gdk::{keys::constants, ModifierType},
+        glib::Propagation,
+        prelude::*,
+    };
 
-// `App` needs to hand its proxy to create_tab_view without a field on the
-// public struct literal dance; store it in a thread-local-free way via a
-// small extension: we add the field through a wrapper below.
-impl App {
-    /// Keep native widgets and WebKit content in the same appearance as
-    /// the Ruzt chrome (WebKitGTK derives prefers-color-scheme from GTK).
-    fn apply_system_appearance(&self) {
-        #[cfg(target_os = "linux")]
-        apply_gtk_dark_preference(self.theme_dark);
-    }
+    let held = std::rc::Rc::new(RefCell::new(std::collections::HashSet::new()));
+    let pressed = held.clone();
+    window.connect_key_press_event(move |_, event| {
+        let mut buffer = [0; 4];
+        let key = match event.keyval() {
+            constants::F11 => "F11",
+            constants::Escape => "Escape",
+            value => match value.to_unicode() {
+                Some(c) => c.encode_utf8(&mut buffer),
+                None => return Propagation::Proceed,
+            },
+        };
+        let state = event.state();
+        let command = state.contains(ModifierType::CONTROL_MASK)
+            && !state.intersects(
+                ModifierType::MOD1_MASK | ModifierType::MOD5_MASK | ModifierType::SHIFT_MASK,
+            );
+        let Some(action) = browser_shortcut(key, command) else {
+            return Propagation::Proceed;
+        };
+        if key == "Escape" {
+            let _ = proxy.send_event(action);
+            return Propagation::Proceed;
+        }
+        if pressed.borrow_mut().insert(event.hardware_keycode()) {
+            let _ = proxy.send_event(action);
+        }
+        Propagation::Stop
+    });
+    let released = held.clone();
+    window.connect_key_release_event(move |_, event| {
+        released.borrow_mut().remove(&event.hardware_keycode());
+        Propagation::Proceed
+    });
+    window.connect_focus_out_event(move |_, _| {
+        held.borrow_mut().clear();
+        Propagation::Proceed
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -3412,6 +2770,8 @@ fn portal_prefers_dark() -> Option<bool> {
     let out = std::process::Command::new("gdbus")
         .args([
             "call",
+            "--timeout",
+            "2",
             "--session",
             "--dest",
             "org.freedesktop.portal.Desktop",
@@ -3450,9 +2810,7 @@ fn find_in_path(prog: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-/// Linux: a real GTK window with every WebKit view in one `GtkFixed`.
-/// GTK negotiates Wayland or X11 by itself, so no Xwayland or
-/// `GDK_BACKEND=x11` is forced.
+/// One GTK window; GTK chooses X11 or Wayland.
 #[cfg(target_os = "linux")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // WebKitGTK 4.1 miscomputes the CSS viewport under fractional Wayland
@@ -3474,116 +2832,80 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("[ruzt] GTK backend: {:?}", display.backend());
     }
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
-    adblock::init();
-    let extensions_list = extensions::init_extensions();
-    let settings = load_settings();
-    let layout_strip_init = settings.layout == "tabstrip";
-    let tabstrip_h_init = settings.tabstrip_h.clamp(28.0, 84.0);
-    let theme_dark_init = system_prefers_dark();
-    apply_gtk_dark_preference(theme_dark_init);
-    let win = match WindowBuilder::new()
-        .with_title("Ruzt Browser")
-        .with_inner_size(LogicalSize::new(1280.0, 800.0))
-        .with_min_inner_size(LogicalSize::new(480.0, 320.0))
-        // Always decorated on Linux so resize grips exist even when Ruzt
-        // draws its own window buttons (windows/macos styles strip the
-        // GTK titlebar contents below instead of dropping decorations).
-        .with_decorations(true)
-        .with_window_icon(window_icon())
-        .build(&event_loop)
-    {
-        Ok(w) => w,
-        Err(e) => fatal_exit(&format!("failed to create window: {e}")),
-    };
     use gtk::prelude::*;
     use tao::platform::unix::WindowExtUnix;
-    let fixed = gtk::Fixed::new();
-    let Some(vbox) = win.default_vbox() else {
-        fatal_exit("GTK window has no default vbox; cannot host the browser views.");
-    };
-    vbox.pack_start(&fixed, true, true, 0);
-    fixed.show_all();
-    // tao shows the window (and its still-empty vbox) before we add the
-    // GtkFixed. GTK3 keeps the empty box at 1x1 unless it is shown/queued
-    // again, which would leave the whole chrome laid out in a 1x1
-    // container. Show the tree once more and force a resize pass.
-    fixed.set_hexpand(true);
-    fixed.set_vexpand(true);
-    vbox.show_all();
-    vbox.queue_resize();
-    win.gtk_window().queue_resize();
-    let window = PlatformWindow::new(win, fixed);
-    let handler = AppWithProxy {
-        app: App {
-            proxy: Some(proxy.clone()),
-            settings,
-            layout_strip: layout_strip_init,
-            theme_dark: theme_dark_init,
-            sidebar_mode: SidebarMode::Full,
-            sidebar_anim_width: SIDEBAR_W,
-            spaces: default_spaces(),
-            active_space: 1,
-            extensions_list,
-            tabstrip_h: tabstrip_h_init,
-            ..App::default()
-        },
-        proxy: Some(proxy),
-        views_ready: false,
-        ready_deadline: None,
-        ready_retries: 0,
-        relayouts: 0,
-        pressed_keys: std::collections::HashSet::new(),
-        press_started_at: std::collections::HashMap::new(),
-        tap_released_at: std::collections::HashMap::new(),
-        last_accepted_at: std::collections::HashMap::new(),
-        key_release_counter: 0,
-        last_accepted_counter: std::collections::HashMap::new(),
-        native_dispatch: false,
-        relayout_ticks: 0,
-    };
-    run_linux(event_loop, handler, window)
+
+    let proxy = event_loop.create_proxy();
+    let mut app = App::new(proxy.clone());
+    apply_gtk_dark_preference(app.theme_dark);
+    let size = gtk::gdk::Display::default()
+        .and_then(|display| display.primary_monitor().or_else(|| display.monitor(0)))
+        .map(|monitor| {
+            let work = monitor.workarea();
+            initial_window_size(LogicalSize::new(work.width(), work.height()))
+        })
+        .unwrap_or(DEFAULT_WINDOW);
+    let win = WindowBuilder::new()
+        .with_title("Ruzt Browser")
+        .with_inner_size(size)
+        .with_min_inner_size(MIN_WINDOW)
+        .with_visible(false)
+        .with_window_icon(window_icon())
+        .build(&event_loop)
+        .unwrap_or_else(|err| fatal_exit(&format!("failed to create window: {err}")));
+    let gtk_window = win.gtk_window();
+    // GTK themes give titlebars a minimum height even when empty. Keep
+    // the CSD resize frame, but do not show a second row above our toolbar.
+    let titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    titlebar.set_no_show_all(true);
+    gtk_window.set_titlebar(Some(&titlebar));
+    let layout = gtk::Layout::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
+    let vbox = win
+        .default_vbox()
+        .unwrap_or_else(|| fatal_exit("GTK window has no content box"));
+    vbox.pack_start(&layout, true, true, 0);
+    let viewport_proxy = proxy.clone();
+    let last_size = Cell::new((0, 0));
+    layout.connect_size_allocate(move |_, allocation| {
+        let size = (allocation.width(), allocation.height());
+        if last_size.replace(size) != size {
+            let _ = viewport_proxy.send_event(UserEvent::ViewportChanged);
+        }
+    });
+    let window_proxy = proxy.clone();
+    gtk_window.connect_window_state_event(move |_, _| {
+        let _ = window_proxy.send_event(UserEvent::WindowStateChanged);
+        gtk::glib::Propagation::Proceed
+    });
+    let maintenance_proxy = proxy.clone();
+    // Tao's blocking GTK iteration needs a GLib source to wake it when idle.
+    gtk::glib::timeout_add_local(std::time::Duration::from_secs(5), move || {
+        let _ = maintenance_proxy.send_event(UserEvent::MaintenanceTick);
+        gtk::glib::ControlFlow::Continue
+    });
+    connect_linux_shortcuts(gtk_window, proxy);
+    gtk_window.show_all();
+    app.window = Some(PlatformWindow::new(win, layout));
+    event_loop.run(move |event, _, control_flow| match event {
+        Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        }
+        | Event::UserEvent(UserEvent::WinClose) => {
+            app.save_session_if_changed();
+            *control_flow = ControlFlow::Exit;
+        }
+        Event::UserEvent(ev) => app.handle(ev),
+        Event::MainEventsCleared => *control_flow = ControlFlow::Wait,
+        _ => {}
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = winit::event_loop::EventLoop::<UserEvent>::with_user_event().build()?;
-    let proxy = event_loop.create_proxy();
-    adblock::init();
-    let extensions_list = extensions::init_extensions();
-    let settings = load_settings();
-    let layout_strip_init = settings.layout == "tabstrip";
-    let tabstrip_h_init = settings.tabstrip_h.clamp(28.0, 84.0);
-    let theme_dark_init = system_prefers_dark();
-    let mut handler = AppWithProxy {
-        app: App {
-            proxy: Some(proxy.clone()),
-            settings,
-            layout_strip: layout_strip_init,
-            theme_dark: theme_dark_init,
-            sidebar_mode: SidebarMode::Full,
-            sidebar_anim_width: SIDEBAR_W,
-            spaces: default_spaces(),
-            active_space: 1,
-            extensions_list,
-            tabstrip_h: tabstrip_h_init,
-            ..App::default()
-        },
-        proxy: Some(proxy),
-        views_ready: false,
-        ready_deadline: None,
-        ready_retries: 0,
-        relayouts: 0,
-        pressed_keys: std::collections::HashSet::new(),
-        press_started_at: std::collections::HashMap::new(),
-        tap_released_at: std::collections::HashMap::new(),
-        last_accepted_at: std::collections::HashMap::new(),
-        key_release_counter: 0,
-        last_accepted_counter: std::collections::HashMap::new(),
-        native_dispatch: false,
-        relayout_ticks: 0,
-    };
-    event_loop.run_app(&mut handler)?;
+    let mut app = App::new(event_loop.create_proxy());
+    event_loop.run_app(&mut app)?;
     Ok(())
 }
 
@@ -3592,8 +2914,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chrome_keeps_the_page_inside_a_shrinking_window() {
+        let mut app = App {
+            sidebar_width: 460,
+            ..App::default()
+        };
+        let coords = |rect: Rect| {
+            let pos = rect.position.to_logical::<i32>(1.0);
+            let size = rect.size.to_logical::<i32>(1.0);
+            (pos.x, pos.y, size.width, size.height)
+        };
+        let (header, sidebar, page) = app.regions(LogicalSize::new(480, 320));
+        assert_eq!(coords(header), (0, 0, 480, 44));
+        assert_eq!(coords(sidebar.unwrap()), (0, 44, 180, 276));
+        assert_eq!(coords(page), (180, 44, 300, 276));
+        app.sidebar_mode = SidebarMode::Icons;
+        assert_eq!(
+            coords(app.regions(LogicalSize::new(480, 320)).2),
+            (52, 44, 428, 276)
+        );
+        app.sidebar_mode = SidebarMode::Hidden;
+        assert!(app.regions(LogicalSize::new(480, 320)).1.is_none());
+        app.settings.layout = "tabstrip".to_string();
+        app.settings.tabstrip_h = 84.0;
+        app.suggest_height = 96;
+        let (_, sidebar, page) = app.regions(LogicalSize::new(480, 320));
+        assert!(sidebar.is_none());
+        assert_eq!(coords(page), (0, 224, 480, 96));
+        app.panel = Some(Panel::Extensions);
+        assert_eq!(
+            coords(app.regions(LogicalSize::new(480, 320)).1.unwrap()),
+            (0, 224, 180, 96)
+        );
+    }
+
+    #[test]
     fn error_page_escapes_hostile_url() {
-        let html = error_html_for("https://exa<mple.test/\"><script>alert(1)</script>");
+        let html = error_html_kind("https://exa<mple.test/\"><script>alert(1)</script>", true);
         assert!(!html.contains("<script>alert(1)</script>"));
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(html.contains("&quot;"));
@@ -3601,15 +2958,15 @@ mod tests {
 
     #[test]
     fn error_page_offers_http_only_for_https() {
-        let secure = error_html_for("https://example.com/path");
-        assert!(secure.contains("data-http=\"http://example.com/path\""));
-        let plain = error_html_for("http://example.com/");
-        assert!(plain.contains("data-http=\"\""));
+        let secure = error_html_kind("https://example.com/path", true);
+        assert!(secure.contains("href=\"http://example.com/path\""));
+        let plain = error_html_kind("http://example.com/", true);
+        assert!(!plain.contains("id=\"http\""));
     }
 
     #[test]
     fn error_page_host_has_no_scheme() {
-        let html = error_html_for("https://example.com/a/b");
+        let html = error_html_kind("https://example.com/a/b", true);
         assert!(html.contains("<code>example.com</code>"));
     }
 }

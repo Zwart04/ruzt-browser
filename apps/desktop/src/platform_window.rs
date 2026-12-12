@@ -1,17 +1,15 @@
 //! Thin window abstraction so the rest of the shell is toolkit-agnostic.
 //!
-//! Linux uses tao (a real GTK window) and parents every WebKit view into a
-//! `GtkFixed`. This is the combination wry documents for X11 *and* Wayland:
-//! `build_as_child` only supports X11 and creates a detached GTK window on
-//! Xwayland, which is what produced a floating white error page over the
-//! browser chrome. Windows and macOS keep the winit shell.
+//! Linux parents WebKit widgets in a native GTK window on both X11 and
+//! Wayland. Windows and macOS use winit and native child views.
 
-use wry::{WebView, WebViewBuilder};
+use wry::{dpi::LogicalSize, Rect, WebView, WebViewBuilder};
 
 #[cfg(target_os = "linux")]
 pub struct PlatformWindow {
     win: tao::window::Window,
-    fixed: gtk::Fixed,
+    layout: gtk::Layout,
+    drag_press: std::rc::Rc<std::cell::Cell<Option<(i32, i32, u32)>>>,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -21,8 +19,12 @@ pub struct PlatformWindow {
 
 impl PlatformWindow {
     #[cfg(target_os = "linux")]
-    pub fn new(win: tao::window::Window, fixed: gtk::Fixed) -> Self {
-        Self { win, fixed }
+    pub fn new(win: tao::window::Window, layout: gtk::Layout) -> Self {
+        Self {
+            win,
+            layout,
+            drag_press: Default::default(),
+        }
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -30,58 +32,112 @@ impl PlatformWindow {
         Self { win }
     }
 
-    pub fn inner_size(&self) -> wry::dpi::PhysicalSize<u32> {
-        self.win.inner_size()
-    }
-
-    pub fn scale_factor(&self) -> f64 {
-        self.win.scale_factor()
-    }
-
-    /// Size of the content area (the GtkFixed allocation) in logical px.
-    ///
-    /// Layout must derive from this, not from the window's outer size:
-    /// toplevel allocations include frame/shadow extents, and feeding
-    /// them back into child bounds makes the window grow every layout
-    /// pass on Wayland (extents counted again and again until GTK tries
-    /// to allocate an enormous Cairo surface and dies). The GtkFixed
-    /// allocation is exactly the area children live in.
-    pub fn content_size(&self) -> Option<(f64, f64)> {
+    pub fn content_size(&self) -> LogicalSize<i32> {
         #[cfg(target_os = "linux")]
         {
             use gtk::prelude::*;
-            let a = self.fixed.allocation();
-            if a.width() > 1 && a.height() > 1 {
-                return Some((a.width() as f64, a.height() as f64));
+            LogicalSize::new(
+                self.layout.allocated_width(),
+                self.layout.allocated_height(),
+            )
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let size = self
+                .win
+                .inner_size()
+                .to_logical::<i32>(self.win.scale_factor());
+            #[cfg(target_os = "windows")]
+            let size = {
+                let edge = self.resize_edge() * 2;
+                LogicalSize::new(size.width - edge, size.height - edge)
+            };
+            size
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn resize_edge(&self) -> i32 {
+        if self.is_maximized() || self.is_fullscreen() {
+            0
+        } else {
+            6
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn resize_direction(
+        &self,
+        pos: winit::dpi::PhysicalPosition<f64>,
+    ) -> Option<winit::window::ResizeDirection> {
+        use winit::window::{CursorIcon, ResizeDirection as D};
+
+        let scale = self.win.scale_factor();
+        let pos = pos.to_logical::<i32>(scale);
+        let size = self.win.inner_size().to_logical::<i32>(scale);
+        let edge = self.resize_edge();
+        if edge == 0 {
+            return None;
+        }
+        let x = i8::from(pos.x >= size.width - edge) - i8::from(pos.x < edge);
+        let y = i8::from(pos.y >= size.height - edge) - i8::from(pos.y < edge);
+        let hit = match (x, y) {
+            (-1, -1) => (D::NorthWest, CursorIcon::NwResize),
+            (0, -1) => (D::North, CursorIcon::NResize),
+            (1, -1) => (D::NorthEast, CursorIcon::NeResize),
+            (-1, 0) => (D::West, CursorIcon::WResize),
+            (1, 0) => (D::East, CursorIcon::EResize),
+            (-1, 1) => (D::SouthWest, CursorIcon::SwResize),
+            (0, 1) => (D::South, CursorIcon::SResize),
+            (1, 1) => (D::SouthEast, CursorIcon::SeResize),
+            _ => {
+                self.win.set_cursor(CursorIcon::Default);
+                return None;
             }
-            None
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            None
+        };
+        self.win.set_cursor(hit.1);
+        Some(hit.0)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn begin_resize(&self, direction: winit::window::ResizeDirection) {
+        if self.resize_edge() != 0 {
+            let _ = self.win.drag_resize_window(direction);
         }
     }
 
-    /// True once GTK has actually allocated the GtkFixed inside the window.
-    ///
-    /// WebViews must not be created before this: creating them into a
-    /// still-unallocated (1x1) GtkFixed leaves the whole container at 1x1
-    /// and WebKit lays its page out at the wrong scale.
-    pub fn content_ready(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        {
-            use gtk::prelude::*;
-            let a = self.fixed.allocation();
-            a.width() > 1 && a.height() > 1
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            true
-        }
+    #[cfg(target_os = "windows")]
+    fn child_bounds(&self, mut bounds: Rect) -> Rect {
+        use wry::dpi::LogicalPosition;
+        let edge = self.resize_edge();
+        let pos = bounds.position.to_logical::<i32>(self.win.scale_factor());
+        bounds.position = LogicalPosition::new(pos.x + edge, pos.y + edge).into();
+        bounds
     }
 
-    /// Start a compositor-side window drag (custom title bar).
+    #[cfg(target_os = "linux")]
+    pub fn capture_drag_press(&self, view: &WebView) {
+        use gtk::prelude::*;
+        use wry::WebViewExtUnix;
+
+        let press = self.drag_press.clone();
+        view.webview().connect_button_press_event(move |_, event| {
+            if event.button() == 1 {
+                let (x, y) = event.root();
+                press.set(Some((x as i32, y as i32, event.time())));
+            }
+            gtk::glib::Propagation::Proceed
+        });
+    }
+
     pub fn drag_window(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some((x, y, time)) = self.drag_press.take() {
+            use gtk::prelude::*;
+            use tao::platform::unix::WindowExtUnix;
+            self.win.gtk_window().begin_move_drag(1, x, y, time);
+        }
+        #[cfg(not(target_os = "linux"))]
         let _ = self.win.drag_window();
     }
 
@@ -95,23 +151,30 @@ impl PlatformWindow {
 
     pub fn set_fullscreen(&self, on: bool) {
         #[cfg(target_os = "linux")]
-        self.win.set_fullscreen(if on {
-            Some(tao::window::Fullscreen::Borderless(None))
-        } else {
-            None
-        });
+        {
+            use gtk::prelude::*;
+            use tao::platform::unix::WindowExtUnix;
+            let window = self.win.gtk_window();
+            if on {
+                window.fullscreen();
+            } else {
+                window.unfullscreen();
+            }
+        }
         #[cfg(not(target_os = "linux"))]
-        self.win.set_fullscreen(if on {
-            Some(winit::window::Fullscreen::Borderless(None))
-        } else {
-            None
-        });
+        self.win
+            .set_fullscreen(on.then_some(winit::window::Fullscreen::Borderless(None)));
     }
 
     pub fn is_fullscreen(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            self.win.fullscreen().is_some()
+            use gtk::prelude::*;
+            use tao::platform::unix::WindowExtUnix;
+            self.win
+                .gtk_window()
+                .window()
+                .is_some_and(|w| w.state().contains(gtk::gdk::WindowState::FULLSCREEN))
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -119,34 +182,43 @@ impl PlatformWindow {
         }
     }
 
-    /// Update a child view's stored position inside the GtkFixed.
-    ///
-    /// `WebView::set_bounds` only size-allocates the widget; GtkFixed
-    /// reallocates children at their `put()` positions on the next
-    /// container pass (triggered e.g. when a new tab view is realized),
-    /// silently undoing the move. Moving through the container updates
-    /// its stored position too, so layout survives reallocations.
-    pub fn move_view(&self, view: &WebView, x: i32, y: i32) {
+    /// GtkLayout allocates children at their requested size without using
+    /// those requests as the window's minimum. GtkFixed cannot shrink here.
+    pub fn set_view_bounds(&self, view: &WebView, bounds: Rect) {
         #[cfg(target_os = "linux")]
         {
             use gtk::prelude::*;
             use wry::WebViewExtUnix;
             let raw = view.webview();
-            if let Some(parent) = raw.parent() {
-                if let Some(fixed) = parent.downcast_ref::<gtk::Fixed>() {
-                    fixed.move_(&raw, x, y);
-                }
+            let scale = f64::from(raw.scale_factor());
+            let (x, y) = bounds.position.to_logical::<i32>(scale).into();
+            let size = bounds.size.to_logical::<i32>(scale).into();
+            if raw.size_request() != size {
+                raw.set_size_request(size.0, size.1);
+            }
+            if (self.layout.child_x(&raw), self.layout.child_y(&raw)) != (x, y) {
+                self.layout.move_(&raw, x, y);
+            }
+            let allocation = raw.allocation();
+            if (
+                allocation.x(),
+                allocation.y(),
+                allocation.width(),
+                allocation.height(),
+            ) != (x, y, size.0, size.1)
+            {
+                raw.size_allocate(&gtk::Allocation::new(x, y, size.0, size.1));
             }
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (view, x, y);
+            #[cfg(target_os = "windows")]
+            let bounds = self.child_bounds(bounds);
+            let _ = view.set_bounds(bounds);
         }
     }
 
-    /// Move keyboard focus to a child view. On Linux this also sets the
-    /// window's focus widget, which persists (unlike a one-shot grab that
-    /// a later-realizing page view can steal back).
+    /// Give the address bar keyboard focus at the window level.
     pub fn focus_view(&self, view: &WebView) {
         #[cfg(target_os = "linux")]
         {
@@ -165,65 +237,19 @@ impl PlatformWindow {
         self.win.is_maximized()
     }
 
-    /// Set a child view's size request (Linux) to its desired size.
-    ///
-    /// GtkFixed reallocates children at their requested size on container
-    /// passes, so requests must track desired bounds for allocations to
-    /// survive reallocations. Desired sizes derive from the extents-free
-    /// content allocation, so requests cannot feed frame extents back as
-    /// window growth. Unchanged requests are skipped: set_size_request
-    /// re-queues a reallocation even for equal values, which would flip
-    /// allocations between bounds and requests forever.
-    pub fn request_size(&self, view: &WebView, width: i32, height: i32) {
-        #[cfg(target_os = "linux")]
-        {
-            use gtk::prelude::*;
-            use wry::WebViewExtUnix;
-            let raw = view.webview();
-            // set_size_request re-queues a container reallocation even for
-            // an unchanged value, which would flip allocations between
-            // bounds and minimums forever; only apply real changes.
-            if raw.size_request() != (width, height) {
-                raw.set_size_request(width, height);
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (view, width, height);
-        }
-    }
-
-    /// Current GTK allocation (x, y, w, h) of a child view (Linux);
-    /// `None` on other platforms (callers then always apply bounds).
-    pub fn allocation_of(&self, view: &WebView) -> Option<(i32, i32, i32, i32)> {
-        #[cfg(target_os = "linux")]
-        {
-            use gtk::prelude::*;
-            use wry::WebViewExtUnix;
-            let a = view.webview().allocation();
-            Some((a.x(), a.y(), a.width(), a.height()))
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = view;
-            None
-        }
-    }
-
-    /// Build a WebView as a child of this window.
-    ///
-    /// Linux: normal GTK widget inside the window's GtkFixed, positioned by
-    /// `WebView::set_bounds`. No X11 plug/socket, no child toplevel, works on
-    /// Wayland. Windows/macOS: native child view as before.
-    pub fn build_view(&self, builder: WebViewBuilder<'_>) -> wry::Result<WebView> {
+    pub fn build_view(&self, builder: WebViewBuilder<'_>, bounds: Rect) -> wry::Result<WebView> {
         #[cfg(target_os = "linux")]
         {
             use wry::WebViewBuilderExtUnix;
-            builder.build_gtk(&self.fixed)
+            let view = builder.build_gtk(&self.layout)?;
+            self.set_view_bounds(&view, bounds);
+            Ok(view)
         }
         #[cfg(not(target_os = "linux"))]
         {
-            builder.build_as_child(&self.win)
+            #[cfg(target_os = "windows")]
+            let bounds = self.child_bounds(bounds);
+            builder.with_bounds(bounds).build_as_child(&self.win)
         }
     }
 }

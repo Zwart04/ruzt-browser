@@ -54,6 +54,7 @@ MASTER_PROMPT §19.1.
 
 - **Windows**: native WebView2 extension model (permissions enforced by
   the runtime). Only unpacked folders under the Ruzt extensions dir load.
+  Built-in toolbar and sidebar use a separate environment without extensions.
 - **macOS/Linux (injected runtime)**: content scripts run as ordinary page
   scripts (no privilege escalation); the `chrome.*` bridge exposes only
   `storage`, `tabs.query/get/create` and runtime messaging to Rust.
@@ -61,6 +62,11 @@ MASTER_PROMPT §19.1.
   extension JS. Background/service-worker execution is **unsupported**
   and reported as such.
 - **Android/iOS**: no extension runtime exists; nothing is faked.
+
+Archive validation and staged replacement do not verify CRX publisher
+signatures. The injected runtime does not provide a separate extension
+execution world; its bridge must not be treated as an extension security
+boundary. These are release-review gates, not equivalent to Chrome's model.
 
 ## Data protection checklist
 

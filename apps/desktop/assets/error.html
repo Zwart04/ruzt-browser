@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>__HOST__ — connection error</title>
 <style>
   :root { color-scheme: light dark; }
@@ -11,8 +12,8 @@
   p { color:#55565c; margin:0 0 22px; }
   p code { background:#f4f4f6; padding:1px 6px; border-radius:6px; font-size:14px; }
   .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  button { border-radius:999px; padding:10px 20px; font-size:14.5px; cursor:pointer; font-weight:550; }
-  #retry { background:#111114; color:#fff; border:0; }
+  .row a { border-radius:8px; padding:9px 13px; font-size:14px; font-weight:550; text-decoration:none; }
+  #retry { background:#111114; color:#fff; }
   #retry:hover { background:#000; }
   #http { background:#f4f4f6; color:#111114; border:1px solid #e4e4e8; }
   #http:hover { background:#ececf0; }
@@ -28,28 +29,13 @@
     .fine { color:#8a8a92; }
   }
 </style></head><body>
-<div class="wrap" id="errmeta"
-     data-url="__URL_ATTR__"
-     data-http="__HTTP_ATTR__">
+<main class="wrap">
   <h1>__HEADING__</h1>
   <p>__DETAIL__</p>
   <div class="row">
-    <button id="retry">Try again</button>
-    <button id="http">Continue via HTTP (insecure)</button>
+    <a id="retry" href="__URL_ATTR__">Try again</a>
+    __HTTP_LINK__
   </div>
   <p class="fine">Original address: __URL_TEXT__</p>
-</div>
-<script>
-  function post(m){ window.ipc.postMessage(m); }
-  var meta = document.getElementById('errmeta');
-  var u = meta.getAttribute('data-url') || '';
-  var http = meta.getAttribute('data-http') || '';
-  document.getElementById('retry').onclick = function(){ post('retry:' + u); };
-  var httpBtn = document.getElementById('http');
-  if (http) {
-    httpBtn.onclick = function(){ post('retry:' + http); };
-  } else {
-    httpBtn.style.display = 'none';
-  }
-</script>
+</main>
 </body></html>

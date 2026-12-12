@@ -7,54 +7,24 @@ REA Evidence `ev_2040b1b2…`, binary SHA-256 `ab779910…` +
 proprietary assets, artwork, or copy are reproduced** — only layout
 behaviour and structure were studied; all visuals below are Ruzt's own.
 
-> **Status:** the current implementation follows the light, tinted-sidebar
-> direction in this document and follows the system light/dark preference.
-> Per-feature verification and the active Linux GTK/Wayland fix are tracked
-> in [`progres.md`](progres.md).
+> Shared desktop chrome follows the system light/dark preference. See
+> [`progres.md`](progres.md) for verified environments and release gates.
 
-## Layout (Search-faithful, desktop)
+## Desktop layout
 
-Observed Search behaviour (strings + screenshots on searchbrowser.app):
-
-- "Above the page, the address has a row of its own across the top of the
-  page … back, forward and reload before it, and the extensions after it.
-  The sidebar gives those up while the row has them."
-- Screenshots show the default arrangement: **sidebar on the left**,
-  light page background tinted by the active space colour, pinned tiles
-  at the top of the sidebar, tab rows below, spaces as dots along the
-  bottom of the sidebar, small utility icons in the very bottom corner.
-- "Other spaces as dots", "pinned rows", "Tabs in a row or down the side".
-
-Ruzt layout implements that arrangement:
-
-```
-┌──────────────┬───────────────────────────────┐
-│ ‹ › ↻    ›   │  [   address pill        ] ext↓+│  ← helm in sidebar,
-├──────────────┤                               │    address over content
-│ ▢ ▢ ▢  pins  │                               │
-│ ▸ tab rows   │        web content            │
-│ + New tab    │                               │
-│  ● ○ ○  dots │                               │
-│ ⌂ 🔖 ↓ Ctrl+B│                               │
-└──────────────┴───────────────────────────────┘
-  left sidebar (252px, resizable 180–460,
-  3 states: tabs / icons-only 64px / hidden)
-```
-
-- **Left sidebar**, background = active space tint (pastel). Header row
-  carries back/forward/reload. Pinned tabs are square tiles in a row at
-  the top; regular tabs are rows (grip, favicon square, title, × on
-  hover) with the active row filled white. "+ New tab" is a quiet text
-  row. Spaces are dots along the bottom of the list; the very bottom row
-  holds Home / Pin / Downloads icon buttons.
-- **Sidebar width is draggable** (8px edge handle, 180–460px) and the
-  sidebar animates between Full (252px), Icons-only (64px favicon
-  column) and Hidden via Ctrl+B or the collapse button.
-- **Topbar over content only**: pill address field centred, extension
-  puzzle button with count badge after it, downloads, new tab, and the
-  sidebar toggle at the far left of the row (aligned with its sidebar).
-- **Content takes all remaining space.** No cards, borders or chrome
-  over the page.
+- **One top row** for window controls, sidebar toggle, back/forward/reload,
+  address/search, and actions. The browser owns that row; the operating
+  system still handles window resize, maximize, minimize, and fullscreen.
+- **Left sidebar**: pinned tiles, favicon and title rows, a new-tab button,
+  and Space dots below. The divider resizes the sidebar from 180–460 px
+  (224 px by default); on narrow windows the page retains 300 px. `Ctrl+B`
+  cycles full, 52 px icons-only, and hidden. Only the selected layout
+  displays tab rows. Downloads, Extensions and Task Manager share one panel.
+- **Top-tabs alternative**: switch from the toolbar. Drag the bottom edge
+  or use its arrow keys to adjust the height, 28–84 px. Ruzt remembers it.
+- **Browsing**: the page uses the remaining area. The single address field
+  gets search and URL input; suggestions come from known sites and open
+  tabs, without sending unsubmitted text to a search provider.
 
 Mobile (Android): same single address row on top + tab chips; no sidebar.
 iOS: same skeleton as macOS.
@@ -65,36 +35,22 @@ Flat only. **No gradients, no blur, no shadows-as-decoration, no emoji.**
 Ruzt follows the desktop light/dark preference; both variants use the same
 flat tokens.
 
-| Token | Light | Dark | Use |
-|---|---|---|---|
-| app / page | `#ffffff` | `#17171a` | content and topbar base |
-| sidebar | space tint: `#dfe8f5` (Personal), `#dcefdf` (Work), `#f3e0e3` (Study) | `#232c3d`, `#223528`, `#382a2e` | tinted by active space |
-| active row | `rgba(255,255,255,.85)` | `rgba(255,255,255,.12)` | selected tab |
-| hover row | `rgba(255,255,255,.45)` | `rgba(255,255,255,.07)` | tab hover |
-| address pill | `rgba(0,0,0,.06)` | `rgba(255,255,255,.10)` | `#addr` |
-| address focus | `rgba(0,0,0,.09)` | `rgba(255,255,255,.16)` | focused pill |
-| primary text | `#1a1a1e` | `#ececf0` | labels |
-| secondary text | `#5a5a62` | `#c9c9cf` | hints |
-| faint text | `#82828b` | `#8a8a92` | section labels |
-| accent blue | `#3d7bff` | `#3d7bff` | badges, active pin, toggle |
-| radii | rows 8px, tiles 9px, pills 999px | same | |
-| type | system-ui stack; 13px UI, 10.5px section labels (600, tracking .08em uppercase) | same | |
-
-Space tints and the blue accent are the only saturated fills, and they are
-small (dots, badges, active icons).
+Toolbar and sidebar share flat tokens in `apps/desktop/assets/chrome.css`.
+Selected rows are neutral; color is reserved for Space dots, focus, badges
+and window controls.
 
 ## Welcome / first-run page
 
 - Shown once. Marker: `<config>/welcome.done`
   (Linux: `~/.config/ruzt/welcome.done`); skipped when `RUZT_START_URL`
-  is set. The wizard saves layout, tab-icon style, window-control style and
-  start page to `<config>/settings.json`.
+  is set. Setup keeps its footer visible while the body scrolls, applies
+  window and tab choices immediately, and remembers the search engine.
 - Multi-step setup: welcome + crab, sidebar vs tab strip, letter vs site
   icons, macOS-left vs Windows-right window controls, start page and
   shortcut list, with Back / Skip / Continue / Start browsing.
 - Walking crab: original line-art SVG echoing the Ruzt logo swirl (carapace
   curve, raised claws, three stepping legs per side). Legs step with
-  staggered rotation, body bobs, whole crab scuttles ±16px — alive but
+  staggered rotation, body bobs, whole crab scuttles ±14px — alive but
   quiet. This animation must remain in every future edit.
 - Setup is functional, not decorative: choices change the real chrome and
   the real first navigation; feature explanations match shipped behaviour

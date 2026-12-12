@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   core-tests:
     name: core tests (${{ matrix.os }})
@@ -30,11 +33,17 @@ jobs:
       - name: Install WebKitGTK dev libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev xvfb xdotool
       - name: Build (Rust 1.100+ needs explicit system lib path for lld)
         run: cargo build --release -p ruzt-desktop
         env:
           RUSTFLAGS: "-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"
+      - name: Test WebKitGTK startup, downloads and navigation
+        env:
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: xvfb-run -a -s '-screen 0 1280x800x24' python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --x11-navigation
       - uses: actions/upload-artifact@v4
         with:
           name: ruzt-linux-x86_64
@@ -50,6 +59,8 @@ jobs:
           targets: x86_64-pc-windows-msvc
       - name: Build
         run: cargo build --release -p ruzt-desktop --target x86_64-pc-windows-msvc
+      - name: Test WebView2 startup and redirect
+        run: python -Bu tests/desktop_runtime.py target/x86_64-pc-windows-msvc/release/ruzt-browser.exe
       - uses: actions/upload-artifact@v4
         with:
           name: ruzt-windows-x86_64
@@ -63,6 +74,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
         run: cargo build --release -p ruzt-desktop
+      - name: Test WKWebView startup and redirect
+        run: python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser
       - uses: actions/upload-artifact@v4
         with:
           name: ruzt-macos
@@ -106,18 +119,28 @@ jobs:
           mkdir -p apps/android/app/src/main/jniLibs/arm64-v8a apps/android/app/src/main/jniLibs/x86_64
           cp target/aarch64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/arm64-v8a/
           cp target/x86_64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/x86_64/
-      - name: Build debug APK (with retry for Maven rate limits)
+      - name: Build debug APK
         working-directory: apps/android
         run: |
-          for attempt in 1 2 3; do
-            ./gradlew :app:assembleDebug --no-daemon && break
-            echo "Gradle attempt $attempt failed; retrying in 20s…"
-            sleep 20
-          done
+          ./gradlew :app:assembleDebug --no-daemon
+      - name: Grant emulator access to KVM
+        run: sudo chown "$(id -u)" /dev/kvm
+      - name: Test APK in Android 15 emulator
+        uses: ReactiveCircus/android-emulator-runner@5d6e86df22ab11632167a1a6b0c9ab0dc3469586 # v2.36.0
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          ram-size: 2048M
+          enable-hw-keyboard: true
+          disable-linux-hw-accel: false
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -no-audio -no-boot-anim
+          script: python3 -Bu tests/android_runtime.py apps/android/app/build/outputs/apk/debug/app-debug.apk --serial "$ANDROID_SERIAL"
       - uses: actions/upload-artifact@v4
         with:
           name: ruzt-android-debug-apk
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
 
   clippy:
     name: clippy (linux, deny warnings)

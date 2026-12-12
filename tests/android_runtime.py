@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Drive Ruzt on an isolated Android emulator using the platform UI."""
+
+import argparse
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+from desktop_runtime import assert_paint, web_fixture
+
+PACKAGE = "com.ruzt.browser"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk")
+    parser.add_argument("--adb", default="adb")
+    parser.add_argument("--serial", required=True)
+    args = parser.parse_args()
+
+    def adb(*parts):
+        return subprocess.check_output([args.adb, "-s", args.serial, *parts], text=True, timeout=25).strip()
+
+    assert adb("shell", "getprop", "ro.kernel.qemu") == "1", "use a disposable emulator, not a phone"
+    assert f"package:{PACKAGE}" not in adb("shell", "pm", "list", "packages", PACKAGE).splitlines(), "Ruzt already installed on this emulator"
+
+    def nodes():
+        path = "/data/local/tmp/ruzt-smoke.xml"
+        adb("shell", "uiautomator", "dump", path)
+        return list(ET.fromstring(adb("shell", "cat", path)).iter("node"))
+
+    def find(text=None, klass=None):
+        deadline = time.monotonic() + 22
+        while time.monotonic() < deadline:
+            for node in nodes():
+                if klass and node.get("class") != klass:
+                    continue
+                if text is None or node.get("text", "").strip() == text or node.get("content-desc") == text:
+                    return node
+        raise AssertionError(f"UI item not visible: {text or klass}; visible: {[n.get('text') for n in nodes() if n.get('text')]}")
+
+    def tap(node):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+    def navigate(address):
+        tap(find(klass="android.widget.EditText"))
+        adb("shell", "input", "keycombination", "113", "29")  # Ctrl+A
+        adb("shell", "input", "text", address)
+        tap(find("→"))
+
+    with web_fixture() as (url, events):
+        port = url.rsplit(":", 1)[-1]
+        adb("reverse", f"tcp:{port}", f"tcp:{port}")
+        try:
+            print(adb("install", args.apk))
+            print(adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity"))
+            first = url + "/first"
+            navigate(url + "/redirect")
+            assert_paint(events, "first")
+            find(first, "android.widget.EditText")
+            tap(find("Same-tab link"))
+            assert_paint(events, "second")
+            find(url + "/second", "android.widget.EditText")
+            tap(find("‹"))
+            assert_paint(events, "first")
+            find(first, "android.widget.EditText")
+            tap(find("+"))
+            navigate(url + "/second")
+            assert_paint(events, "second")
+            tap(find("First — Ruzt runtime", "android.widget.TextView"))
+            find(first, "android.widget.EditText")
+            tap(find("›"))
+            assert_paint(events, "second")
+            find(url + "/second", "android.widget.EditText")
+            pid = adb("shell", "pidof", PACKAGE)
+            assert pid, "browser exited"
+            lines = adb("logcat", "-d", "--pid", pid, "-s", "Ruzt:I")
+            assert "nativeLoaded=true" in lines, lines
+            print("Android redirect, page link, Back/Forward, add/switch tab, renderer and JNI verified")
+        except Exception:
+            print([(n.get("class"), n.get("text")) for n in nodes() if n.get("text")])
+            print(adb("logcat", "-d", "-s", "Ruzt:I"))
+            raise
+        finally:
+            adb("reverse", "--remove", f"tcp:{port}")
+            adb("shell", "am", "force-stop", PACKAGE)
+            adb("uninstall", PACKAGE)
+
+
+if __name__ == "__main__":
+    main()

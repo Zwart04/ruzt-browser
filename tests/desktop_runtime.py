@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Run the actual desktop executable against an isolated local web fixture."""
+
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import queue
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class Fixture(BaseHTTPRequestHandler):
+    download = b"Ruzt download check\n"
+
+    def do_GET(self):
+        if self.path.startswith("/probe/"):
+            self.server.events.put(self.path.removeprefix("/probe/"))
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/first")
+            self.end_headers()
+            return
+        if self.path == "/attachment":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", 'attachment; filename="check.txt"')
+            self.send_header("Content-Length", str(len(self.download)))
+            self.end_headers()
+            self.wfile.write(self.download)
+            return
+        if self.path.startswith("/favicon"):
+            self.send_error(404)
+            return
+        page = "Second" if self.path == "/second" else "First"
+        html = f'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{page} — Ruzt runtime</title><body><h1>{page} — Ruzt runtime</h1>
+<a href="/second">Same-tab link</a><br><a href="/second" target="_blank">New-tab link</a><br>
+<a href="/attachment">Download file</a>
+<script>
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d');
+ctx.fillStyle = '#369'; ctx.fillRect(0, 0, 1, 1);
+function report() {{
+    const pixel = ctx.getImageData(0, 0, 1, 1).data;
+    fetch(`/probe/${{location.pathname.slice(1)}}/${{innerWidth}}/${{innerHeight}}/${{pixel[3]}}`);
+}}
+addEventListener('pageshow', report);
+addEventListener('resize', report);
+</script>'''.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(html)
+
+    def log_message(self, *_):
+        pass
+
+
+@contextlib.contextmanager
+def web_fixture():
+    with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        server.events = queue.Queue()
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host = "localhost" if sys.platform == "darwin" else "127.0.0.1"
+        try:
+            yield f"http://{host}:{server.server_port}", server.events
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def profile_env(root, start):
+    root = Path(root)
+    env = os.environ | {
+        "HOME": str(root / "home"),
+        "USERPROFILE": str(root / "home"),
+        "APPDATA": str(root / "config"),
+        "LOCALAPPDATA": str(root / "data"),
+        "XDG_CONFIG_HOME": str(root / "config"),
+        "XDG_CACHE_HOME": str(root / "cache"),
+        "XDG_DATA_HOME": str(root / "data"),
+        "RUZT_START_URL": start,
+        "RUZT_DOWNLOADS_DIR": str(root / "downloads"),
+        "RUZT_EXTENSIONS_DIR": str(root / "extensions"),
+        "GSETTINGS_BACKEND": "memory",
+    }
+    for subdir in ("home", "config", "data", "cache"):
+        (root / subdir).mkdir()
+    env.pop("RUZT_SYNC_DIR", None)
+    # A global WebView2 override would merge tab and trusted chrome profiles.
+    env.pop("WEBVIEW2_USER_DATA_FOLDER", None)
+    return env
+
+
+def assert_paint(events, page):
+    deadline = time.monotonic() + 20
+    while (remaining := deadline - time.monotonic()) > 0:
+        name, width, height, alpha = events.get(timeout=remaining).split("/")
+        if name == page:
+            assert int(width) >= 300 and int(height) >= 96 and alpha == "255", (width, height, alpha)
+            print(f"{page}: committed and painted at {width}×{height}")
+            return
+    raise AssertionError(f"page did not render: {page}")
+
+
+def assert_saved_address(root, address, *, failed=False):
+    for _ in range(65):
+        paths = list(root.glob("**/session.json"))
+        if len(paths) == 1:
+            data = json.loads(paths[0].read_text(encoding="utf-8"))
+            if len(data["tabs"]) == 1:
+                tab = data["tabs"][0]
+                if tab["url"] == address and tab["title"].endswith(" — connection error") == failed:
+                    return
+        time.sleep(0.1)
+    raise AssertionError(f"session did not save {address}")
+
+
+def assert_x11_navigation(browser, root, url, events):
+    def xdo(*args):
+        return subprocess.check_output(["xdotool", *args], text=True, timeout=8).strip()
+
+    def navigate(address):
+        xdo("key", "ctrl+l", "sleep", "0.2", "key", "ctrl+a", "type", address)
+        xdo("key", "Return")
+
+    window = xdo("search", "--sync", "--onlyvisible", "--pid", str(browser.pid), "--name", "^Ruzt Browser$").splitlines()[0]
+    xdo("windowfocus", "--sync", window)
+    for filename in ("check.txt", "check (1).txt"):
+        navigate(url + "/attachment")
+        target = root / "downloads" / filename
+        for _ in range(50):
+            if target.is_file() and target.read_bytes() == Fixture.download:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError(f"download did not save correct bytes: {filename}")
+
+    # The same page must still reload; an attachment is not a navigation.
+    while not events.empty():
+        events.get_nowait()
+    xdo("key", "ctrl+r")
+    assert_paint(events, "first")
+    assert_saved_address(root, url + "/first")
+    print("Both attachments saved without replacing the page")
+
+    # Hold an unused port open without listening so the connection fails locally.
+    with socket.socket() as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        address = f"http://127.0.0.1:{unavailable.getsockname()[1]}/unavailable"
+        navigate(address)
+        assert_saved_address(root, address, failed=True)
+    navigate(url + "/first")
+    assert_paint(events, "first")
+    assert_saved_address(root, url + "/first")
+    print("Connection failure and recovery verified")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("browser", type=Path)
+    parser.add_argument("--x11-navigation", action="store_true")
+    args = parser.parse_args()
+    exe = args.browser.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="ruzt-desktop-smoke-") as folder, web_fixture() as (url, events):
+        root = Path(folder)
+        env = profile_env(root, url + "/redirect")
+        # WebView2's default tab profile is stored beside the executable.
+        launch = [shutil.copyfile(exe, root / exe.name) if os.name == "nt" else exe]
+        with (root / "browser.log").open("w+") as log:
+            browser = subprocess.Popen(launch, cwd=root, env=env, stdout=log, stderr=log)
+            try:
+                assert_paint(events, "first")
+                assert browser.poll() is None, f"browser exited: {browser.returncode}"
+                assert_saved_address(root, url + "/first")
+                if args.x11_navigation:
+                    assert_x11_navigation(browser, root, url, events)
+            except (AssertionError, queue.Empty, subprocess.SubprocessError):
+                log.seek(0)
+                print(log.read())
+                raise
+            finally:
+                if browser.poll() is None:
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/PID", str(browser.pid), "/T", "/F"], check=False, capture_output=True)
+                    else:
+                        browser.terminate()
+                    try:
+                        browser.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        browser.kill()
+                        browser.wait()
+
+
+if __name__ == "__main__":
+    main()

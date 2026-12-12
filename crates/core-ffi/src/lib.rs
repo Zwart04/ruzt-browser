@@ -10,22 +10,17 @@
 use browser_core::{MemoryBudget, PerformanceMode};
 use jni::objects::JClass;
 use jni::sys::jint;
-use jni::JNIEnv;
+use jni::EnvUnowned;
 
-/// `Native.memoryBudgetForRam(ramMiB: Long, mode: Int): IntArray`
-/// mode: 0=Eco 1=Balanced 2=Performance (Custom handled in-core settings later)
-/// returns [maxBackgroundRenderers, sleepAfterS, discardAfterS]
+/// `Native.memoryBudgetForRam(ramMiB: Long, mode: Int): Int`
+/// mode: 0=Eco 1=Balanced 2=Performance; returns max background renderers.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_ruzt_browser_Native_memoryBudgetForRam(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _class: JClass,
     ram_mib: i64,
     mode: i32,
 ) -> jint {
-    // Encode the triple into a single int via a static? No: JNI returning
-    // an array requires env calls; keep it simple and allocation-free by
-    // returning max_background_renderers and exposing the rest through a
-    // second call below. (Documented, not faked.)
     let mode = match mode {
         0 => PerformanceMode::Eco,
         2 => PerformanceMode::Performance,
@@ -38,7 +33,7 @@ pub extern "system" fn Java_com_ruzt_browser_Native_memoryBudgetForRam(
 /// `Native.sleepAfterSeconds(ramMiB: Long, mode: Int): Int`
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_ruzt_browser_Native_sleepAfterSeconds(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _class: JClass,
     ram_mib: i64,
     mode: i32,

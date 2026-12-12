@@ -1,285 +1,32 @@
-<!doctype html><html><head><meta charset="utf-8">
-<style>
- html,body{margin:0;height:100%;background:#dfe8f5;color:#1a1a1e;
-  font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
- #main{display:flex;flex-direction:column;height:100%;padding:8px 10px 8px;box-sizing:border-box;position:relative}
- #resizer{position:absolute;top:0;right:0;bottom:0;width:8px;cursor:ew-resize;z-index:20}
- body.icons #dl,body.icons #foot,body.icons #newtab,body.icons #wordmark,body.icons #task,body.icons #extpanel{display:none}
- body.icons .tab .t,body.icons .tab .x,body.icons .tab .grip{display:none}
- body.icons .tab{justify-content:center;padding:6px 0}
- body.icons #pins{flex-direction:column;align-items:center}
- body.icons #rail{flex-direction:column;align-items:center;gap:8px;padding:12px 0 6px}
- body.icons #head{justify-content:center}
- #head{display:flex;align-items:center;gap:2px;padding:2px 0 8px}
- .iconbtn{background:transparent;border:0;color:#5a5a62;width:27px;height:27px;border-radius:50%;cursor:pointer;font-size:16px;line-height:1;transition:background .15s ease,transform .1s ease;display:inline-flex;align-items:center;justify-content:center}
- .iconbtn:active{transform:scale(.92)}
- .iconbtn:hover{background:rgba(255,255,255,.65);color:#111114}
- .iconbtn.dim{opacity:.35;pointer-events:none}
- #head .sp{flex:1}
- #pins{display:flex;flex-wrap:wrap;gap:6px;padding:2px 2px 8px}
- .tile{width:40px;height:32px;border-radius:9px;background:rgba(255,255,255,.72);transition:background .15s ease,transform .12s ease;
-  display:flex;align-items:center;justify-content:center;cursor:pointer;
-  font-weight:650;font-size:12px;color:#2c2c32;border:1px solid rgba(0,0,0,.04)}
- .tile:hover{background:#fff}
- .tile.on{outline:2px solid rgba(26,26,30,.75);outline-offset:-1px}
- #list{flex:1;overflow-y:auto;min-height:0;padding-right:2px}
-  #head,#pins,#rail,#dl,#task,#extpanel,#foot{flex-shrink:0}
-  .extbtn{background:rgba(0,0,0,.07);border:0;color:inherit;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12px}
-  body.dark .extbtn{background:rgba(255,255,255,.12)}
- .tab{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;cursor:pointer;color:#3d3d44;transition:background .15s ease,color .15s ease}
- .tab:hover{background:rgba(255,255,255,.45)}
- .tab.on{background:rgba(255,255,255,.85);color:#111114}
- .tab .grip{visibility:hidden;color:#9a9aa2;font-size:11px;letter-spacing:1px}
- .tab.on .grip,.tab:hover .grip{visibility:visible}
- .tab .av{width:18px;height:18px;flex:0 0 18px;border-radius:5px;background:#fff;
-  display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:650;color:#33333a;
-  box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
-  .tab .av img{width:16px;height:16px;border-radius:4px;display:block}
-  .tile img{width:18px;height:18px;border-radius:4px;display:block}
- .tab .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .tab .x{opacity:0;color:#82828b;padding:0 3px}
- .tab .mutebtn{opacity:0;color:#82828b;padding:0 2px;display:inline-flex}
- .tab:hover .mutebtn{opacity:1}
- .tab .mutebtn.ismuted{opacity:1;color:#b3261e}
- .tab:hover .x{opacity:1}
- #newtab{margin-top:4px;padding:6px 8px;cursor:pointer;color:#6d6d75}
- #newtab:hover{color:#111114}
- #rail{display:flex;justify-content:center;gap:10px;padding:10px 0 4px}
- .dot{width:9px;height:9px;border-radius:50%;cursor:pointer;background:rgba(0,0,0,.22)}
- .dot.on{background:#1a1a1e;box-shadow:0 0 0 2px rgba(255,255,255,.85)}
- #dl{border-top:1px solid rgba(0,0,0,.08);padding-top:6px;max-height:32%;overflow-y:auto}
- .sec{font-size:10.5px;font-weight:600;letter-spacing:.08em;color:#6d6d75;margin:10px 2px 5px}
- .dlrow{padding:5px 8px;border-radius:7px;cursor:pointer}
- .dlrow:hover{background:rgba(255,255,255,.5)}
- .dlrow .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#2c2c32}
- .dlrow .s{color:#82828b;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- #magnetrow{display:flex;gap:6px;padding:4px 2px 2px}
- #magnet{flex:1;min-width:0;background:rgba(255,255,255,.75);border:1px solid rgba(0,0,0,.08);border-radius:9px;color:#111114;padding:6px 9px;font-size:12px;outline:none}
- #magnetadd{background:#111114;border:0;color:#fff;border-radius:9px;padding:6px 11px;cursor:pointer;font-size:12px}
- #extid{flex:1;min-width:0;background:rgba(255,255,255,.75);border:1px solid rgba(0,0,0,.08);border-radius:9px;color:#111114;padding:6px 9px;font-size:12px;outline:none}
- body.dark #extid{background:rgba(255,255,255,.10);color:#fff;border-color:rgba(255,255,255,.08)}
- #foot{display:flex;align-items:center;gap:4px;padding:6px 2px 0;border-top:1px solid rgba(0,0,0,.08)}
- #foot .iconbtn{color:#4a4a52}
- #foot .iconbtn.on{background:#3d7bff;color:#fff}
- #foot .sp{flex:1}
- #foot .hint{color:#82828b;font-size:11px}
- ::-webkit-scrollbar{width:8px}::-webkit-scrollbar-thumb{background:rgba(0,0,0,.18);border-radius:4px}
-
- body.dark{background:#101013;color:#ececf0}
- body.dark .tab{color:#b9b9c0}
- body.dark .tab:hover{background:rgba(255,255,255,.08)}
- body.dark .tab.on{background:rgba(255,255,255,.14);color:#fff}
- body.dark .tile{background:rgba(255,255,255,.10);color:#ececf0}
- body.dark .tile.on{outline-color:#ececf0}
- body.dark .dlrow .n{color:#d7d7dc}
- body.dark #dl{border-top-color:rgba(255,255,255,.10)}
- body.dark #foot{border-top-color:rgba(255,255,255,.10)}
- body.dark #magnet{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.12);color:#fff}
- body.dark #magnetadd{background:#ececf0;color:#0a0a0c}
- body.dark .iconbtn{color:#9a9aa2}
- body.dark .iconbtn:hover{background:rgba(255,255,255,.12);color:#fff}
- body.dark .dot{background:rgba(255,255,255,.55)}
- body.dark .dot.on{background:#ececf0;box-shadow:0 0 0 2px rgba(255,255,255,.25)}
- body.dark::-webkit-scrollbar-thumb{background:#333}
-</style></head><body>
-<div id="main">
-  <div id="head">
-    <button class="iconbtn" id="back" title="Back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
-    <button class="iconbtn" id="fwd" title="Forward"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg></button>
-    <button class="iconbtn" id="reload" title="Reload"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 3v5h-5"/><path d="M20 8A8 8 0 1 0 21 13"/></svg></button>
-    <span class="sp"></span>
-    <button class="iconbtn" id="collapse" title="Hide sidebar (Ctrl+B)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m11 7-5 5 5 5"/><path d="m18 7-5 5 5 5"/></svg></button>
+<!doctype html>
+<html lang="en" class="__THEME__"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Browser sidebar</title><style>__CHROME_CSS__</style></head>
+<body><aside id="sidebar" aria-label="Browser sidebar">
+  <div id="browsing" class="scroll">
+    <div id="pins" role="group" aria-label="Pinned tabs" hidden></div>
+    <div id="tabs" role="group" aria-label="Open tabs"></div>
+    <button id="newtab" data-action="newtab" title="New tab" aria-label="New tab">+ New tab</button>
   </div>
-  <div id="pins"></div>
-  <div id="list">
-    <div id="tabs"></div>
-    <div id="newtab">+ New tab</div>
-  </div>
-  <div id="rail"></div>
-  <div id="task" style="display:none;border-top:1px solid rgba(0,0,0,.08);padding-top:2px;max-height:32%;overflow-y:auto">
-    <div class="sec">TASK MANAGER</div>
-    <div id="tasklist"></div>
-  </div>
-  <div id="extpanel" style="display:none;border-top:1px solid rgba(0,0,0,.08);padding-top:2px;max-height:38%;overflow-y:auto">
-    <div class="sec">EXTENSIONS</div>
-    <div id="extlist"></div>
-    <div style="display:flex;gap:6px;padding:6px 2px 2px;flex-wrap:wrap">
-      <button id="extstore" class="extbtn">Chrome Web Store</button>
-      <button id="extdir" class="extbtn">Extensions folder</button>
+  <section id="panel" class="scroll" aria-labelledby="paneltitle" hidden>
+    <div id="panelhead"><h1 id="paneltitle"></h1><button class="icon" data-action="close_panel" title="Close panel" aria-label="Close panel" data-icon="close"></button></div>
+    <div id="downloads" hidden>
+      <div id="downloadlist"></div>
+      <form id="magnetform"><input id="magnet" placeholder="Paste a magnet link" aria-label="Magnet link" spellcheck="false" required><button class="pill">Add</button></form>
     </div>
-    <div style="display:flex;gap:6px;padding:2px 2px">
-      <input id="extid" placeholder="Extension ID (32 letters from store URL)" spellcheck="false">
-      <button id="extinstall" class="extbtn">Install</button>
+    <div id="extensions" hidden>
+      <div id="extensionlist"></div>
+      <div class="group"><button class="pill" data-action="extstore">Chrome Web Store</button><button class="pill" data-action="extdir">Extensions folder</button></div>
+      <form id="extensionform"><input id="extid" placeholder="Extension ID" aria-label="Extension ID from store URL" spellcheck="false" required><button class="pill">Install</button></form>
+      <p id="extstatus" class="note" role="status"></p>
+      <p class="note">Install by ID or load an unpacked extension. The store's Add to Chrome button does not work here. Extension compatibility depends on the system engine.</p>
     </div>
-    <div id="extstatus" style="color:#82828b;font-size:11px;padding:2px 8px 2px"></div>
-    <div style="color:#82828b;font-size:11px;padding:2px 8px 6px">Install by ID downloads the CRX from the Chrome Web Store update service into this folder. Content scripts then run in new tabs (reload existing pages). Background service workers are not supported by this engine — Ruzt is not Chromium, so the store's own &quot;Add to Chrome&quot; install cannot run here.</div>
-  </div>
-  <div id="dl">
-    <div class="sec">DOWNLOADS</div>
-    <div id="downloads"><div style="color:#82828b;padding:0 8px 4px">No downloads yet</div></div>
-    <div id="magnetrow"><input id="magnet" placeholder="Paste magnet link…" spellcheck="false"><button id="magnetadd">Add</button></div>
-  </div>
-  <div id="resizer" title="Drag to resize sidebar"></div>
-  <div id="foot">
-    <button class="iconbtn on" id="homebtn" title="Home"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.8V20h13V9.8"/></svg></button>
-    <button class="iconbtn" id="pinbtn" title="Pin / unpin current tab"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.2L6 21z"/></svg></button>
-    <button class="iconbtn" id="dlbtn" title="Downloads"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4 20h16"/></svg></button>
-    <button class="iconbtn" id="taskbtn" title="Task manager"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></button>
-    <span class="sp"></span>
-    <span id="extinfo" style="color:#6d6d75;font-size:11px"></span>
-    <span class="hint">Ctrl+B</span>
-  </div>
-</div>
-<script>
- const rail=document.getElementById('rail'), tabsEl=document.getElementById('tabs'),
-  pinEl=document.getElementById('pins'), dlEl=document.getElementById('downloads');
- function post(m){ window.ipc.postMessage(m); }
- document.getElementById('back').onclick=()=>post('back');
- document.getElementById('fwd').onclick=()=>post('forward');
- document.getElementById('reload').onclick=()=>post('reload');
- document.getElementById('collapse').onclick=()=>post('toggle_sidebar');
- document.getElementById('newtab').onclick=()=>post('newtab');
- document.getElementById('homebtn').onclick=()=>post('home');
- document.getElementById('pinbtn').onclick=()=>post('toggle_pin');
- document.getElementById('dlbtn').onclick=()=>{
-   const d=document.getElementById('dl');
-   d.style.display = d.style.display==='none' ? '' : 'none'; };
- document.getElementById('magnetadd').onclick=()=>{
-   const v=document.getElementById('magnet').value.trim();
-   if(v){ post('magnet:'+v); document.getElementById('magnet').value=''; } };
- document.getElementById('magnet').addEventListener('keydown',e=>{
-   if(e.key==='Enter') document.getElementById('magnetadd').click(); });
- function renderSpaces(list){ window.__ruzst_spaces=list;
-   rail.innerHTML='';
-   list.forEach(s=>{
-     const d=document.createElement('div'); d.className='dot'+(s.on?' on':'');
-     d.style.background=s.on?'#1a1a1e':'rgba(255,255,255,.75)'; d.title=s.name;
-     d.onclick=()=>post('space:'+s.id); rail.appendChild(d); });
-   if(list.length){
-     const on=list.find(x=>x.on);
-     if(on){ const darkMap={'#dfe8f5':'#232c3d','#dcefdf':'#223528','#f3e0e3':'#382a2e'};
-     document.body.style.background = window.__ruzst_dark ? (darkMap[on.color]||'#17171a') : on.color; } } }
- function tabRow(t){
-   const d=document.createElement('div'); d.className='tab'+(t.on?' on':'');
-   const g=document.createElement('span'); g.className='grip'; g.textContent='\u22ee';
-   const a=document.createElement('span'); a.className='av'; avatarInto(a,t);
-   const s=document.createElement('span'); s.className='t'; s.textContent=t.title||t.url;
-   const x=document.createElement('span'); x.className='x'; x.textContent='\u00d7';
-   const mb=document.createElement('span'); mb.className='mutebtn'+(t.muted?' ismuted':'');
-   mb.title=t.muted?'Unmute tab':'Mute tab';
-   mb.innerHTML=t.muted
-     ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>'
-     : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>';
-   mb.onclick=e=>{ e.stopPropagation(); post('mute:'+t.id); };
-   d.appendChild(g); d.appendChild(a); d.appendChild(s); d.appendChild(mb); d.appendChild(x);
-   d.onclick=e=>{ if(e.shiftKey){ post('peek:'+t.id); return; } post('tab:'+t.id); };
-   x.onclick=e=>{ e.stopPropagation(); post('close:'+t.id); };
-   return d; }
- function renderTabs(pinned,today){
-   pinEl.innerHTML=''; tabsEl.innerHTML='';
-   if(!pinned.length){ pinEl.style.display='none'; } else { pinEl.style.display=''; }
-   pinned.forEach(t=>{
-     const d=document.createElement('div'); d.className='tile'+(t.on?' on':'');
-     d.title=t.title||t.url; avatarInto(d,t);
-     d.onclick=e=>{ if(e.shiftKey){ post('peek:'+t.id); return; } post('tab:'+t.id); }; pinEl.appendChild(d); });
-   today.forEach(t=>tabsEl.appendChild(tabRow(t))); }
- function renderDownloads(list){
-   dlEl.innerHTML='';
-   if(!list.length){ dlEl.innerHTML='<div style="color:#82828b;padding:0 8px 4px">No downloads yet</div>'; return; }
-   list.forEach(d=>{
-     const r=document.createElement('div'); r.className='dlrow';
-     const n=document.createElement('div'); n.className='n'; n.textContent=(d.kind==='torrent'?'Torrent: ':'')+d.label;
-     const s=document.createElement('div'); s.className='s'; s.textContent=d.status+(d.detail?' · '+d.detail:'');
-     r.appendChild(n); r.appendChild(s); r.onclick=()=>post('dl:'+d.id); dlEl.appendChild(r); }); }
-  function setMode(m){ document.body.classList.toggle('icons', m==='icons'); }
- document.getElementById('taskbtn').onclick=function(){
-   const t=document.getElementById('task');
-   const opening = t.style.display==='none';
-   t.style.display = opening ? '' : 'none';
-   if(opening) post('task'); };
- function renderTask(list){
-   const el=document.getElementById('tasklist'); if(!el) return;
-   el.innerHTML='';
-   const live=list.filter(function(x){return x.live;}).length;
-   const known=list.reduce(function(a,x){return a+(x.est||0);},0);
-   const hdr=document.createElement('div');
-   hdr.style.cssText='padding:0 8px 4px;color:#82828b;font-size:11.5px';
-   hdr.textContent=list.length+' tabs · '+live+' live'+(known?(' · ~'+known+' MiB known'):'');
-   el.appendChild(hdr);
-   list.forEach(function(t){
-     const r=document.createElement('div'); r.className='dlrow';
-     r.style.display='flex'; r.style.alignItems='center'; r.style.gap='8px';
-     const n=document.createElement('div'); n.className='n'; n.style.flex='1';
-     n.textContent=(t.title||t.url)+' — '+t.state+(t.live?'':' (no renderer)');
-     r.appendChild(n);
-     if(t.state==='Background' && t.live){
-       const b=document.createElement('button'); b.textContent='Discard';
-       b.style.cssText='background:rgba(0,0,0,.07);border:0;border-radius:7px;padding:3px 8px;font-size:11px;cursor:pointer';
-       b.onclick=function(ev){ ev.stopPropagation(); post('discard:'+t.id); };
-       r.appendChild(b);
-     }
-     el.appendChild(r); }); }
- function setExtInfo(t){ const e=document.getElementById('extinfo'); if(e) e.textContent=t; }
- function setExtStatus(t){ const e=document.getElementById('extstatus'); if(e) e.textContent=t; }
- function refreshExtPanel(list){
-   const el=document.getElementById('extlist'); el.innerHTML='';
-   if(!list.length){
-     const d=document.createElement('div');
-     d.style.cssText='color:#82828b;padding:0 8px 4px';
-     d.textContent='No extensions installed yet. Browse the Chrome Web Store, download a CRX, unzip it, and put its folder in the extensions folder (button below) — then reopen this panel.';
-     el.appendChild(d); return;
-   }
-   list.forEach(function(t){
-     const r=document.createElement('div'); r.className='dlrow';
-     const n=document.createElement('div'); n.className='n'; n.textContent=t.name+'  v'+t.ver;
-     const s=document.createElement('div'); s.className='s';
-     s.textContent=t.scripts+' content script(s)'+(t.bg?' · background declared (not run by this runtime)':'')+' · '+t.dir;
-     r.appendChild(n); r.appendChild(s); el.appendChild(r); });
- }
- function renderExtPanel(list){
-   const p=document.getElementById('extpanel');
-   p.style.display = p.style.display==='none' ? '' : 'none';
-   refreshExtPanel(list);
- }
- document.getElementById('extstore').onclick=()=>post('extstore');
- document.getElementById('extdir').onclick=()=>post('extdir');
- document.getElementById('extinstall').onclick=()=>{
-   const v=document.getElementById('extid').value.trim();
-   if(v){ setExtStatus('Installing '+v+' …'); post('extinstall:'+v); }
- };
-  let dragging=false;
-  const rz=document.getElementById('resizer');
-  rz.addEventListener('mousedown',function(e){ dragging=true; e.preventDefault(); });
-  window.addEventListener('mousemove',function(e){ if(dragging) post('resize:'+e.clientX); });
-  window.addEventListener('mouseup',function(){ dragging=false; });
-
- let __iconStyle='letters';
- function setTheme(m){
-   document.body.classList.toggle('dark', m==='dark');
-   window.__ruzst_dark = (m==='dark');
-   if(window.__ruzst_spaces) renderSpaces(window.__ruzst_spaces);
- }
- function hostOf(u){ try { return new URL(u).hostname; } catch(e){ return ''; } }
- function avatarInto(span, t){
-   span.textContent=(t.title||t.url||'?')[0].toUpperCase();
-   const h=hostOf(t.url);
-   const showLetter=()=>{ span.textContent=(t.title||t.url||'?')[0].toUpperCase(); };
-   const tryS2=()=>{
-     if(!h) return;
-     const img=document.createElement('img');
-     img.src='https://www.google.com/s2/favicons?domain='+encodeURIComponent(h)+'&sz=32';
-     img.alt=''; img.width=16; img.height=16;
-     img.onerror=function(){ img.remove(); showLetter(); };
-     span.textContent=''; span.appendChild(img);
-   };
-   if(t.icon){
-     const img=document.createElement('img');
-     img.src=t.icon; img.alt='';
-     img.onerror=function(){ img.remove(); tryS2(); };
-     span.textContent=''; span.appendChild(img);
-   } else {
-     tryS2();
-   }
- }
- function setIconStyle(s){ window.__iconStyle=s; }
-</script></body></html>
+    <div id="tasks" hidden><div id="tasklist"></div></div>
+  </section>
+  <footer id="foot">
+    <div class="group"><button class="icon" data-action="toggle_pin" title="Pin or unpin current tab" aria-label="Pin or unpin current tab" data-icon="pin"></button></div>
+    <div id="rail" role="group" aria-label="Spaces"></div>
+    <div class="group"><button class="icon" data-action="task" title="Task manager" aria-label="Task manager" data-icon="task"></button></div>
+  </footer>
+  <div id="resizer" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0"></div>
+</aside><script>__CHROME_JS__</script></body></html>

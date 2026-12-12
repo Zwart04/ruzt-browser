@@ -12,28 +12,15 @@ Built on the web engines already in Windows, macOS, Linux and Android, so it sta
 
 [![CI](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-> **Development status (2026-12-11):** `v0.1.6` is the latest published
-> release. It adds an internal New Tab page (new tabs no longer open the
-> start-page search homepage), a working Extensions panel/page with
-> Chrome Web Store browsing, install-by-ID CRX installs and unpacked
-> Chrome-extension content scripts (see [progres.md](progres.md) §3.8–§3.9
-> for the honest capability limits), fullscreen window controls in both
-> custom button styles (plus F11), and a draggable, persisted tab-bar
-> height in tabstrip layout. Address-bar search suggestions, focus
-> hardening, and the flicker/stale-address fixes from the v0.1.6 test
-> builds are included. Verified headless (Xvfb X11 + nested Weston:
-> typing, suggestions, extension injection, fullscreen enter/exit,
-> resize fuzz) and syntax-level on Windows/macOS via CI builds; the
-> GNOME Wayland fixes that landed in `v0.1.5` were confirmed normal on
-> the reporter's real machine (2026-12-11) — a fresh GNOME retest of
-> `v0.1.6` remains the last verification gate. See §3.5–§3.9 in
-> [progres.md](progres.md) for evidence.
+> **Unreleased changes:** unified window controls, a foldable sidebar or
+> resizable top tabs, local address suggestions, and fixes for Linux downloads
+> and Android navigation. `v0.1.6` remains the latest published download.
 
 <br clear="all">
 
 <img src="docs/images/desktop.png" alt="Ruzt Browser on the desktop: spaces, pins, tab rows in a tinted sidebar, and a page beside them" width="100%">
 
-<sub>Ruzt on the desktop — spaces in colour, pins, tabs down the side, and the page beside them.</sub>
+<sub>Desktop screenshot from an earlier build.</sub>
 
 ---
 
@@ -49,15 +36,13 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
   LRU eviction with hysteresis, protected tabs, RAM-tier budgets).
 - **Lazy tabs** — a saved tab is metadata, not a live WebView. Restoring
   100 tabs creates renderers only for visible ones; idle background tabs
-  are discarded first-in-last-out under memory pressure.
+  are discarded least-recently-used first under memory pressure.
 - **First-run welcome** — a multi-step setup wizard (walking-crab
   animation, sidebar vs tab-strip, letter vs site icons, window-control
   style, start page, shortcuts) shown only on first launch.
-- **Built-in adblock** — EasyList/EasyPrivacy rule engine with a blocked
-  counter. Windows filters at the network layer through WebView2; Linux
-  currently injects cosmetic rules only because WebKitGTK 4.1 lacks the
-  network content-filter symbols; macOS network filtering is not
-  implemented and is not claimed.
+- **Built-in adblock** — Windows filters requests through WebView2.
+  Linux and macOS apply cosmetic filters; Ruzt does not provide network
+  ad blocking on those platforms.
 - **Downloads & torrents** — HTTP downloads are tracked in the sidebar
   (saved to `Downloads/Ruzt`); paste a `magnet:` link to torrent via the
   embedded librqbit engine.
@@ -76,11 +61,11 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
 
 | Platform | Engine | Extensions | Status |
 |---|---|---|---|
-| Windows | WebView2 Evergreen (system runtime) | Native WebView2 (unpacked folders) | ✅ Build + link green in CI (`.exe` shipped); GUI runtime not exercised by CI |
-| macOS | WKWebView (system) | Ruzt Extension Runtime (injected subset) | ✅ Build + link green in CI (`.dmg` shipped); GUI runtime not exercised by CI |
-| Linux | WebKitGTK 4.1 (system) | Ruzt Extension Runtime (injected subset) | ✅ X11 verified (full Xvfb regression, 2026-12-11). ✅ Wayland: GTK-native shell verified under nested Weston and on a real GNOME Wayland machine (normal after the `v0.1.5` fix; `v0.1.4` had regressed there — window grew, then crashed). (`v0.1.3` was X11/Xwayland-only.) |
-| Android | System WebView | — (none, by platform design) | ✅ Runs on Android 15 emulator: navigation, rendering, JS, JNI Rust budget; physical device not tested |
-| iOS | WKWebView | — (none, by platform design) | 🚧 Skeleton source (`apps/ios/`), needs Xcode to build |
+| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | Unreleased change passes `cargo xwin check` for x86_64 MSVC on Debian 13 (2026-12-12). Windows GUI not tested. |
+| macOS | WKWebView | Injected subset | Published DMG available; revised shell still needs an Apple SDK build and native GUI verification. |
+| Linux | WebKitGTK 4.1 | Injected subset | Navigation, repeat downloads and session restore tested on Debian 13 x86_64 (2026-12-12) with Xvfb/Openbox and a native Wayland client on nested Weston 14. Physical GNOME retest pending. |
+| Android | System WebView | None | Unreleased APK tested on an Android 15 (API 35) x86_64 emulator (2026-12-12): redirect, Back/Forward and tab switching. Physical devices not tested. |
+| iOS | WKWebView | None | Source skeleton only; no native build verified. |
 
 Extension details: background/service-worker execution is **not** supported
 by the injected macOS/Linux runtime and is reported as such. See
@@ -129,10 +114,8 @@ cargo build --release -p ruzt-desktop
 ./target/release/ruzt-browser
 ```
 
-- `main` (GTK-native): GTK picks **Wayland or X11** itself; do not force
-  `GDK_BACKEND`. Verified on X11 (Xvfb), under nested Weston, and on a real
-  GNOME Wayland machine (normal on `v0.1.5`). If anything looks off on
-  other setups, `GDK_BACKEND=x11 ./ruzt-browser` falls back to Xwayland.
+- GTK selects Wayland or X11. On systems with Xwayland, `GDK_BACKEND=x11`
+  can still be specified explicitly for troubleshooting.
 - See [progres.md](progres.md) for what has actually been tested.
 
 > Rust ≥ 1.100 note (Linux dev hosts): if linking fails with
@@ -197,10 +180,13 @@ Install notes: the macOS DMG is unsigned (right-click → Open on first
 launch); the Windows build is unsigned (SmartScreen → More info → Run);
 the Android APK is debug-signed for sideloading.
 
-GitHub Actions (`.github/workflows/ci.yml`) tests the Rust core and builds
-the desktop app on real **Ubuntu / Windows / macOS** runners and packages the
-Android APK on every push. Downloadable artifacts are attached to workflow
-runs; signed releases are on the roadmap (see `MASTER_PROMPT.md` §24–25).
+CI is configured to build and smoke-test WebKitGTK (Xvfb), WebView2 and
+WKWebView on their OS runners, and to test the APK on an Android 15 emulator.
+These checks do not replace the native device and installation tests in
+[`progres.md`](progres.md#6-gerbang-verifikasi-sebelum-rilis-berikutnya).
+
+The Release workflow runs manually on an existing version tag and only
+creates a draft. Publish it only after the release checklist passes.
 
 ## Security & privacy
 

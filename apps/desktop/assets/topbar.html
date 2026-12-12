@@ -1,243 +1,39 @@
-<!doctype html><html><head><meta charset="utf-8">
-<style>
- html,body{margin:0;height:100%;background:#ffffff;color:#1a1a1e;display:flex;flex-direction:column;
-  font:13px -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden}
- #row{display:flex;align-items:center;gap:8px;flex:0 0 52px;height:52px;padding:0 14px}
- #tabstrip{display:none;align-items:center;gap:6px;padding:6px 12px 0;overflow-x:auto;box-sizing:border-box}
- .tchip{display:flex;align-items:center;gap:7px;padding:5px 10px;border-radius:999px;background:rgba(0,0,0,.06);color:#3d3d44;font-size:12.5px;cursor:pointer;white-space:nowrap;max-width:220px}
- .tchip.on{background:#111114;color:#fff}
- .tchip .t{overflow:hidden;text-overflow:ellipsis}
- .tchip .x{opacity:.6;padding:0 2px}
- body.dark{background:#17171a;color:#ececf0}
- body.dark #addr{background:rgba(255,255,255,.10);color:#fff}
- body.dark #addr:focus{background:rgba(255,255,255,.16)}
- body.dark .navbtn{color:#c9c9cf}
- body.dark .navbtn:hover{background:rgba(255,255,255,.12);color:#fff}
- body.dark .tchip{background:rgba(255,255,255,.10);color:#d7d7dc}
- body.dark .tchip.on{background:#ececf0;color:#111114}
- .navbtn{flex:0 0 auto;width:32px;height:32px;border-radius:50%;background:transparent;border:0;transition:background .15s ease,transform .1s ease;
-  color:#5a5a62;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;position:relative;padding:0}
- .navbtn:active{transform:scale(.92)}
- .navbtn:hover{background:rgba(0,0,0,.06);color:#111114}
- #crab{width:34px;height:34px;color:#8a8a92}
- #crab .bob{animation:crab-bob 2.6s ease-in-out infinite alternate}
- #crab .legs{transform-origin:24px 15px;animation:crab-step .9s ease-in-out infinite alternate}
- @keyframes crab-bob{from{transform:translateY(0)}to{transform:translateY(-1.1px)}}
- @keyframes crab-step{from{transform:rotate(-3.5deg)}to{transform:rotate(3.5deg)}}
- @media (prefers-reduced-motion:reduce){#crab .bob,#crab .legs{animation:none}}
- body.dark #crab{color:#b9b9c0}
- #addrwrap{flex:1;display:flex;justify-content:center;min-width:0;position:relative}
- #addr{transition:background .15s ease;flex:0 1 612px;min-width:0;width:auto;height:33px;border:0;border-radius:999px;background:rgba(0,0,0,.06);color:#111114;
-  padding:0 16px;font-size:13.5px;outline:none;text-align:left}
- #addr:focus{background:rgba(0,0,0,.09)}
-  #enginebtn{flex:0 0 auto;width:26px;height:26px;border-radius:50%;border:0;background:#de5833;color:#fff;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transition:filter .15s ease,transform .1s ease}
-  #enginebtn:hover{filter:brightness(1.12)}
-  #enginebtn:active{transform:scale(.92)}
-  #suggest{position:absolute;top:40px;left:34px;right:0;background:#fff;color:#111114;border-radius:12px;box-shadow:0 10px 28px rgba(0,0,0,.30);overflow-y:auto;max-height:172px;display:none;z-index:60;text-align:left}
-  .sug{padding:9px 14px;cursor:pointer;display:flex;gap:8px;align-items:center;font-size:13px}
-  .sug:hover,.sug.sel{background:rgba(0,0,0,.06)}
-  .sug .go{margin-left:auto;font-size:11px;opacity:.55;flex:0 0 auto}
-  body.dark #suggest{background:#26262c;color:#ececf0}
-  body.dark .sug:hover,body.dark .sug.sel{background:rgba(255,255,255,.10)}
- #dlcount{position:absolute;top:0;right:-1px;background:#3d7bff;color:#fff;font-size:10px;font-weight:700;
-  min-width:15px;height:15px;border-radius:8px;display:none;align-items:center;justify-content:center;padding:0 4px}
- #extcount{position:absolute;top:0;right:-1px;background:#3d7bff;color:#fff;font-size:10px;font-weight:700;min-width:15px;height:15px;border-radius:8px;display:none;align-items:center;justify-content:center;padding:0 4px}
-</style></head><body>
-<div id="tabstrip"></div>
-<div id="row">
- <span id="winleft" style="display:none;align-items:center;gap:7px"></span>
- <button class="navbtn" id="crab" title="Ruzt home" aria-label="Ruzt home">
-  <svg width="26" height="17" viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-   <g class="bob">
-    <path d="M17 8 15 3"/><path d="M31 8 33 3"/>
-    <circle cx="15" cy="2.4" r="1.5" fill="currentColor" stroke="none"/>
-    <circle cx="33" cy="2.4" r="1.5" fill="currentColor" stroke="none"/>
-    <path d="M12 14C6 12 3 8 5 4c3 2 5 1 6 0 1 4 3 6 5 7"/>
-    <path d="M36 14c6-2 9-6 7-10-3 2-5 1-6 0-1 4-3 6-5 7"/>
-    <path d="M12 14c0-4 5-6 12-6s12 2 12 6-5 6-12 6-12-2-12-6Z"/>
-    <g class="legs">
-     <path d="M14 19 8 25 4 24"/><path d="M18 21 14 28 9 28"/>
-     <path d="M30 21 34 28 39 28"/><path d="M34 19 40 25 44 24"/>
-    </g>
-   </g>
-  </svg>
- </button>
- <button class="navbtn" id="sidebtn" title="Toggle sidebar (Ctrl+B)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/></svg></button>
- <div id="addrwrap"><button id="enginebtn" title="Search engine: DuckDuckGo (click to change)"><img id="engicon" alt="" style="width:16px;height:16px;border-radius:50%;display:none"><span id="engletter">D</span></button><input id="addr" placeholder="Search or enter address" spellcheck="false"><div id="suggest"></div></div>
- <button class="navbtn" id="extbtn" title="Extensions"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4a2 2 0 1 1 4 0h6v6a2 2 0 1 0 0 4v6h-6a2 2 0 1 1-4 0H4v-6a2 2 0 1 0 0-4V4h6z"/></svg><span id="extcount"></span></button>
- <button class="navbtn" id="splitbtn" title="Split view (Ctrl+Backslash)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></button>
- <button class="navbtn" id="dlbtn" title="Downloads"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="m6.5 10.5 5.5 5.5 5.5-5.5"/><path d="M4 20h16"/></svg><span id="dlcount"></span></button>
- <button class="navbtn" id="new" title="New tab"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
- 
-<span id="winright" style="display:none;align-items:center;margin-left:2px"></span>
-</div>
-<script>
- const addr=document.getElementById('addr');
- function post(m){ window.ipc.postMessage(m); }
- document.getElementById('new').onclick=()=>post('newtab');
- document.getElementById('crab').onclick=()=>post('home');
- document.getElementById('sidebtn').onclick=()=>post('toggle_sidebar');
- document.getElementById('dlbtn').onclick=()=>post('show_downloads');
- document.getElementById('splitbtn').onclick=()=>post('split');
- document.getElementById('extbtn').onclick=()=>post('ext_menu');
- addr.addEventListener('keydown',e=>{
-    if(e.key==='Enter'){
-       if(sugSel>=0&&sugItems[sugSel]) submitAddr(sugItems[sugSel].v);
-       else submitAddr(addr.value);
-       return; }
-     if(e.key==='ArrowDown'&&sugItems.length){ e.preventDefault(); sugSel=Math.min(sugSel+1,sugItems.length-1); sugPaint(); return; }
-     if(e.key==='ArrowUp'&&sugItems.length){ e.preventDefault(); sugSel=Math.max(sugSel-1,0); sugPaint(); return; }
-     if(e.key==='Escape'&&sugItems.length){ sugHide(); return; }
-     if(e.key==='F11'){ e.preventDefault(); post('winfull'); return; }
-    if(e.ctrlKey||e.metaKey){
-      const k=e.key.toLowerCase();
-      if(k==='t'){ e.preventDefault(); post('newtab'); }
-      else if(k==='w'){ e.preventDefault(); post('close_active'); }
-      else if(k==='b'){ e.preventDefault(); post('toggle_sidebar'); }
-      else if(k==='r'){ e.preventDefault(); post('reload'); }
-      else if(k==='\\'){ e.preventDefault(); post('split'); }
-      else if(k>='1'&&k<='9'){ e.preventDefault(); post('tabindex:'+(k.charCodeAt(0)-49)); }
-    }
-  });
- let addrDirty=false;
- function setAddress(u){ if(!addrDirty) addr.value=u; }
- function setAddressForce(u){ addrDirty=false; addr.value=u; }
- function setDlCount(n){ const e=document.getElementById('dlcount');
-   e.textContent=n; e.style.display=n>0?'flex':'none'; }
- function setExt(n){ const e=document.getElementById('extcount'); e.textContent=n; e.style.display=n>0?'flex':'none'; }
- function focusAddress(){ if(document.activeElement===addr) return true; addr.focus(); addr.select(); return document.activeElement===addr; }
-  function focusAddressForce(){ addr.focus(); addr.select(); return document.activeElement===addr; }
-  const sugEl=document.getElementById('suggest');
-  let sugTimer=null, sugItems=[], sugSel=-1, sugEngine='duckduckgo', sugOpenAnnounced=false;
-  const SITES={youtube:'www.youtube.com',yt:'www.youtube.com',google:'www.google.com',gmail:'mail.google.com',github:'github.com',facebook:'www.facebook.com',instagram:'www.instagram.com',tiktok:'www.tiktok.com',wikipedia:'www.wikipedia.org',reddit:'www.reddit.com',amazon:'www.amazon.com',tokopedia:'www.tokopedia.com',shopee:'shopee.co.id',detik:'www.detik.com',kompas:'www.kompas.com',whatsapp:'www.whatsapp.com',spotify:'open.spotify.com',netflix:'www.netflix.com',twitch:'www.twitch.tv',discord:'discord.com',linkedin:'www.linkedin.com',chatgpt:'chatgpt.com',canva:'www.canva.com',figma:'www.figma.com',medium:'medium.com',stackoverflow:'stackoverflow.com',maps:'maps.google.com',drive:'drive.google.com',x:'x.com',twitter:'twitter.com',gitlab:'gitlab.com',bing:'www.bing.com',duckduckgo:'duckduckgo.com',ddg:'duckduckgo.com',pinterest:'www.pinterest.com',zoom:'zoom.us',telegram:'web.telegram.org',outlook:'outlook.live.com',yahoo:'www.yahoo.com',fb:'www.facebook.com',ig:'www.instagram.com',wa:'www.whatsapp.com'};
-  function sugHide(){ if(sugOpenAnnounced){ sugOpenAnnounced=false; post('suggest:0'); } sugEl.style.display='none'; sugItems=[]; sugSel=-1; }
-  function sugPaint(){
-    sugEl.innerHTML='';
-    sugItems.forEach(function(it,idx){
-      const row=document.createElement('div');
-      row.className='sug'+(idx===sugSel?' sel':'');
-      const t=document.createElement('span'); t.textContent=it.t;
-      const go=document.createElement('span'); go.className='go'; go.textContent=it.go;
-      row.appendChild(t); row.appendChild(go);
-      row.onmousedown=function(ev){ ev.preventDefault(); submitAddr(it.v); };
-      sugEl.appendChild(row);
-    });
-    sugEl.style.display=sugItems.length?'block':'none';
-    if(sugItems.length&&!sugOpenAnnounced){ sugOpenAnnounced=true; post('suggest:1'); }
-  }
-  function submitAddr(v){ addrDirty=false; sugHide(); addr.value=v; addr.blur(); post('nav:'+v); }
-  function renderSuggest(q, list){
-    if(addr.value.trim()!==q) return;
-    const items=[];
-    const site=SITES[q.toLowerCase()];
-    if(site) items.push({t:site,v:'https://'+site,go:'Visit'});
-    (list||[]).forEach(function(s){ if(s&&s!==q) items.push({t:s,v:s,go:'Search'}); });
-    sugItems=items.slice(0,8); sugSel=items.length?0:-1; sugPaint();
-  }
-  addr.addEventListener('input',()=>{
-    addrDirty=true;
-    const q=addr.value.trim();
-    clearTimeout(sugTimer);
-    if(q.length<2||q.includes('://')||q.includes('/')||q.includes('.')){ sugHide(); return; }
-    const site=SITES[q.toLowerCase()];
-    if(site){ sugItems=[{t:site,v:'https://'+site,go:'Visit'}]; sugSel=0; sugPaint(); }
-    sugTimer=setTimeout(()=>post('suggestq:'+q),180);
-  });
-  addr.addEventListener('blur',()=>{ addrDirty=false; setTimeout(sugHide,150); });
-  const eng=document.getElementById('enginebtn');
-  eng.onclick=()=>{ post('cycle_engine'); focusAddress(); };
-  function setEngine(e){
-    const map={duckduckgo:['D','#de5833','DuckDuckGo','duckduckgo.com'],google:['G','#4285f4','Google','www.google.com'],bing:['B','#0c8484','Bing','www.bing.com']};
-    sugEngine=e; sugHide();
-    const m=map[e]||map.duckduckgo;
-    const letter=document.getElementById('engletter');
-    const icon=document.getElementById('engicon');
-    letter.textContent=m[0]; letter.style.color=m[1];
-    eng.style.background='#fff';
-    eng.title='Search engine: '+m[2]+' (click to change)';
-    icon.style.display='none'; letter.style.display='';
-    icon.onerror=function(){ icon.style.display='none'; letter.style.display=''; };
-    icon.onload=function(){ icon.style.display=''; letter.style.display='none'; };
-    icon.src='https://'+m[3]+'/favicon.ico';
-  }
-
- function setTheme(m){ document.body.classList.toggle('dark', m==='dark'); }
- function setStrip(on){ document.getElementById('tabstrip').style.display = on?'flex':'none'; }
- function renderTabsTop(list){
-   const el=document.getElementById('tabstrip'); el.innerHTML='';
-   list.forEach(function(t){
-     const c=document.createElement('div'); c.className='tchip'+(t.on?' on':'');
-     const a=document.createElement('span'); a.textContent=(t.title||t.url||'?')[0].toUpperCase();
-     const s2=document.createElement('span'); s2.className='t'; s2.textContent=t.title||t.url;
-     const x=document.createElement('span'); x.className='x'; x.textContent='\u00d7';
-     c.appendChild(a); c.appendChild(s2); c.appendChild(x);
-     c.onclick=function(){ post('tab:'+t.id); };
-     x.onclick=function(e){ e.stopPropagation(); post('close:'+t.id); };
-     el.appendChild(c); });
-   const nb=document.createElement('div'); nb.className='tchip'; nb.textContent='+';
-   nb.onclick=function(){ post('newtab'); }; el.appendChild(nb);
-   const hb=document.createElement('div'); hb.id='tabgrip'; hb.title='Drag to resize tab bar';
-   hb.textContent='\u2195';
-   hb.style.cssText='flex:0 0 auto;cursor:ns-resize;opacity:.55;padding:2px 7px;font-size:12px;user-select:none';
-   el.appendChild(hb);
- }
- function setTabstripH(h){ document.getElementById('tabstrip').style.height=h+'px'; }
- let stripDrag=null;
- document.getElementById('tabstrip').addEventListener('mousedown',function(e){
-   if(e.target.id!=='tabgrip') return;
-   const el=document.getElementById('tabstrip');
-   stripDrag={y:e.clientY,h:parseFloat(el.style.height)||40};
-   e.preventDefault(); e.stopPropagation();
- });
- window.addEventListener('mousemove',function(e){
-   if(!stripDrag) return;
-   const h=Math.max(28,Math.min(84,stripDrag.h+(e.clientY-stripDrag.y)));
-   document.getElementById('tabstrip').style.height=h+'px';
-   post('tabbarresize:'+h.toFixed(0));
- });
- window.addEventListener('mouseup',function(){
-   if(stripDrag){ stripDrag=null; post('tabbarresizedone'); }
- });
- function setWinControls(style){
-   const L=document.getElementById('winleft'), R=document.getElementById('winright');
-   L.innerHTML=''; R.innerHTML=''; L.style.display='none'; R.style.display='none';
-   function dot(color, act, title, svg){
-     const b=document.createElement('button'); b.className='navbtn'; b.title=title;
-     b.style.cssText='width:15px;height:15px;border-radius:50%;padding:0;background:'+color+';color:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center';
-     b.innerHTML=svg;
-     b.onclick=function(){ post(act); }; return b; }
-   function wbtn(svg, act, title, danger){
-     const b=document.createElement('button'); b.className='navbtn'; b.title=title;
-     b.style.cssText='width:44px;height:30px;border-radius:6px';
-     if(danger) b.onmouseover=function(){ b.style.background='#e81123'; b.style.color='#fff'; };
-     b.onmouseout=function(){ b.style.background='transparent'; b.style.color=''; };
-     b.innerHTML=svg; b.onclick=function(){ post(act); }; return b; }
-   const MIN='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12h16"/></svg>';
-   const MAX='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>';
-   const X='<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>';
-   const FULL='<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
-   const sX='<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>';
-   const sMIN='<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M4 12h16"/></svg>';
-   const sMAX='<svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 4v16M4 12h16"/></svg>';
-   const sFULL='<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
-   if(style==='macos'){
-     L.style.display='flex';
-     L.appendChild(dot('#ff5f57','winclose','Close',sX));
-     L.appendChild(dot('#febc2e','winmin','Minimise',sMIN));
-     L.appendChild(dot('#28c840','winmax','Maximise',sMAX));
-     L.appendChild(dot('#3d7bff','winfull','Full screen (F11)',sFULL));
-   } else if(style==='windows'){
-     R.style.display='flex';
-     R.appendChild(wbtn(FULL,'winfull','Full screen (F11)'));
-     R.appendChild(wbtn(MIN,'winmin','Minimise'));
-     R.appendChild(wbtn(MAX,'winmax','Maximise'));
-     R.appendChild(wbtn(X,'winclose','Close',true));
-   }
- }
- document.getElementById('row').addEventListener('mousedown', function(e){
-   if(!e.target.closest('button,input,#tabstrip')) post('drag_window');
- });
- document.getElementById('row').addEventListener('dblclick', function(e){
-   if(!e.target.closest('button,input,#tabstrip')) post('winmax');
- });
-</script></body></html>
+<!doctype html>
+<html lang="en" class="__THEME__"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Browser toolbar</title><style>__CHROME_CSS__</style></head>
+<body>
+<header id="bar" class="left">
+  <div id="window" class="group" role="group" aria-label="Window controls">
+    <button class="icon caption close" data-action="winclose" title="Close window" aria-label="Close window" data-icon="close"></button>
+    <button class="icon caption min" data-action="winmin" title="Minimize window" aria-label="Minimize window" data-icon="minus"></button>
+    <button class="icon caption full" id="full" data-action="winfull" title="Enter full screen (F11)" aria-label="Enter full screen" data-icon="full"></button>
+    <button class="icon" id="max" data-action="winmax" title="Maximize window" aria-label="Maximize window" data-icon="max"></button>
+  </div>
+  <div class="group">
+    <button class="icon" data-action="toggle_sidebar" title="Cycle sidebar (Ctrl+B)" aria-label="Cycle sidebar" data-icon="sidebar"></button>
+    <button class="icon" data-action="back" title="Back" aria-label="Back" data-icon="back"></button>
+    <button class="icon" data-action="forward" title="Forward" aria-label="Forward" data-icon="forward"></button>
+    <button class="icon" data-action="reload" title="Reload" aria-label="Reload" data-icon="reload"></button>
+  </div>
+  <form id="location" role="search">
+    <button type="button" class="icon" id="engine" data-action="cycle_engine" title="Search engine: DuckDuckGo" aria-label="Change search engine">D</button>
+    <input id="addr" type="text" placeholder="Search or enter address" aria-label="Search or enter address" aria-controls="suggest" autocomplete="off" spellcheck="false">
+  </form>
+  <div class="group">
+    <button class="icon" id="crab" data-action="home" title="Home" aria-label="Home">
+      <svg viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M17 8 15 3m16 5 2-5M12 14C6 12 3 8 5 4c3 2 5 1 6 0 1 4 3 6 5 7m20 3c6-2 9-6 7-10-3 2-5 1-6 0-1 4-3 6-5 7M12 14c0-4 5-6 12-6s12 2 12 6-5 6-12 6-12-2-12-6Zm2 5-6 6-4-1m14-3-4 7H9m21-7 4 7h5m-5-9 6 6 4-1"/>
+      </svg>
+    </button>
+    <button class="icon" id="split" data-action="split" title="Split view" aria-label="Split view" data-icon="split"></button>
+    <button class="icon" id="extensions" data-action="ext_menu" title="Extensions" aria-label="Extensions" data-icon="extension"><span class="badge" hidden></span></button>
+    <button class="icon" id="downloads" data-action="show_downloads" title="Downloads" aria-label="Downloads" data-icon="download"><span class="badge" hidden></span></button>
+    <button class="icon" id="layout" data-action="toggle_layout" title="Switch tab position" aria-label="Switch tab position" data-icon="layout"></button>
+    <button class="icon" data-action="newtab" title="New tab" aria-label="New tab" data-icon="plus"></button>
+  </div>
+</header>
+<div id="tabbar" hidden><div id="tabstrip" role="group" aria-label="Open tabs"></div><div id="tabgrip" role="separator" aria-orientation="horizontal" aria-label="Tab bar height" tabindex="0"></div></div>
+<div id="suggest" aria-label="Address suggestions" hidden></div>
+<script>__CHROME_JS__</script>
+</body></html>

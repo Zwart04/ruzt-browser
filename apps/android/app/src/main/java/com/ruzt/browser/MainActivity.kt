@@ -12,8 +12,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -265,25 +265,14 @@ class MainActivity : Activity() {
                 setSupportMultipleWindows(false)
             }
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    tab.url = request.url.toString()
-                    if (tab.id == activeId) addressInput.setText(tab.url)
-                    tab.lastUsedMs = System.currentTimeMillis()
-                    return false
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun shouldOverrideUrlLoading(view: WebView, url: String?): Boolean {
-                    if (url != null) {
-                        tab.url = url
-                        if (tab.id == activeId) addressInput.setText(url)
-                    }
-                    tab.lastUsedMs = System.currentTimeMillis()
-                    return false
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    tab.url = url
+                    if (tab.id == activeId) addressInput.setText(url)
                 }
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
+                    if (tab.id != activeId) return
                     val bar = this@MainActivity.progress
                     bar.progress = newProgress
                     bar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
@@ -322,9 +311,10 @@ class MainActivity : Activity() {
     private fun navigateTo(input: String) {
         val url = normalize(input)
         val tab = activeTab() ?: run { openTab(url); return }
-        tab.url = url
+        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(addressInput.windowToken, 0)
         tab.lastUsedMs = System.currentTimeMillis()
         if (tab.webView == null) attachWebView(tab, url) else tab.webView?.loadUrl(url)
+        tab.webView?.requestFocus()
     }
 
     private fun normalize(input: String): String {

@@ -6,18 +6,11 @@
 //! exceptions (`@@`) are counted but not applied in this version.
 //!
 //! Application per platform:
-//! - Linux: WebKitGTK ContentFilterManager via direct FFI to the system
-//!   library (wry does not expose it). One filter installed per context.
-//! - Windows: WebView2 `WebResourceRequested` interception — matching
-//!   requests are cancelled with `SetCancel(true)`; blocked count tracked.
-//! - macOS: cosmetic script injection now; a generated WKContentRuleList
-//!   JSON is written to the config dir for the future native adapter
-//!   (WKWebExtension track). Network blocking on macOS is honestly
-//!   reported as pending in logs, not faked.
+//! Windows uses WebView2 request filtering. Linux and macOS use cosmetic
+//! filtering; network blocking is not provided by this adapter.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -249,31 +242,9 @@ fn save_cache(rules: &RuleSet) {
         }
         let _ = std::fs::write(&path, text);
     }
-    write_wk_rules(rules);
-}
-
-/// Generate a WKContentRuleList JSON file (for the future macOS native
-/// adapter). Written on every cache save; not applied by wry itself.
-fn write_wk_rules(rules: &RuleSet) {
-    let mut hosts: Vec<&String> = rules.hosts.iter().collect();
-    hosts.sort();
-    let rules_json: Vec<serde_json::Value> = hosts
-        .iter()
-        .map(|h| {
-            serde_json::json!({
-                "trigger": { "url-filter": format!("^https?://([a-z0-9-]+\\.)*{h}/") },
-                "action": { "type": "block" }
-            })
-        })
-        .collect();
-    let path = crate::config_dir_path().join("adblock-wk.json");
-    if let Ok(text) = serde_json::to_string(&serde_json::Value::Array(rules_json)) {
-        let _ = std::fs::write(&path, text);
-    }
 }
 
 static RULES: OnceLock<RwLock<Arc<RuleSet>>> = OnceLock::new();
-pub static BLOCKED_COUNT: AtomicU64 = AtomicU64::new(0);
 
 pub fn rules() -> Arc<RuleSet> {
     RULES
@@ -339,11 +310,8 @@ pub fn init() {
     }
 }
 
-pub fn blocked_count() -> u64 {
-    BLOCKED_COUNT.load(Ordering::Relaxed)
-}
-
 /// Cosmetic hiding script for macOS/Linux injected runtime (initial URL host).
+#[cfg(not(target_os = "windows"))]
 pub fn cosmetic_script_for(url: &str, rules: &RuleSet) -> Option<String> {
     let mut selectors: Vec<String> = rules.cosmetic_global.iter().take(400).cloned().collect();
     if let Some(host) = host_of_url(url) {
@@ -356,26 +324,8 @@ pub fn cosmetic_script_for(url: &str, rules: &RuleSet) -> Option<String> {
     }
     let joined = serde_json::to_string(&selectors).ok()?;
     Some(format!(
-        "document.addEventListener('DOMContentLoaded',function(){{try{{var n=0;document.querySelectorAll({joined}).forEach(function(e){{e.remove();n++;}});setTimeout(function(){{try{{window.ipc.postMessage('adx:'+n);}}catch(_){{}}}},1500);}}catch(_){{}}}});"
+        "document.addEventListener('DOMContentLoaded',() => {{ for (const selector of {joined}) {{ try {{ document.querySelectorAll(selector).forEach(e => e.remove()); }} catch (_) {{}} }} }});"
     ))
-}
-
-// ------------------------------------------------------------------ Linux
-//
-// WebKitGTK 4.1 in this build does not expose the network content-filter
-// manager (verified: no webkit_content_filter_manager_* symbols in the
-// installed libwebkit2gtk-4.1). Linux adblocking therefore runs as
-// cosmetic hiding via the injected runtime script (see
-// cosmetic_script_for), with network-level filtering arriving with the
-// WebKitGTK 6.0 (GTK4) shell. This function only logs that state; the
-// cosmetic injection happens in create_tab_view for all non-Windows OSes.
-
-#[cfg(target_os = "linux")]
-pub fn apply_linux() {
-    static LOGGED: AtomicBool = AtomicBool::new(false);
-    if !LOGGED.swap(true, Ordering::SeqCst) {
-        eprintln!("[ruzt] adblock: cosmetic filtering active on Linux (network filter pending WebKitGTK 6.0 shell)");
-    }
 }
 
 // ------------------------------------------------------------------ Windows
@@ -404,7 +354,6 @@ pub fn apply_windows(webview: &wry::WebView) {
         unsafe { request.Uri(&mut uri)? };
         let uri_str = take_pwstr(uri);
         if rules.should_block_url(&uri_str) {
-            BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
             // Block by answering with an empty 204 response ourselves.
             let Some(stream) = (unsafe { windows::Win32::UI::Shell::SHCreateMemStream(None) })
             else {

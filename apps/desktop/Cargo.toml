@@ -33,9 +33,7 @@ gtk = "0.18"
 # Same WebKitGTK binding wry uses; needed directly to connect the native
 # load-failed / load-failed-with-tls-errors signals (Ruzt error page).
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
-# Native GTK window/event loop on Linux. Unlike winit + wry's X11 child
-# windows, a real GtkWindow with webviews in a GtkFixed works on both X11
-# and Wayland and cannot spawn detached floating views.
+# Native GTK window and event loop for both X11 and Wayland.
 tao = "0.37"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
@@ -43,4 +41,4 @@ winit = "0.30"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "=0.39.1"
-windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }

@@ -4,7 +4,7 @@
 
 **Ruzt is a small, fast, quiet browser for every platform.**
 
-Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly. A shared Rust core drives system WebView2 / WKWebView / WebKitGTK / Android WebView — no Electron, no bundled Chromium, no telemetry. Free and open source under GPL-3.0-or-later.
+Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly. One shared Rust core drives system WebView2 / WKWebView / WebKitGTK / Android WebView — no Electron, no bundled Chromium, no telemetry. Free and open source under GPL-3.0-or-later.
 
 [Download v0.1.6](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
 
@@ -13,8 +13,9 @@ Built on the web engines already in Windows, macOS, Linux and Android, so it sta
 [![CI](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
 > **Unreleased changes:** unified window controls, a foldable sidebar or
-> resizable top tabs, local address suggestions, and fixes for Linux downloads
-> and Android navigation. `v0.1.6` remains the latest published download.
+> resizable top tabs, local address suggestions, an in-app release check with
+> an **Update** pill, and fixes for Linux downloads and Android navigation.
+> `v0.1.6` remains the latest published download.
 
 <br clear="all">
 
@@ -26,7 +27,7 @@ Built on the web engines already in Windows, macOS, Linux and Android, so it sta
 
 Ruzt is built the way the **Search** reference browser achieves its famously small footprint (see [docs/REFERENCE_ANALYSIS.md](docs/REFERENCE_ANALYSIS.md) for the reverse-engineering study): a small native shell around the **operating system's own web engine**, with tab/memory policy in one shared, tested Rust core.
 
-## Highlights
+## Features
 
 - **System engines only** — WebView2 (Windows), WKWebView (macOS/iOS),
   WebKitGTK (Linux), system WebView (Android). Nothing heavy is bundled:
@@ -56,15 +57,21 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
   last-write-wins), so the user chooses the transport (Syncthing,
   Dropbox, iCloud Drive, a USB folder). Unsupported capabilities return
   explicit errors instead of fake success.
+- **Update check** — once per launch Ruzt asks the GitHub Releases feed for
+  the newest tag and shows an **Update** pill in the toolbar when it is newer
+  than the running build; clicking it opens the release page. No identifier,
+  no cookie, no browsing data, no background updater. Turn it off with
+  `"update_check": false` in `settings.json` or `RUZT_UPDATE_CHECK=0`
+  (details in [SECURITY.md](SECURITY.md)). The published `v0.1.6` predates it.
 
 ## Platform support
 
 | Platform | Engine | Extensions | Status |
 |---|---|---|---|
-| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | Unreleased change passes `cargo xwin check` for x86_64 MSVC on Debian 13 (2026-12-12). Windows GUI not tested. |
-| macOS | WKWebView | Injected subset | Published DMG available; revised shell still needs an Apple SDK build and native GUI verification. |
-| Linux | WebKitGTK 4.1 | Injected subset | Navigation, repeat downloads and session restore tested on Debian 13 x86_64 (2026-12-12) with Xvfb/Openbox and a native Wayland client on nested Weston 14. Physical GNOME retest pending. |
-| Android | System WebView | None | Unreleased APK tested on an Android 15 (API 35) x86_64 emulator (2026-12-12): redirect, Back/Forward and tab switching. Physical devices not tested. |
+| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | Build + smoke checks defined in CI; native device testing pending. The unreleased change passes `cargo xwin check` for x86_64 MSVC on Debian 13 (2026-12-12); the Windows GUI has not been run. |
+| macOS | WKWebView | Injected subset | Build + smoke checks defined in CI; native device testing pending. A DMG is published, and the revised shell still needs an Apple SDK build and native GUI verification. |
+| Linux | WebKitGTK 4.1 | Injected subset | Tested on Debian 13 x86_64 (2026-12-12): navigation, repeat downloads and session restore under X11 (Xvfb/Openbox) and a native Wayland client on nested Weston 14. Physical GNOME retest pending. |
+| Android | System WebView | None | Tested on an Android 15 (API 35) x86_64 emulator (2026-12-12): redirect, Back/Forward and tab switching. The APK is unreleased; physical devices are not tested. |
 | iOS | WKWebView | None | Source skeleton only; no native build verified. |
 
 Extension details: background/service-worker execution is **not** supported
@@ -123,7 +130,9 @@ cargo build --release -p ruzt-desktop
 > `RUSTFLAGS="-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"`.
 
 Optional environment variables: `RUZT_START_URL` (start page),
-`RUZT_EXTENSIONS_DIR` (unpacked extensions directory).
+`RUZT_EXTENSIONS_DIR` (unpacked extensions directory),
+`RUZT_DOWNLOADS_DIR` (download folder), `RUZT_SYNC_DIR` (session folder), and
+`RUZT_UPDATE_CHECK=0` (skip the once-per-launch release check).
 
 ### Desktop — Windows
 
@@ -168,21 +177,27 @@ on macOS to build.
 
 ## CI & releases
 
-**Downloads (v0.1.6):**
-[Linux .deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb) ·
-[Linux tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz) ·
-[Windows .zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip) ·
-[macOS .dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg) ·
-[Android .apk](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk) ·
-[All releases](https://github.com/Zwart04/ruzt-browser/releases)
+**Downloads (v0.1.6):** the published release, with `SHA256SUMS.txt`
+beside every artifact.
 
-Install notes: the macOS DMG is unsigned (right-click → Open on first
-launch); the Windows build is unsigned (SmartScreen → More info → Run);
-the Android APK is debug-signed for sideloading.
+- **Linux — .deb**: [ruzt-browser_0.1.6_amd64.deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb)
+  · `sudo apt install ./ruzt-browser_0.1.6_amd64.deb`
+- **Linux — tarball**: [ruzt-browser-0.1.6-linux-x86_64.tar.gz](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz)
+  · extract and run `./ruzt-browser` with WebKitGTK 4.1 present
+- **Windows — .zip**: [ruzt-browser-0.1.6-windows-x86_64.zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip)
+  · unzip and run `ruzt-browser.exe`; unsigned (SmartScreen → More info → Run)
+- **macOS — .dmg**: [ruzt-browser-0.1.6-macos.dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg)
+  · unsigned: right-click the app → Open on first launch
+- **Android — .apk**: [ruzt-browser-android.apk](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk)
+  · debug-signed for sideloading
+- [All releases](https://github.com/Zwart04/ruzt-browser/releases) ·
+  [Release page for v0.1.6](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6)
 
-CI is configured to build and smoke-test WebKitGTK (Xvfb), WebView2 and
-WKWebView on their OS runners, and to test the APK on an Android 15 emulator.
-These checks do not replace the native device and installation tests in
+CI is configured to build each shell and run smoke checks: WebKitGTK under
+Xvfb, WebView2 and WKWebView on their own OS runners, and the APK on an
+Android 15 emulator. Build + smoke checks are defined in CI; native device
+testing is still pending on Windows and macOS. These checks do not replace
+the native device and installation tests in
 [`progres.md`](progres.md#6-gerbang-verifikasi-sebelum-rilis-berikutnya).
 
 The Release workflow runs manually on an existing version tag and only

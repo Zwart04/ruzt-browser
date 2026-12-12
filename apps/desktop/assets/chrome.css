@@ -38,6 +38,11 @@ button, .tab { transition: background-color .12s ease; }
 .icon:hover, .icon[aria-pressed="true"] { background: var(--hover); color: var(--ink); }
 .icon svg { width: 15px; height: 15px; pointer-events: none; }
 .group { display: flex; align-items: center; gap: 2px; }
+.pill { display: inline-flex; align-items: center; height: 26px; padding: 0 11px;
+  border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; font-weight: 550;
+  color: var(--ink); white-space: nowrap; }
+.pill:hover { background: var(--hover); }
+.pill.update { color: var(--accent); border-color: var(--accent); }
 #bar { height: 44px; display: flex; align-items: center; gap: clamp(3px, 1vw, 6px); padding: 0 8px;
   border-bottom: 1px solid var(--line); user-select: none; }
 #window { flex: none; }

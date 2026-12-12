@@ -139,6 +139,12 @@ Perubahan dari temuan itu:
 - Di Android, address bar mengikuti halaman aktif setelah redirect dan saat Back/Forward.
 - Belum dirilis. Hasil terbaru per platform ada di §2 dan §6; daftar bertanggal 2026-12-11 di bawah merupakan bukti historis, bukan verifikasi revisi ini.
 
+### 3.11 Situs, README, dan pemberitahuan pembaruan (belum rilis)
+
+- `docs/index.html` ditulis ulang mengikuti struktur situs referensi (bar lengket, hero dengan pil versi + satu kalimat + dua tombol + baris versi + tangkapan layar berbingkai, rail 6 kartu fitur dengan panah dan penghitung n/6, daftar fitur lain, satu bagian angka terukur, "Make it yours", tabel banding, tabel platform, kartu unduhan v0.1.6, bagian pembaruan, footer). Isi dan klaim memakai `README.md`/`progres.md`; tidak ada aset, teks, atau kode milik proyek referensi yang disalin. Tanpa gradien, emoji, bayangan dekoratif, atau kontrol palsu; tema gelap mengikuti `prefers-color-scheme`, animasi dimatikan pada `prefers-reduced-motion`.
+- README dirapikan pada bagian presentasi: pengantar, daftar fitur (termasuk cek pembaruan), tabel platform, kartu unduhan, dan catatan CI. Semua tautan unduhan v0.1.6 dan status per platform tetap sama.
+- **Cek pembaruan di aplikasi**: sekali per peluncuran, thread pekerja meminta `https://api.github.com/repos/Zwart04/ruzt-browser/releases/latest` (tanpa identitas, tanpa data penjelajahan, batas 8 dtk/64 KB, gagal = diam) lalu membandingkan tag dengan versi build. Bila lebih baru, toolbar menampilkan pil **Update vX.Y.Z**; klik membuka halaman rilis di tab baru. Versi build berasal dari env `RUZT_BUILD_VERSION` (diisi `github.ref_name` oleh workflow rilis) atau `CARGO_PKG_VERSION`. Dapat dimatikan dengan `"update_check": false` atau `RUZT_UPDATE_CHECK=0`; Android belum memeriksa. Perbandingan versi ber-unit-test (`release_check_compares_versions`).
+
 ## 4. Checklist fitur yang diminta
 
 | Fitur | Status | Bukti / catatan |
@@ -187,6 +193,8 @@ Perubahan dari temuan itu:
 - [x] Xvfb/Openbox dan Weston nested tanpa `DISPLAY` pada klien (Debian 13, 2026-12-12): redirect, Back/Forward, tambah/tutup tab, unduh dua kali tanpa mengganti halaman, dan pulihkan sesi lalu render halaman semula. Resize X11 dan fullscreen/restore Wayland lulus; pemulihan dari gagal koneksi lulus di X11.
 - [x] APK debug dibangun dengan JNI untuk `arm64-v8a` dan `x86_64`; navigasi dan tab lulus pada emulator Android 15 x86_64 (Debian 13, 2026-12-12). ABI ARM64 belum diuji di perangkat.
 - [x] `actionlint` lulus untuk CI dan Release. Validasi ref menerima tag `vX.Y.Z` dan menolak branch serta tag prarilis.
+- [x] Cek pembaruan: unit test perbandingan versi dan pemetaan aksi (`update` → buka halaman rilis) lulus. Build dengan versi dipaksa lama (`RUZT_BUILD_VERSION=v0.1.0`) terhadap feed GitHub sungguhan menampilkan pil **Update v0.1.6** di toolbar (tangkapan layar jendela GTK asli, Xvfb + Openbox, 2026-12-12).
+- [ ] Klik pil pembaruan belum terverifikasi end-to-end: pada sesi Xvfb ad-hoc, klik toolbar tidak terdaftar (klik tombol lain juga tidak), sehingga jalur klik harus diperiksa di desktop nyata. Pemetaan IPC-nya sudah di-unit-test.
 - [x] Tema gelap mengikuti preferensi sistem dan kepiting berubah antar-frame pada setup (Xvfb, Debian 13, 2026-12-12).
 - [ ] Resize dan interaksi ulang pada GNOME Wayland fisik, termasuk skala 125% dan 150%.
 - [ ] Build/link, GUI native, dan pemasangan paket Windows/macOS; build dan uji iOS pada simulator atau perangkat; uji APK pada perangkat Android fisik.

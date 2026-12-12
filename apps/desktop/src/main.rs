@@ -130,6 +130,9 @@ enum UserEvent {
         host: String,
         icon: Option<String>,
     },
+    /// A newer GitHub release than this build (release tag name).
+    UpdateAvailable(String),
+    OpenUpdate,
     CycleSearchEngine,
     SuggestRows(u8),
     SuggestQuery(String),
@@ -300,6 +303,8 @@ struct App {
     sidebar_width: i32,
     panel: Option<Panel>,
     ext_status: String,
+    /// Newer release tag reported by the update check, if any.
+    update_version: Option<String>,
     chrome_scripts: RefCell<(String, String)>,
     spaces: Vec<SpaceDef>,
     active_space: u64,
@@ -449,6 +454,89 @@ fn url_host(url: &str) -> Option<String> {
     } else {
         Some(host.to_string())
     }
+}
+
+/// The only request Ruzt makes on its own behalf: the latest release of this
+/// project. It carries no identifier and can be turned off in settings.
+const UPDATE_FEED: &str = "https://api.github.com/repos/Zwart04/ruzt-browser/releases/latest";
+const UPDATE_PAGE: &str = "https://github.com/Zwart04/ruzt-browser/releases/latest";
+
+/// Version compiled into this build: the release tag in CI, else Cargo's.
+fn current_version() -> &'static str {
+    option_env!("RUZT_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+/// `v0.1.7`, `0.1.7`, `0.1.7-rc.1+22` -> (0, 1, 7). Pre-release and build
+/// suffixes are ignored, so a release candidate never looks newer than the
+/// release it precedes.
+fn version_tuple(tag: &str) -> Option<(u64, u64, u64)> {
+    let tag = tag.trim();
+    let core = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
+    let mut parts = core.split(['-', '+']).next()?.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().map_or(Some(0), |p| p.parse().ok())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn newer_release(current: &str, candidate: &str) -> bool {
+    match (version_tuple(current), version_tuple(candidate)) {
+        (Some(current), Some(candidate)) => candidate > current,
+        _ => false,
+    }
+}
+
+/// Ask GitHub Releases for the latest tag once per launch, on a worker
+/// thread. A failure here is silent: an unreachable feed must never delay or
+/// fail a start.
+fn spawn_update_check(proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        use std::io::Read as _;
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(8)))
+            .build()
+            .new_agent();
+        let Ok(resp) = agent
+            .get(UPDATE_FEED)
+            .header(
+                "User-Agent",
+                "RuztBrowser/0.1 (+https://github.com/Zwart04/ruzt-browser)",
+            )
+            .header("Accept", "application/vnd.github+json")
+            .call()
+        else {
+            return;
+        };
+        let mut body = String::new();
+        if resp
+            .into_body()
+            .into_reader()
+            .take(65_536)
+            .read_to_string(&mut body)
+            .is_err()
+        {
+            return;
+        }
+        let tag = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|json| json.get("tag_name")?.as_str().map(str::to_string));
+        if let Some(tag) = tag {
+            if newer_release(current_version(), &tag) {
+                let _ = proxy.send_event(UserEvent::UpdateAvailable(tag));
+            }
+        }
+    });
+}
+
+/// The `update_check` setting, overridable for tests and offline runs.
+fn update_check_enabled(settings: &Settings) -> bool {
+    settings.update_check
+        && !std::env::var("RUZT_UPDATE_CHECK").is_ok_and(|v| {
+            v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off")
+        })
 }
 
 /// Fetch `https://<host>/favicon.ico` on a background thread and report
@@ -635,6 +723,10 @@ fn fatal_exit(msg: &str) -> ! {
     std::process::exit(2);
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn default_search_engine() -> String {
     "duckduckgo".to_string()
 }
@@ -670,6 +762,9 @@ struct Settings {
     /// Tab-strip row height in tabstrip layout (draggable, clamped).
     #[serde(default = "default_tabstrip_h")]
     tabstrip_h: f64,
+    /// Check GitHub Releases for a newer version once per launch.
+    #[serde(default = "default_true")]
+    update_check: bool,
 }
 
 impl Default for Settings {
@@ -681,6 +776,7 @@ impl Default for Settings {
             controls: default_controls().to_string(),
             search_engine: default_search_engine(),
             tabstrip_h: default_tabstrip_h(),
+            update_check: true,
         }
     }
 }
@@ -914,6 +1010,8 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::ShowExtensions)
     } else if body == "home" {
         Some(UserEvent::Navigate(home_url()))
+    } else if body == "update" {
+        Some(UserEvent::OpenUpdate)
     } else if body == "toggle_pin" {
         Some(UserEvent::TogglePinActive)
     } else if let Some(u) = body.strip_prefix("nav:") {
@@ -1139,9 +1237,10 @@ impl App {
             .window
             .as_ref()
             .is_some_and(PlatformWindow::is_maximized);
-        let top = format!("updateToolbar('{theme}', '{controls}', {}, {}, {icons}, {}, {}, {}, {}, {fullscreen}, {maximized}, [{}])",
+        let top = format!("updateToolbar('{theme}', '{controls}', {}, {}, {icons}, {}, {}, {}, {}, {fullscreen}, {maximized}, [{}], {})",
             tabstrip, self.tabstrip_height(), self.downloads.len(), self.extensions_list.len(),
-            js_str(&self.settings.search_engine), js_str(address), strip);
+            js_str(&self.settings.search_engine), js_str(address), strip,
+            js_str(self.update_version.as_deref().unwrap_or("")));
         let side = format!("updateSidebar('{theme}', {}, {icons}, [{spaces}], [{sidebar_tabs}], '{panel}', [{panel_data}], {})",
             self.sidebar_mode == SidebarMode::Icons && self.panel.is_none(), js_str(&self.ext_status));
         let mut scripts = self.chrome_scripts.borrow_mut();
@@ -2108,6 +2207,15 @@ impl App {
             UserEvent::ExtMessage { tab_id, body } => {
                 app.handle_ext_message(tab_id, &body);
             }
+            UserEvent::UpdateAvailable(tag) => {
+                app.update_version = Some(tag);
+                app.sync_chrome();
+            }
+            UserEvent::OpenUpdate => {
+                if let Err(err) = app.add_tab(Some(UPDATE_PAGE.to_string())) {
+                    eprintln!("failed to open the release page: {err}");
+                }
+            }
             UserEvent::Favicon { host, icon } => {
                 app.favicon_pending.remove(&host);
                 if app.favicon_cache.len() >= 128 {
@@ -2393,7 +2501,8 @@ impl App {
     fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
         adblock::init();
         let settings = load_settings();
-        Self {
+        let check_proxy = proxy.clone();
+        let app = Self {
             proxy: Some(proxy),
             settings,
             #[cfg(target_os = "linux")]
@@ -2409,7 +2518,12 @@ impl App {
             )),
             extensions_list: extensions::init_extensions(),
             ..Self::default()
+        };
+        // One release check per launch: GitHub only, no browsing data.
+        if !cfg!(test) && update_check_enabled(&app.settings) {
+            spawn_update_check(check_proxy);
         }
+        app
     }
 
     fn viewport_changed(&mut self) {
@@ -2946,6 +3060,28 @@ mod tests {
             coords(app.regions(LogicalSize::new(480, 320)).1.unwrap()),
             (0, 224, 180, 96)
         );
+    }
+
+    #[test]
+    fn update_pill_maps_to_the_release_page() {
+        assert!(matches!(
+            chrome_ipc_event("update"),
+            Some(UserEvent::OpenUpdate)
+        ));
+        assert!(UPDATE_PAGE.starts_with("https://github.com/Zwart04/ruzt-browser/releases"));
+    }
+
+    #[test]
+    fn release_check_compares_versions() {
+        assert_eq!(version_tuple("v0.1.7"), Some((0, 1, 7)));
+        assert_eq!(version_tuple("0.2"), Some((0, 2, 0)));
+        assert_eq!(version_tuple("v0.1.7-rc.1+22"), Some((0, 1, 7)));
+        assert_eq!(version_tuple("nightly"), None);
+        assert_eq!(version_tuple("1.2.3.4"), None);
+        assert!(newer_release("0.1.6", "v0.1.7"));
+        assert!(!newer_release("0.1.7", "v0.1.7"));
+        assert!(!newer_release("0.1.7", "v0.1.7-rc.2"));
+        assert!(!newer_release("0.2.0", "garbage"));
     }
 
     #[test]

@@ -4365,7 +4365,7 @@ dependencies = [
 
 [[package]]
 name = "ruzt-desktop"
-version = "0.1.0"
+version = "0.1.7"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

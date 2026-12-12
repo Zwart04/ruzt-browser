@@ -32,6 +32,7 @@ jobs:
       - name: Build
         run: cargo build --locked --release -p ruzt-desktop
         env:
+          RUZT_BUILD_VERSION: ${{ github.ref_name }}
           RUSTFLAGS: "-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"
       - name: Package .deb and tarball
         run: |
@@ -56,6 +57,8 @@ jobs:
           targets: x86_64-pc-windows-msvc
       - name: Build
         run: cargo build --locked --release -p ruzt-desktop --target x86_64-pc-windows-msvc
+        env:
+          RUZT_BUILD_VERSION: ${{ github.ref_name }}
       - name: Package zip
         shell: pwsh
         run: |
@@ -76,6 +79,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
         run: cargo build --locked --release -p ruzt-desktop
+        env:
+          RUZT_BUILD_VERSION: ${{ github.ref_name }}
       - name: Bundle app and create DMG (unsigned, not notarized)
         run: |
           VER="${GITHUB_REF_NAME#v}"

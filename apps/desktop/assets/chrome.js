@@ -182,7 +182,7 @@ function paintSuggestions() {
     row.scrollIntoView({block:'nearest'});
   }
 }
-function updateToolbar(theme, controls, strip, height, icons, downloads, extensions, engine, url, full, max, tabs) {
+function updateToolbar(theme, controls, strip, height, icons, downloads, extensions, engine, url, full, max, tabs, update) {
   document.documentElement.classList.toggle('dark', theme === 'dark');
   $('bar').classList.toggle('left', controls !== 'windows');
   const windowGroup = $('window');
@@ -204,6 +204,12 @@ function updateToolbar(theme, controls, strip, height, icons, downloads, extensi
   $('max').disabled = full;
   $('tabbar').hidden = !strip;
   $('tabbar').style.height = height + 'px';
+  const updatePill = $('update');
+  updatePill.hidden = !update;
+  if (update) {
+    updatePill.title = 'Ruzt ' + update + ' is available';
+    updatePill.textContent = 'Update ' + update;
+  }
   pressed($('layout'), strip);
   if (strip) renderList($('tabstrip'), tabs, icons, t => tabButton(t, icons));
   for (const [id, count] of [['downloads', downloads], ['extensions', extensions]]) {

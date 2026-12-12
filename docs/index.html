@@ -4,68 +4,118 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ruzt Browser — a small, fast, quiet browser for every platform</title>
-<meta name="description" content="Ruzt is a small, fast, quiet browser built on the engines already in Windows, macOS, Linux and Android. Spaces, pins, downloads, torrents and desktop extensions. Free and open source under GPL-3.0.">
+<meta name="description" content="Ruzt is a small, fast, quiet browser built on the engines already in Windows, macOS, Linux and Android. Spaces, pins, downloads, torrents and desktop extensions. Free and open source under GPL-3.0-or-later.">
 <link rel="icon" href="assets/logo-square.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
-  :root { color-scheme: light; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:#ffffff; color:#111114;
+  :root {
+    color-scheme: light dark;
+    --bg:#ffffff; --ink:#111114; --muted:#55565c; --faint:#82828b;
+    --line:#e4e4e8; --soft:#f4f4f6; --inkbg:#111114; --fg:#ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f0f11; --ink:#f0f0f2; --muted:#a9a9b2; --faint:#83838c;
+      --line:#26262b; --soft:#1a1a1e; --inkbg:#f0f0f2; --fg:#0f0f11; }
+  }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior:auto; } }
+  body { margin:0; background:var(--bg); color:var(--ink);
     font:16px/1.6 Inter,-apple-system,system-ui,"Segoe UI",sans-serif;
     -webkit-font-smoothing:antialiased; }
-  a { color:#111114; }
-  .bar { position:sticky; top:0; z-index:10; background:rgba(255,255,255,.88);
-    backdrop-filter:blur(10px); border-bottom:1px solid #ececf0; }
-  .bar__in { max-width:1160px; margin:0 auto; padding:12px 20px;
-    display:flex; align-items:center; gap:26px; }
-  .brand { display:flex; align-items:center; gap:9px; text-decoration:none; font-weight:600; font-size:17px; }
+  a { color:var(--ink); }
+  :focus-visible { outline:2px solid var(--ink); outline-offset:2px; border-radius:4px; }
+  .bar { position:sticky; top:0; z-index:10; background:var(--bg); border-bottom:1px solid var(--line); }
+  .bar__in { max-width:1160px; margin:0 auto; padding:12px 20px; display:flex; align-items:center; gap:26px; }
+  .brand { display:flex; align-items:center; gap:9px; text-decoration:none; font-weight:600; font-size:17px; white-space:nowrap; }
   .brand img { width:28px; height:28px; border-radius:7px; }
   .bar nav { display:flex; gap:22px; margin-left:auto; font-size:14.5px; }
-  .bar nav a { text-decoration:none; color:#3d3d44; }
-  .bar nav a:hover { color:#000; }
-  .btn { display:inline-flex; align-items:center; gap:8px; border-radius:999px;
-    padding:10px 20px; font-size:15px; font-weight:550; text-decoration:none; border:0; cursor:pointer; }
-  .btn--ink { background:#111114; color:#fff; }
-  .btn--ink:hover { background:#000; }
-  .btn--soft { background:#f4f4f6; color:#111114; }
-  .btn--soft:hover { background:#ececf0; }
+  .bar nav a { text-decoration:none; color:var(--muted); }
+  .bar nav a:hover { color:var(--ink); }
+  .btn { display:inline-flex; align-items:center; gap:8px; border-radius:999px; padding:10px 20px;
+    font:inherit; font-size:15px; font-weight:550; text-decoration:none; border:0; cursor:pointer; }
+  .btn--ink { background:var(--inkbg); color:var(--fg); }
+  .btn--soft { background:var(--soft); color:var(--ink); }
   .btn--sm { padding:8px 16px; font-size:14px; }
   .wrap { max-width:1160px; margin:0 auto; padding:0 20px; }
   .hero { padding:72px 0 30px; }
-  .pillnote { display:inline-flex; align-items:center; gap:8px; font-size:13.5px;
-    color:#3d3d44; text-decoration:none; border:1px solid #e4e4e8; border-radius:999px; padding:5px 13px 5px 6px; }
-  .pillnote b { background:#111114; color:#fff; border-radius:999px; padding:1px 8px; font-size:11.5px; font-weight:600; }
-  .hero h1 { font-size:clamp(38px,6vw,64px); line-height:1.08; font-weight:500;
-    letter-spacing:-.02em; margin:22px 0 18px; max-width:820px; }
-  .hero__sub { font-size:20px; line-height:1.5; color:#4a4a52; max-width:640px; margin:0 0 28px; font-weight:350; }
+  .pillnote { display:inline-flex; align-items:center; gap:8px; font-size:13.5px; color:var(--muted);
+    text-decoration:none; border:1px solid var(--line); border-radius:999px; padding:5px 13px 5px 6px; }
+  .pillnote b { background:var(--inkbg); color:var(--fg); border-radius:999px; padding:1px 8px; font-size:11.5px; font-weight:600; }
+  .hero h1 { font-size:clamp(34px,6vw,64px); line-height:1.08; font-weight:500; letter-spacing:-.02em; margin:22px 0 18px; max-width:820px; }
+  .hero__sub { font-size:20px; line-height:1.5; color:var(--muted); max-width:660px; margin:0 0 28px; font-weight:350; }
   .hero__actions { display:flex; gap:10px; flex-wrap:wrap; }
-  .fine { color:#82828b; font-size:13px; margin:14px 0 0; }
-  .frame { margin:44px 0 8px; border:1px solid #e4e4e8; border-radius:18px; overflow:hidden;
-    box-shadow:0 18px 50px rgba(0,0,0,.08); }
-  .frame img { display:block; width:100%; }
-  .cap { color:#82828b; font-size:13px; text-align:center; margin:10px 0 0; }
+  .fine { color:var(--faint); font-size:13px; margin:14px 0 0; }
+  .frame { margin:44px 0 8px; border:1px solid var(--line); border-radius:18px; overflow:hidden; }
+  .frame img { display:block; width:100%; height:auto; }
+  .cap { color:var(--faint); font-size:13px; text-align:center; margin:10px 0 0; }
   section.block { padding:64px 0 8px; }
-  .tag { display:inline-flex; align-items:center; gap:7px; font-size:13px; font-weight:600;
-    color:#3d3d44; }
-  h2 { font-size:clamp(28px,4vw,40px); font-weight:500; letter-spacing:-.015em; line-height:1.15; margin:12px 0 8px; }
-  .sub { color:#55565c; font-size:18px; font-weight:350; max-width:620px; margin:0 0 26px; }
+  .tag { display:inline-block; font-size:13px; font-weight:600; color:var(--muted); }
+  h2 { font-size:clamp(26px,4vw,40px); font-weight:500; letter-spacing:-.015em; line-height:1.15; margin:12px 0 8px; }
+  h3 { font-size:16.5px; font-weight:600; }
+  .sub { color:var(--muted); font-size:18px; font-weight:350; max-width:640px; margin:0 0 26px; }
+  .railhead { display:flex; align-items:center; gap:12px; margin:0 0 14px; }
+  .count { font-size:13.5px; color:var(--faint); font-variant-numeric:tabular-nums; }
+  .railnav { display:none; gap:8px; margin-left:auto; }
+  .js .railnav { display:flex; }
+  .railnav button { width:34px; height:34px; border:1px solid var(--line); background:var(--bg); color:var(--ink);
+    border-radius:999px; font:inherit; font-size:15px; line-height:1; cursor:pointer; }
+  .railnav button:disabled { color:var(--faint); cursor:default; }
+  .rail { display:flex; gap:14px; overflow-x:auto; scroll-snap-type:x mandatory;
+    padding-bottom:6px; scrollbar-width:thin; }
+  .card { border:1px solid var(--line); border-radius:14px; padding:20px; background:var(--bg); }
+  .rail .card { flex:0 0 auto; width:min(78vw,318px); scroll-snap-align:start; }
+  .card p { margin:0; color:var(--muted); font-size:14.5px; }
+  .mock { border:1px solid var(--line); border-radius:10px; padding:10px; color:var(--faint); margin:0 0 16px; }
+  .mock svg { display:block; width:100%; height:auto; }
+  .num { display:block; font-size:12px; font-weight:600; color:var(--faint); margin:0 0 6px;
+    font-variant-numeric:tabular-nums; }
+  .card h3 { margin:0 0 7px; }
+  kbd { border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:12.5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; background:var(--soft); color:var(--ink); }
+  .rest { list-style:none; padding:0; margin:6px 0 0; border-top:1px solid var(--line); }
+  .rest li { padding:13px 0; border-bottom:1px solid var(--line); color:var(--muted); font-size:15px; }
+  .rest b { color:var(--ink); font-weight:600; }
+  .figs { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; margin:22px 0 0; }
+  .fig { border:1px solid var(--line); border-radius:14px; padding:22px; }
+  .fig strong { display:block; font-size:clamp(30px,4.5vw,44px); font-weight:500; letter-spacing:-.02em; line-height:1.1; }
+  .fig span { color:var(--muted); font-size:14.5px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; }
-  .card { border:1px solid #e4e4e8; border-radius:14px; padding:20px; background:#fff; }
-  .card h3 { margin:0 0 7px; font-size:16.5px; font-weight:600; }
-  .card p { margin:0; color:#55565c; font-size:14.5px; }
-  .card a { font-weight:550; }
-  .big { font-size:clamp(30px,4.5vw,46px); font-weight:500; letter-spacing:-.015em; line-height:1.12; margin:14px 0 10px; }
   table { width:100%; border-collapse:collapse; font-size:15px; }
-  th,td { text-align:left; padding:11px 10px; border-bottom:1px solid #ececf0; vertical-align:top; }
-  th { color:#82828b; font-weight:600; font-size:13px; }
-  code { background:#f4f4f6; padding:2px 7px; border-radius:7px; font-size:13px; font-family:ui-monospace,monospace; }
-  .ok { color:#137a3a; font-weight:550; } .warn { color:#9a6a00; font-weight:550; } .no { color:#b3261e; font-weight:550; }
-  footer { border-top:1px solid #ececf0; margin-top:72px; padding:28px 0 44px; color:#82828b; font-size:13.5px; }
+  th,td { text-align:left; padding:11px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--faint); font-weight:600; font-size:13px; }
+  code { background:var(--soft); padding:2px 7px; border-radius:7px; font-size:13px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-wrap:anywhere; }
+  .scroll { overflow-x:auto; }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; }
+  .note { color:var(--faint); font-size:13.5px; }
+  @media (max-width:700px) {
+    th,td { padding:9px 8px; }
+    table { min-width:620px; }
+  }
+  footer { border-top:1px solid var(--line); margin-top:72px; padding:28px 0 44px; color:var(--faint); font-size:13.5px; }
   footer .wrap { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
   footer img { width:22px; height:22px; border-radius:6px; }
-  @media (max-width:760px) { .bar nav { display:none; } }
+  footer .indep { margin-left:auto; }
+  @media (max-width:760px) {
+    .bar nav { display:none; }
+    .hero { padding:44px 0 20px; }
+    .hero__sub { font-size:18px; }
+    .frame { margin:30px 0 8px; border-radius:12px; }
+    section.block { padding:46px 0 8px; }
+    footer .indep { margin-left:0; }
+  }
+  @media (max-width:520px) {
+    .bar__in { gap:12px; padding:10px 14px; }
+    .brand { font-size:15px; gap:7px; }
+    .brand img { width:24px; height:24px; }
+    .btn--sm { padding:8px 13px; font-size:13.5px; }
+    .hero h1 { font-size:clamp(30px,8.5vw,40px); }
+    .pillnote { font-size:12.5px; }
+    .rail .card { width:82vw; }
+  }
 </style>
 </head>
 <body>
@@ -75,84 +125,268 @@
   </a>
   <nav aria-label="Sections">
     <a href="#features">Features</a>
+    <a href="#make-it-yours">Make it yours</a>
+    <a href="#compare">Compare</a>
     <a href="#downloads">Downloads</a>
-    <a href="#platforms">Platforms</a>
     <a href="https://github.com/Zwart04/ruzt-browser">Source</a>
   </nav>
   <a class="btn btn--ink btn--sm" href="#downloads">Download</a>
 </div></header>
 
 <main id="top"><div class="wrap">
+
   <section class="hero" aria-label="Ruzt Browser">
-    <a class="pillnote" href="#downloads"><b>New</b> v0.1.3 — post-quantum storage, torrents, welcome setup</a>
+    <a class="pillnote" href="#downloads"><b>New</b> v0.1.6 — new tab page, Extensions page, install-by-ID</a>
     <h1>Ruzt is a small, fast, quiet browser for every platform.</h1>
-    <p class="hero__sub">Built on the web engines already in Windows, macOS, Linux
-       and Android, so it stays light and rests quietly. Free and open source.</p>
+    <p class="hero__sub">Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly.</p>
     <div class="hero__actions">
-      <a class="btn btn--ink" href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.3/ruzt-browser_0.1.3_amd64.deb">Download for Linux</a>
-      <a class="btn btn--soft" href="#downloads">All platforms ↓</a>
+      <a class="btn btn--ink" href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb">Download for Linux</a>
+      <a class="btn btn--soft" href="#downloads">All platforms</a>
     </div>
-    <p class="fine">Version 0.1.3 · GPL-3.0-or-later · Windows, macOS, Linux, Android</p>
-    <div class="frame"><img src="images/desktop.png" alt="Ruzt Browser on the desktop: spaces rail, pinned tiles, tab rows, downloads and a page beside them" width="1280" height="800"></div>
-    <p class="cap">Spaces in colour, pins, tabs down the side, and the page beside them.</p>
+    <p class="fine">Version 0.1.6 · GPL-3.0-or-later · Windows, macOS, Linux, Android</p>
+    <div class="frame"><img src="images/desktop.png" alt="Ruzt Browser on the desktop: spaces, pins, tab rows in a tinted sidebar, and a page beside them" width="1280" height="800"></div>
+    <p class="cap">Desktop screenshot from an earlier build: tab strip, tinted chrome and a page beside them.</p>
   </section>
 
   <section class="block" id="features">
     <span class="tag">Features</span>
-    <h2>Built in, so there is<br>nothing to install.</h2>
-    <p class="sub">What Ruzt does from the first launch, on every platform.</p>
-    <div class="grid">
-      <div class="card"><h3>Sleeping tabs</h3><p>A tab you haven&rsquo;t looked at gives its page back and keeps its place. Pick it and it&rsquo;s back in a fraction of a second. Restoring 100 saved tabs never creates 100 web views.</p></div>
-      <div class="card"><h3>Spaces &amp; pins</h3><p>Sets of tabs, each in its own colour, with pinned tiles kept at the top of the sidebar.</p></div>
-      <div class="card"><h3>Downloads &amp; torrents</h3><p>Files save to <code>Downloads/Ruzt</code> with a panel in the sidebar. Paste a magnet link and the built-in torrent engine takes it from there.</p></div>
-      <div class="card"><h3>Extensions on desktop</h3><p>Windows loads native WebView2 extensions; macOS and Linux run the Ruzt extension runtime with content scripts and <code>chrome.storage</code>. Android has none — by platform design.</p></div>
-      <div class="card"><h3>Post-quantum storage</h3><p>Extension storage is encrypted at rest with ML-KEM-768 + AES-256-GCM hybrid encryption (SECURITY.md).</p></div>
-      <div class="card"><h3>Private by default</h3><p>No telemetry, no account, no cloud. The engine belongs to your OS and is shared — Ruzt itself is a few megabytes.</p></div>
+    <h2>Six things Ruzt does<br>from the first launch.</h2>
+    <p class="sub">Everything here runs today on the platform you are on. The last line of each card is the shortcut that drives it.</p>
+    <div class="railhead">
+      <span class="count"><span id="railCount">1</span>/6</span>
+      <div class="railnav">
+        <button type="button" id="railPrev" aria-label="Previous feature">&larr;</button>
+        <button type="button" id="railNext" aria-label="Next feature">&rarr;</button>
+      </div>
     </div>
+    <div class="rail" id="rail" tabindex="0" role="group" aria-label="Feature cards, scrollable">
+
+      <article class="card">
+        <div class="mock" aria-hidden="true"><svg viewBox="0 0 96 56" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="5" y="10" width="86" height="36" rx="5"/><path d="M5 20h86"/>
+          <rect x="12" y="13.5" width="20" height="4" rx="2" fill="currentColor" stroke="none"/>
+          <rect x="38" y="13.5" width="12" height="4" rx="2"/>
+          <path d="M56 15h6M59 12v6"/></svg></div>
+        <span class="num">01</span>
+        <h3>A new tab, off the same engine</h3>
+        <p>New tabs open on the OS webview Ruzt already runs — no second renderer process to warm up, and one keypress opens exactly one tab. <kbd>Ctrl</kbd>&nbsp;<kbd>T</kbd></p>
+      </article>
+
+      <article class="card">
+        <div class="mock" aria-hidden="true"><svg viewBox="0 0 96 56" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="5" y="10" width="86" height="36" rx="5"/><path d="M5 20h86"/>
+          <rect x="12" y="13.5" width="20" height="4" rx="2" fill="currentColor" stroke="none"/>
+          <path d="M20 26l6 6M26 26l-6 6"/></svg></div>
+        <span class="num">02</span>
+        <h3>Close a tab and get its memory back</h3>
+        <p>A closed tab leaves nothing behind, and the neighbours keep their order and their scroll positions. <kbd>Ctrl</kbd>&nbsp;<kbd>W</kbd></p>
+      </article>
+
+      <article class="card">
+        <div class="mock" aria-hidden="true"><svg viewBox="0 0 96 56" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="5" y="10" width="86" height="36" rx="5"/>
+          <path d="M30 10v36"/><rect x="11" y="18" width="14" height="4" rx="2" fill="currentColor" stroke="none"/>
+          <rect x="11" y="28" width="14" height="4" rx="2"/><path d="M66 10v36M56 10v36"/></svg></div>
+        <span class="num">03</span>
+        <h3>The sidebar folds out of the way</h3>
+        <p>Full sidebar, 52 px of tab icons, or hidden and back again — three states on one key, and the page keeps its width. <kbd>Ctrl</kbd>&nbsp;<kbd>B</kbd></p>
+      </article>
+
+      <article class="card">
+        <div class="mock" aria-hidden="true"><svg viewBox="0 0 96 56" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="5" y="10" width="86" height="36" rx="5"/><rect x="12" y="18" width="72" height="14" rx="7"/><path d="M22 22v6"/></svg></div>
+        <span class="num">04</span>
+        <h3>The address bar is one field</h3>
+        <p>Type a URL, a site word like <code>youtube</code>, or a search; suggestions come from known sites and your open tabs. <kbd>Ctrl</kbd>&nbsp;<kbd>L</kbd></p>
+      </article>
+
+      <article class="card">
+        <div class="mock" aria-hidden="true"><svg viewBox="0 0 96 56" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="5" y="10" width="86" height="36" rx="5"/><rect x="20" y="16" width="56" height="24" rx="3"/>
+          <path d="M47 16v-5M47 45v-5"/></svg></div>
+        <span class="num">05</span>
+        <h3>Full screen, custom window buttons</h3>
+        <p>The macOS-left or Windows-right control set toggles real fullscreen through the window API, title bar and all. <kbd>F11</kbd></p>
+      </article>
+
+      <article class="card">
+        <div class="mock" aria-hidden="true"><svg viewBox="0 0 96 56" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="5" y="10" width="86" height="36" rx="5"/><path d="M5 20h86"/>
+          <rect x="12" y="13" width="24" height="5" rx="2.5" fill="currentColor" stroke="none"/>
+          <rect x="42" y="13" width="24" height="5" rx="2.5"/>
+          <path d="M18 32h4v4h-4zM47 32h4v4h-4zM76 32h4v4h-4z"/></svg></div>
+        <span class="num">06</span>
+        <h3>Jump straight to a tab</h3>
+        <p>Number keys switch to the first nine tabs in the current Space, and a ninth keypress still means a ninth tab. <kbd>Ctrl</kbd>&nbsp;<kbd>1</kbd>…<kbd>9</kbd></p>
+      </article>
+
+    </div>
+  </section>
+
+  <section class="block">
+    <span class="tag">And the rest</span>
+    <h2>Already in the build.</h2>
+    <p class="sub">Smaller things that are shipped, not promised.</p>
+    <ul class="rest">
+      <li><b>Spaces and pins</b> — sets of tabs each in its own colour, pinned tiles kept at the top of the sidebar, one panel per Space.</li>
+      <li><b>Downloads to <code>Downloads/Ruzt</code></b> — tracked in the sidebar, with the folder the file actually landed in.</li>
+      <li><b>Torrents</b> — paste a <code>magnet:</code> link and the embedded librqbit engine takes it from there.</li>
+      <li><b>Desktop extensions</b> — Windows loads native WebView2 unpacked folders; macOS and Linux run the Ruzt Extension Runtime (content scripts plus a <code>chrome.storage</code>/<code>chrome.tabs</code> subset). Background/service-worker execution is not supported there and is reported as such. Android and iOS have no extension runtime by platform design.</li>
+      <li><b>Built-in adblock</b> — Windows filters requests through WebView2; Linux and macOS apply cosmetic filters only, and Ruzt says so instead of pretending.</li>
+      <li><b>Split view and peek</b> — two panes side by side, or Shift-click a tab for a 62%×72% overlay that <kbd>Esc</kbd> closes.</li>
+      <li><b>Mute, task manager, discard</b> — a speaker per tab, a panel that shows live renderers, and a Discard button that gives one back.</li>
+      <li><b>Session persistence and folder sync</b> — session JSON plus an explicit sync folder (<code>RUZT_SYNC_DIR</code>, last-write-wins). Your transport, not a cloud account.</li>
+      <li><b>Local address suggestions</b> — known sites and open tabs, without sending unsubmitted text to a search provider.</li>
+      <li><b>No telemetry, no account</b> — nothing leaves the machine unless you ask for it.</li>
+    </ul>
+  </section>
+
+  <section class="block">
+    <span class="tag">Measured</span>
+    <h2>Two numbers we can point at.</h2>
+    <p class="sub">Both come from the project's own startup logs and test runs, recorded in <code>progres.md</code>; they were measured on a Linux X11 (Xvfb) test host and the Android 15 emulator, not on physical hardware.</p>
+    <div class="figs">
+      <div class="fig"><strong>1</strong><span>live page created when a saved session of 100 tabs is restored. The rest are metadata — title, URL, colour — and get a renderer only when you look at them.</span></div>
+      <div class="fig"><strong>&lt; 1 s</strong><span>from launch to the shell being ready for input, as timed in the startup log of the released 0.1.3 build.</span></div>
+    </div>
+  </section>
+
+  <section class="block" id="make-it-yours">
+    <span class="tag">Make it yours</span>
+    <h2>The first run asks, and the chrome obeys.</h2>
+    <p class="sub">A four-step setup wizard runs once — welcome, layout, icons, window controls, start page — and applies every answer to the real window immediately. Nothing here is a mock-up: each choice changes the chrome you are looking at.</p>
+    <ul class="rest">
+      <li><b>Sidebar or top tabs</b> — the same tabs as a left sidebar or as a resizable strip along the top.</li>
+      <li><b>Letter icons or site icons</b> — initials, or the favicon the site ships.</li>
+      <li><b>Window controls, left or right</b> — the macOS-style dot set on the left or the Windows-style button set on the right.</li>
+      <li><b>Start page and search engine</b> — your own start URL, and DuckDuckGo, Google or Bing as the search provider.</li>
+      <li><b>Draggable sidebar width</b> — pull the divider from 180 px to 460 px; 224 px is the default.</li>
+      <li><b>Draggable tab-strip height</b> — top-tabs mode adjusts from 28 px to 84 px and remembers it.</li>
+      <li><b>System light and dark</b> — the chrome follows the desktop's own light/dark preference and switches live.</li>
+    </ul>
+  </section>
+
+  <section class="block" id="compare">
+    <span class="tag">Compare</span>
+    <h2>What Ruzt does not carry.</h2>
+    <p class="sub">The honest version: Ruzt is thin because the engine is already on your machine.</p>
+    <div class="scroll">
+    <table>
+      <tr><th></th><th>Ruzt</th><th>Browsers that bundle Chromium</th><th>Electron apps</th></tr>
+      <tr><td>Web engine</td><td>The OS one: WebView2, WKWebView, WebKitGTK, Android WebView</td><td>Their own Chromium build, shipped in every download</td><td>Their own Chromium plus a Node runtime</td></tr>
+      <tr><td>Download size</td><td>Windows ≈ 5.5 MB · Linux .deb ≈ 5 MB · Android APK ≈ 1.5 MB</td><td>A measured reference in this project's study: 306 MB binary, 453 MB installed</td><td>Depends on the app; the runtime is always bundled</td></tr>
+      <tr><td>Telemetry</td><td>None by default</td><td>Varies by vendor and can usually be switched off</td><td>Varies by app</td></tr>
+      <tr><td>Extensions</td><td>Windows: native WebView2. macOS/Linux: injected subset. Android/iOS: none</td><td>Full Chromium extension platform</td><td>None of their own</td></tr>
+      <tr><td>Update path</td><td>Install the next release yourself; the project does not run a background updater</td><td>Vendor updater service</td><td>Whatever the app ships</td></tr>
+    </table>
+    </div>
+    <p class="note">The Chromium figures are from the REA study of one reference browser recorded in this repository; they are one sample, not a survey.</p>
+  </section>
+
+  <section class="block" id="platforms">
+    <span class="tag">Platforms</span>
+    <h2>One Rust core, four shells.</h2>
+    <p class="sub">The tab lifecycle, spaces model and memory policy live in one shared, unit-tested Rust core. Each platform adds only a thin native shell over the engine it already ships.</p>
+    <div class="scroll">
+    <table>
+      <tr><th>Platform</th><th>Engine</th><th>Extensions</th><th>Status</th></tr>
+      <tr><td>Windows</td><td>WebView2 Evergreen</td><td>Native WebView2 (unpacked folders)</td><td>Build and smoke checks defined in CI; native device testing pending. The unreleased shell passes <code>cargo xwin check</code> on x86_64 MSVC, and the Windows GUI has not been run.</td></tr>
+      <tr><td>macOS</td><td>WKWebView</td><td>Injected subset</td><td>Build and smoke checks defined in CI; native device testing pending. A DMG is published, and the revised shell still needs an Apple SDK build and native GUI verification.</td></tr>
+      <tr><td>Linux</td><td>WebKitGTK 4.1</td><td>Injected subset</td><td>Tested on Debian 13 x86_64 (X11 under Xvfb/Openbox, plus a native Wayland client on nested Weston 14): navigation, repeat downloads, session restore. Physical GNOME retest pending.</td></tr>
+      <tr><td>Android</td><td>System WebView</td><td>None</td><td>Tested on an Android 15 (API 35) x86_64 emulator: redirect, Back/Forward and tab switching. Physical devices not tested.</td></tr>
+      <tr><td>iOS</td><td>WKWebView</td><td>None</td><td>Source skeleton only; no native build verified.</td></tr>
+    </table>
+    </div>
+    <p class="note">Extensions on macOS and Linux run the injected Ruzt Extension Runtime; background/service-worker execution is not supported there and is reported as an explicit error, never faked.</p>
   </section>
 
   <section class="block" id="downloads">
     <span class="tag">Downloads</span>
     <h2>Pick your platform.</h2>
-    <p class="sub">v0.1.3 · checksums in SHA256SUMS.txt on the release page.</p>
+    <p class="sub">v0.1.6 is the latest published release. Every artifact ships with <code>SHA256SUMS.txt</code> on the release page.</p>
     <div class="grid">
-      <div class="card"><h3>Linux — .deb</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.3/ruzt-browser_0.1.3_amd64.deb">ruzt-browser_0.1.3_amd64.deb</a><br><code>sudo apt install ./ruzt-browser_0.1.3_amd64.deb</code></p></div>
-      <div class="card"><h3>Linux — tarball</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.3/ruzt-browser-0.1.3-linux-x86_64.tar.gz">ruzt-browser-0.1.3-linux-x86_64.tar.gz</a><br>Extract and run <code>./ruzt-browser</code> (needs WebKitGTK 4.1 libraries).</p></div>
-      <div class="card"><h3>Windows — .zip</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.3/ruzt-browser-0.1.3-windows-x86_64.zip">ruzt-browser-0.1.3-windows-x86_64.zip</a><br>Unzip and run <code>ruzt-browser.exe</code> (WebView2 Runtime preinstalled on Windows 11).</p></div>
-      <div class="card"><h3>macOS — .dmg</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.3/ruzt-browser-0.1.3-macos.dmg">ruzt-browser-0.1.3-macos.dmg</a><br>Unsigned build: right-click the app and choose Open on first launch.</p></div>
-      <div class="card"><h3>Android — .apk</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.3/ruzt-browser-android.apk">ruzt-browser-android.apk</a><br>Sideload and allow installs from your browser or file manager.</p></div>
-      <div class="card"><h3>Source &amp; all releases</h3><p><a href="https://github.com/Zwart04/ruzt-browser/releases">github.com/Zwart04/ruzt-browser/releases</a><br>Build it yourself — instructions are in the README.</p></div>
+      <div class="card">
+        <h3>Linux — .deb</h3>
+        <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb">ruzt-browser_0.1.6_amd64.deb</a></p>
+        <p class="mono">sudo apt install ./ruzt-browser_0.1.6_amd64.deb</p>
+        <p>Built against WebKitGTK 4.1: install <code>libwebkit2gtk-4.1-0</code> if the package manager does not pull it in.</p>
+      </div>
+      <div class="card">
+        <h3>Linux — tarball</h3>
+        <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz">ruzt-browser-0.1.6-linux-x86_64.tar.gz</a></p>
+        <p class="mono">tar xzf ruzt-browser-0.1.6-linux-x86_64.tar.gz &amp;&amp; ./ruzt-browser</p>
+        <p>For any x86_64 distro with WebKitGTK 4.1 present. Glibc 2.39 or older is enough for the released build.</p>
+      </div>
+      <div class="card">
+        <h3>Windows — .zip</h3>
+        <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip">ruzt-browser-0.1.6-windows-x86_64.zip</a></p>
+        <p class="mono">ruzt-browser.exe</p>
+        <p>Unzip and run. Needs the WebView2 Evergreen Runtime, which is preinstalled on Windows 11. The build is unsigned: SmartScreen → More info → Run. Build and smoke checks are defined in CI; native device testing pending.</p>
+      </div>
+      <div class="card">
+        <h3>macOS — .dmg</h3>
+        <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg">ruzt-browser-0.1.6-macos.dmg</a></p>
+        <p class="mono">right-click the app → Open</p>
+        <p>The DMG is unsigned, so the first launch needs that right-click. Build and smoke checks are defined in CI; native device testing pending.</p>
+      </div>
+      <div class="card">
+        <h3>Android — .apk</h3>
+        <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk">ruzt-browser-android.apk</a></p>
+        <p class="mono">adb install -r ruzt-browser-android.apk</p>
+        <p>Debug-signed for sideloading; allow installs from your browser or file manager. Tested on an Android 15 emulator; physical devices not tested.</p>
+      </div>
     </div>
+    <p class="note">Every artifact, and the checksums beside them, is listed on <a href="https://github.com/Zwart04/ruzt-browser/releases">github.com/Zwart04/ruzt-browser/releases</a>.</p>
   </section>
 
-  <section class="block" id="platforms">
-    <span class="tag">Platforms</span>
-    <h2>One core, every operating system.</h2>
-    <p class="sub">The Rust core is shared. Each platform adds only a thin native shell over its system engine.</p>
-    <table>
-      <tr><th>Platform</th><th>Engine</th><th>Extensions</th><th>Status</th></tr>
-      <tr><td>Windows</td><td>WebView2 (system)</td><td>Native WebView2 extensions</td><td class="ok">Built and verified in CI</td></tr>
-      <tr><td>macOS</td><td>WKWebView (system)</td><td>Ruzt Extension Runtime</td><td class="ok">Built and verified in CI</td></tr>
-      <tr><td>Linux</td><td>WebKitGTK (system)</td><td>Ruzt Extension Runtime</td><td class="ok">Runs on X11/Xwayland (auto-spawned if missing)</td></tr>
-      <tr><td>Android</td><td>System WebView</td><td class="no">None — by platform design</td><td class="ok">Runs on Android 15 emulator</td></tr>
-      <tr><td>iOS</td><td>WKWebView</td><td class="no">None — by platform design</td><td class="warn">Skeleton source; needs Xcode</td></tr>
-    </table>
-    <p style="color:#82828b;font-size:13.5px">Background/service-worker execution is not supported by the injected desktop runtime and is reported as such — never faked.</p>
+  <section class="block" id="updates">
+    <span class="tag">Updates</span>
+    <h2>It asks once, and only the once.</h2>
+    <p class="sub">Ruzt checks the GitHub Releases feed for a newer tag as the app starts, and puts an <b>Update available</b> pill in the toolbar when there is one. That request is the only network call the browser makes on its own behalf — there is no telemetry, no account and no background updater. Turn it off in the settings file with <code>"update_check": false</code>, or for a single run with <code>RUZT_UPDATE_CHECK=0</code>.</p>
+    <p class="note">Unreleased change: it is in the development tree, not in the published v0.1.6 download.</p>
   </section>
 
-  <section class="block">
-    <span class="tag">Sleeping tabs</span>
-    <p class="big">Idle tabs give their memory back.</p>
-    <p class="sub">Right now in Ruzt: a restored session of one hundred tabs starts with one live page.
-    Everything else is just a title, a URL and its colour — until you open it.</p>
-  </section>
 </div></main>
 
 <footer><div class="wrap">
   <img src="assets/logo-square.png" alt="">
   <span>Ruzt Browser · GPL-3.0-or-later ·</span>
   <a href="https://github.com/Zwart04/ruzt-browser">github.com/Zwart04/ruzt-browser</a>
-  <span style="margin-left:auto">Independent project. Layout studied from the Search browser reference; no affiliation.</span>
+  <span class="indep">Independent project. Layout studied from the Search reference; no affiliation.</span>
 </div></footer>
+
+<script>
+document.documentElement.classList.add('js');
+(function () {
+  var rail = document.getElementById('rail');
+  if (!rail) return;
+  var cards = rail.querySelectorAll('.card');
+  var out = document.getElementById('railCount');
+  var prev = document.getElementById('railPrev');
+  var next = document.getElementById('railNext');
+  function step() { return cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : rail.clientWidth; }
+  function index() {
+    var i = Math.round(rail.scrollLeft / (step() || 1));
+    return Math.min(cards.length - 1, Math.max(0, i));
+  }
+  function sync() {
+    var max = rail.scrollWidth - rail.clientWidth;
+    out.textContent = index() + 1;
+    if (max <= 1) { prev.disabled = false; next.disabled = false; return; }
+    prev.disabled = rail.scrollLeft <= 1;
+    next.disabled = rail.scrollLeft >= max - 1;
+  }
+  function go(dir) {
+    var i = Math.min(cards.length - 1, Math.max(0, index() + dir));
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    rail.scrollTo({ left: cards[i].offsetLeft - cards[0].offsetLeft, behavior: reduce ? 'auto' : 'smooth' });
+  }
+  prev.addEventListener('click', function () { go(-1); });
+  next.addEventListener('click', function () { go(1); });
+  rail.addEventListener('scroll', function () { window.requestAnimationFrame(sync); }, { passive: true });
+  window.addEventListener('resize', sync);
+  sync();
+})();
+</script>
 </body>
 </html>

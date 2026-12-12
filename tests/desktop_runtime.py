@@ -96,6 +96,7 @@ def profile_env(root, start):
         "RUZT_DOWNLOADS_DIR": str(root / "downloads"),
         "RUZT_EXTENSIONS_DIR": str(root / "extensions"),
         "GSETTINGS_BACKEND": "memory",
+        "RUZT_UPDATE_CHECK": "0",
     }
     for subdir in ("home", "config", "data", "cache"):
         (root / subdir).mkdir()

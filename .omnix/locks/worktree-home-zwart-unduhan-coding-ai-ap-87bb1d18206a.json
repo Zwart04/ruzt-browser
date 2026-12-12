@@ -1,0 +1,13 @@
+{
+  "id": "87bb1d18206affce",
+  "resource": "worktree:/home/zwart/Unduhan/Coding AI/Aplikasi & Games/Browser Project",
+  "owner": "term-12370-2-205421",
+  "pid": 13010,
+  "created_at": 1797048773,
+  "expires_at": 1797063173,
+  "pid_started": 187061,
+  "pid_exe": "/home/zwart/.local/bin/omp --add-dir /home/zwart/.omnix/agent-guide",
+  "meta": {
+    "task": "runtime-regression"
+  }
+}

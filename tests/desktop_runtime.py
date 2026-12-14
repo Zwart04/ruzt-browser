@@ -547,6 +547,24 @@ def assert_x11_navigation(browser, root, url, events):
     print("New tab kept the complete address during immediate typing")
 
 
+@contextlib.contextmanager
+def smoke_profile():
+    profile = tempfile.TemporaryDirectory(prefix="ruzt-desktop-smoke-")
+    try:
+        yield profile.name
+    finally:
+        # WebView2 can hold its LevelDB files briefly after taskkill returns.
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                profile.cleanup()
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("browser", type=Path)
@@ -558,7 +576,7 @@ def main():
     mode.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
     exe = args.browser.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="ruzt-desktop-smoke-") as folder, web_fixture() as (url, events):
+    with smoke_profile() as folder, web_fixture() as (url, events):
         root = Path(folder)
         start = url + ("/media" if args.media else "/redirect")
         if args.youtube:

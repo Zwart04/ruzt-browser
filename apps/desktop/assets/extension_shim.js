@@ -17,10 +17,14 @@
   var callbacks = {};
   var seq = 0;
 
-  window.__ruzt_ext_reply = function (reqid, payloadJson) {
+  window.__ruzt_ext_reply = function (reqid, payloadJson, error) {
     var entry = callbacks[reqid];
     if (!entry) return;
     delete callbacks[reqid];
+    if (error) {
+      entry.reject(new Error(error));
+      return;
+    }
     var value = null;
     try { value = JSON.parse(payloadJson); } catch (e) { value = null; }
     if (entry.callback) {
@@ -31,22 +35,24 @@
 
   function callExt(message, callback) {
     var reqid = "r" + (++seq);
-    var promise = new Promise(function (resolve) {
-      callbacks[reqid] = { resolve: resolve, callback: callback || null };
+    var promise = new Promise(function (resolve, reject) {
+      callbacks[reqid] = { resolve: resolve, reject: reject, callback: callback || null };
     });
     message.reqid = reqid;
     message.tabid = window.__ruzt_tabid || 0;
     try {
       window.ipc.postMessage("ext:" + JSON.stringify(message));
     } catch (e) {
-      delete callbacks[reqid];
-      if (callback) callback(null);
+      window.__ruzt_ext_reply(reqid, null, 'Extension bridge unavailable');
     }
     return promise;
   }
 
   function withCallback(promise, callback) {
-    if (callback) promise.then(function (v) { callback(v); });
+    if (callback) promise.then(callback, function (error) {
+      window.chrome.runtime.lastError = {message:error.message};
+      try { callback(); } finally { window.chrome.runtime.lastError = null; }
+    });
     return promise;
   }
 

@@ -234,9 +234,18 @@ pub fn injected_scripts(exts: &[ExtensionInfo]) -> Vec<String> {
             if regexes.is_empty() {
                 continue;
             }
+            let Ok(root) = ext.path.canonicalize() else {
+                continue;
+            };
             let mut src = String::new();
             for js_file in &cs.js {
-                match std::fs::read_to_string(ext.path.join(js_file)) {
+                let Ok(path) = root.join(js_file).canonicalize() else {
+                    continue;
+                };
+                if !path.starts_with(&root) || !path.is_file() {
+                    continue;
+                }
+                match std::fs::read_to_string(path) {
                     Ok(s) => {
                         src.push_str(&s);
                         src.push('\n');
@@ -560,57 +569,41 @@ fn sanitize_id(id: &str) -> String {
     }
 }
 
-fn load_storage(ext_id: &str) -> serde_json::Map<String, serde_json::Value> {
-    let path = storage_dir().join(format!("{}.json", sanitize_id(ext_id)));
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return serde_json::Map::new();
+type Storage = serde_json::Map<String, serde_json::Value>;
+
+fn load_storage(path: &std::path::Path) -> Result<Storage, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Storage::new()),
+        Err(e) => return Err(e.to_string()),
     };
-    // Encrypted (ML-KEM-768 hybrid) at rest; legacy plaintext files are
-    // read transparently and re-encrypted on the next save (migration).
-    let plain_text: String = if crate::security::is_wrapped(&text) {
-        match crate::security::decrypt_for_device(&text) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) => {
-                eprintln!("[ruzt] security: cannot decrypt storage for {ext_id}: {e}");
-                return serde_json::Map::new();
-            }
-        }
+    let bytes = if crate::security::is_wrapped(&text) {
+        crate::security::decrypt_for_device(&text)?
     } else {
-        text
+        text.into_bytes()
     };
-    serde_json::from_str::<serde_json::Value>(&plain_text)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
-fn save_storage(ext_id: &str, map: &serde_json::Map<String, serde_json::Value>) {
-    let dir = storage_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let path = dir.join(format!("{}.json", sanitize_id(ext_id)));
-    let plain = serde_json::Value::Object(map.clone()).to_string();
-    // Encrypt at rest (post-quantum hybrid). On crypto failure, fall back
-    // to plaintext rather than losing extension data, and log loudly.
-    let stored = match crate::security::encrypt_for_device(plain.as_bytes()) {
-        Ok(wrapped) => wrapped,
-        Err(e) => {
-            eprintln!("[ruzt] security: encryption failed ({e}); storing plaintext for {ext_id}");
-            plain
-        }
-    };
-    let _ = std::fs::write(path, stored);
+fn save_storage(path: &std::path::Path, map: &Storage) -> Result<(), String> {
+    let plain = serde_json::to_vec(map).map_err(|e| e.to_string())?;
+    let encrypted = crate::security::encrypt_for_device(&plain)?;
+    std::fs::create_dir_all(storage_dir()).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, encrypted).map_err(|e| e.to_string())?;
+    std::fs::rename(tmp, path).map_err(|e| e.to_string())
 }
 
-/// Apply one storage operation (JSON payload from the JS shim) and return
-/// the JSON reply for the callback. `area` is "local" or "session";
-/// session storage shares the same file for this runtime version (named
-/// limitation — values persist like local unless the user clears data).
-pub fn storage_apply(ext_id: &str, area: &str, payload: &str) -> String {
-    let req: serde_json::Value = serde_json::from_str(payload).unwrap_or(serde_json::Value::Null);
+/// Never overwrite a store we couldn't read, authenticate or encrypt.
+pub fn storage_apply(ext_id: &str, area: &str, payload: &str) -> Result<String, String> {
+    let req: serde_json::Value = serde_json::from_str(payload).map_err(|e| e.to_string())?;
     let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
-    let mut store = load_storage(&format!("{ext_id}-{area}"));
+    let path = storage_dir().join(format!(
+        "{}-{}.json",
+        sanitize_id(ext_id),
+        sanitize_id(area)
+    ));
+    let mut store = load_storage(&path)?;
     let reply = match op {
         "get" => {
             let mut result = serde_json::Map::new();
@@ -629,7 +622,7 @@ pub fn storage_apply(ext_id: &str, area: &str, payload: &str) -> String {
                         result.insert(key.clone(), v.clone());
                     }
                 }
-                _ => result = store.clone(), // null/omitted: whole store
+                _ => result = store, // null/omitted: whole store
             }
             serde_json::Value::Object(result)
         }
@@ -638,7 +631,7 @@ pub fn storage_apply(ext_id: &str, area: &str, payload: &str) -> String {
                 for (k, v) in values {
                     store.insert(k.clone(), v.clone());
                 }
-                save_storage(&format!("{ext_id}-{area}"), &store);
+                save_storage(&path, &store)?;
             }
             serde_json::Value::Null
         }
@@ -654,17 +647,17 @@ pub fn storage_apply(ext_id: &str, area: &str, payload: &str) -> String {
             for k in keys {
                 store.remove(&k);
             }
-            save_storage(&format!("{ext_id}-{area}"), &store);
+            save_storage(&path, &store)?;
             serde_json::Value::Null
         }
         "clear" => {
             store.clear();
-            save_storage(&format!("{ext_id}-{area}"), &store);
+            save_storage(&path, &store)?;
             serde_json::Value::Null
         }
         _ => serde_json::Value::Null,
     };
-    reply.to_string()
+    Ok(reply.to_string())
 }
 
 /// Create the extensions dir if needed and log the platform truth.
@@ -882,15 +875,26 @@ mod tests {
         let base = std::env::temp_dir().join("ruzt-storage-test");
         let _ = std::fs::remove_dir_all(&base);
         std::env::set_var("RUZT_EXTENSIONS_DIR", &base);
-        let r = storage_apply("ext1", "local", r#"{"op":"set","values":{"k":"v"}}"#);
-        assert_eq!(r, "null");
-        let got = storage_apply("ext1", "local", r#"{"op":"get","keys":["k","missing"]}"#);
-        assert_eq!(got, r#"{"k":"v"}"#);
-        let all = storage_apply("ext1", "local", r#"{"op":"get","keys":null}"#);
-        assert_eq!(all, r#"{"k":"v"}"#);
-        let _ = storage_apply("ext1", "local", r#"{"op":"remove","keys":["k"]}"#);
-        let got2 = storage_apply("ext1", "local", r#"{"op":"get","keys":["k"]}"#);
-        assert_eq!(got2, "{}");
+        std::env::set_var("RUZT_PQ_KEY_PATH", base.join("seed"));
+        let apply = |payload| storage_apply("ext1", "local", payload);
+        apply(r#"{"op":"set","values":{"k":"v"}}"#).unwrap();
+        assert_eq!(
+            apply(r#"{"op":"get","keys":["k","missing"]}"#).unwrap(),
+            r#"{"k":"v"}"#
+        );
+        assert_eq!(
+            apply(r#"{"op":"get","keys":null}"#).unwrap(),
+            r#"{"k":"v"}"#
+        );
+        apply(r#"{"op":"remove","keys":["k"]}"#).unwrap();
+        assert_eq!(apply(r#"{"op":"get","keys":["k"]}"#).unwrap(), "{}");
+        let path = storage_dir().join("ext1-local.json");
+        let encrypted = std::fs::read_to_string(&path).unwrap();
+        assert!(crate::security::is_wrapped(&encrypted));
+        std::fs::write(base.join("seed"), b"damaged").unwrap();
+        assert!(apply(r#"{"op":"set","values":{"k":"other"}}"#).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), encrypted);
+        std::env::remove_var("RUZT_PQ_KEY_PATH");
         std::env::remove_var("RUZT_EXTENSIONS_DIR");
         let _ = std::fs::remove_dir_all(&base);
     }

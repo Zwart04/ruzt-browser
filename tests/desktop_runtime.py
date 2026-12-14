@@ -335,8 +335,13 @@ def assert_x11_navigation(browser, root, url, events):
     for filename in ("check.txt", "check (1).txt"):
         navigate(url + "/attachment")
         target = root / "downloads" / filename
-        for _ in range(50):
+        # A cold WebKit network process may take longer than five seconds
+        # before deciding the destination. Still require identical final bytes.
+        started = time.monotonic()
+        while time.monotonic() - started < 20:
+            assert browser.poll() is None, f"browser exited while downloading {filename}"
             if target.is_file() and target.read_bytes() == Fixture.download:
+                print(f"{filename}: complete after {time.monotonic() - started:.2f}s")
                 break
             time.sleep(0.1)
         else:

@@ -324,7 +324,7 @@ class MainActivity : Activity() {
                         tab.webView = null
                         view.destroy()
                         if (activeId == tab.id) {
-                            progress.visibility = View.GONE
+                            this@MainActivity.progress.visibility = View.GONE
                             addressInput.error = "Page stopped. Tap Reload to try again."
                         }
                     }

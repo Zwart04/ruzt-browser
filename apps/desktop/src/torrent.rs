@@ -24,7 +24,7 @@ pub fn magnet_label(link: &str) -> Result<String, &'static str> {
     }
     let parsed = Magnet::parse(link).map_err(|_| invalid)?;
     let id = parsed.as_id20().ok_or(invalid)?;
-    Ok(parsed.name.unwrap_or_else(|| id.to_string()))
+    Ok(parsed.name.unwrap_or_else(|| id.as_string()))
 }
 
 pub fn start(
@@ -84,7 +84,7 @@ async fn transfer(session: Arc<Session>, cmd: TorrentCmd, proxy: EventLoopProxy<
     };
     let label = handle
         .name()
-        .unwrap_or_else(|| handle.info_hash().to_string());
+        .unwrap_or_else(|| handle.info_hash().as_string());
     let mut last = String::new();
     loop {
         let stats = handle.stats();

@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use base64::Engine;
-use ml_kem::kem::{Decapsulate, Encapsulate, Kem};
+use ml_kem::kem::{Decapsulate, Encapsulate};
 use ml_kem::{DecapsulationKey768, MlKem768};
 use zeroize::Zeroize;
 
@@ -35,81 +35,45 @@ fn b64() -> impl Engine {
     base64::engine::general_purpose::STANDARD
 }
 
-/// `<config>/Ruzt` (mirrors main.rs config_dir_path; kept local so this
-/// module stays free of UI dependencies).
-fn config_base() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            return PathBuf::from(appdata).join("Ruzt");
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join("Library/Application Support/Ruzt");
-        }
-    }
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("ruzt");
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".config/ruzt");
-    }
-    PathBuf::from(".ruzt-config")
-}
-
 fn seed_path() -> PathBuf {
     if let Ok(v) = std::env::var("RUZT_PQ_KEY_PATH") {
         if !v.trim().is_empty() {
             return PathBuf::from(v);
         }
     }
-    config_base().join("security").join("device-seed.key")
+    crate::config_dir_path()
+        .join("security")
+        .join("device-seed.key")
 }
 
 /// Load the device seed, generating and persisting a new one on first use.
 fn load_or_create_seed() -> io::Result<[u8; SEED_LEN]> {
     let path = seed_path();
-    if let Ok(bytes) = std::fs::read(&path) {
-        if bytes.len() == SEED_LEN {
-            let mut seed = [0u8; SEED_LEN];
-            seed.copy_from_slice(&bytes);
-            return Ok(seed);
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            return bytes.try_into().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid device key length")
+            })
         }
-        eprintln!("[ruzt] security: seed file has wrong length; regenerating");
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
-    let (_dk, _ek) = MlKem768::generate_keypair();
-    let seed_hybrid = _dk
-        .to_seed()
-        .ok_or_else(|| io::Error::other("seed export unavailable"))?;
     let mut seed = [0u8; SEED_LEN];
-    seed.copy_from_slice(seed_hybrid.as_slice());
+    getrandom::fill(&mut seed).map_err(|e| io::Error::other(e.to_string()))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)?;
-        use std::io::Write;
-        f.write_all(&seed)?;
+        options.mode(0o600);
     }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(&path, seed)?;
-    }
-    eprintln!(
-        "[ruzt] security: generated ML-KEM-768 device key (seed {})",
-        path.display()
-    );
+    use std::io::Write;
+    let mut file = options.open(path)?;
+    file.write_all(&seed)?;
+    file.sync_all()?;
     Ok(seed)
 }
 
@@ -171,6 +135,9 @@ pub fn decrypt_for_device(encoded: &str) -> Result<Vec<u8>, String> {
     let ct_bytes = get_b64("ct")?;
     let nonce_bytes = get_b64("nonce")?;
     let data = get_b64("data")?;
+    if nonce_bytes.len() != 12 {
+        return Err("bad AES-GCM nonce length".to_string());
+    }
     let dk = decapsulation_key()?;
     // ML-KEM-768 ciphertexts are exactly 1088 bytes; validate before
     // converting (hybrid-array from_slice panics on length mismatch).
@@ -231,6 +198,11 @@ mod tests {
         data[0] ^= 0xff;
         v["data"] = serde_json::Value::String(b64().encode(data));
         assert!(decrypt_for_device(&v.to_string()).is_err());
+        v["nonce"] = serde_json::json!("AQ==");
+        assert!(decrypt_for_device(&v.to_string()).is_err());
+        std::fs::write(seed_path(), b"damaged").unwrap();
+        assert!(encrypt_for_device(b"do not overwrite").is_err());
+        assert_eq!(std::fs::read(seed_path()).unwrap(), b"damaged");
 
         std::env::remove_var("RUZT_PQ_KEY_PATH");
         let _ = std::fs::remove_dir_all(&dir);

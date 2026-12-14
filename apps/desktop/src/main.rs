@@ -52,6 +52,24 @@ fn start_url_override() -> Option<String> {
         .filter(|url| !url.trim().is_empty())
 }
 
+/// Desktop entry passes one URL (%u). Never turn an OS argument into script
+/// or send a malformed URL to a search provider.
+fn launch_url(arg: &str) -> Option<String> {
+    if let Some(url) = web_url(arg) {
+        return Some(url.into());
+    }
+    let path = std::path::Path::new(arg);
+    let file = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        url::Url::parse(arg).ok()?.to_file_path().ok()?
+    };
+    if !file.is_file() {
+        return None;
+    }
+    url::Url::from_file_path(file).ok().map(String::from)
+}
+
 fn home_url(engine: &str) -> String {
     start_url_override().unwrap_or_else(|| start_url_for(engine))
 }
@@ -2226,11 +2244,28 @@ impl App {
                         payload.insert(k.to_string(), v.clone());
                     }
                 }
-                extensions::storage_apply(
+                match extensions::storage_apply(
                     extid,
                     area,
                     &serde_json::Value::Object(payload).to_string(),
-                )
+                ) {
+                    Ok(reply) => reply,
+                    Err(error) => {
+                        eprintln!("[ruzt] extension storage unavailable: {error}");
+                        if let Some(view) = self
+                            .tabs
+                            .iter()
+                            .find(|t| t.record.id.0 == tab_id)
+                            .and_then(|t| t.view.as_ref())
+                        {
+                            let _ = view.evaluate_script(&format!(
+                                "window.__ruzt_ext_reply({}, null, 'Storage unavailable')",
+                                js_str(&reqid)
+                            ));
+                        }
+                        return;
+                    }
+                }
             }
             "tabs.query" => {
                 let only_active = req
@@ -3050,7 +3085,11 @@ impl App {
         )?);
         self.sidebar_shown.set(sidebar.is_some());
 
-        let start = start_url_override();
+        let start = start_url_override().or_else(|| {
+            std::env::args_os()
+                .nth(1)
+                .and_then(|arg| launch_url(arg.to_str()?))
+        });
         let saved = self.restore_session_data();
         if let Some(start) = start {
             let url = normalize_with(&start, &self.settings.search_engine)
@@ -3540,6 +3579,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn launcher_opens_web_links_but_does_not_execute_or_search_arguments() {
+        assert_eq!(
+            launch_url("https://example.org/path?q=a%20b").as_deref(),
+            Some("https://example.org/path?q=a%20b")
+        );
+        assert_eq!(launch_url("javascript:alert(1)"), None);
+        assert_eq!(launch_url("--new-window"), None);
     }
 
     #[test]

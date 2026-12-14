@@ -107,7 +107,7 @@ function revealActive(el, tabs) {
   const id = String(tabs.find(t => t.on)?.id ?? '');
   if (el.dataset.active !== id) {
     el.dataset.active = id;
-    el.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:'nearest', inline:'nearest'});
+    el.querySelector('.on .pick, .tile.on')?.scrollIntoView({block:'nearest', inline:'nearest'});
   }
 }
 

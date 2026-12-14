@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ruzt Browser — a small, fast, quiet browser for every platform</title>
+<title>Ruzt Browser — a small browser for desktop and Android</title>
 <meta name="description" content="Ruzt is a small, fast, quiet browser built on the engines already in Windows, macOS, Linux and Android. Spaces, pins, downloads, torrents and desktop extensions. Free and open source under GPL-3.0-or-later.">
 <link rel="icon" href="assets/logo-square.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -137,7 +137,7 @@
 
   <section class="hero" aria-label="Ruzt Browser">
     <a class="pillnote" href="#downloads"><b>New</b> v0.1.6 — new tab page, Extensions page, install-by-ID</a>
-    <h1>Ruzt is a small, fast, quiet browser for every platform.</h1>
+    <h1>A small, quiet browser for desktop and Android.</h1>
     <p class="hero__sub">Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly.</p>
     <div class="hero__actions">
       <a class="btn btn--ink" href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb">Download for Linux</a>
@@ -151,7 +151,7 @@
   <section class="block" id="features">
     <span class="tag">Features</span>
     <h2>Six things Ruzt does<br>from the first launch.</h2>
-    <p class="sub">Everything here runs today on the platform you are on. The last line of each card is the shortcut that drives it.</p>
+    <p class="sub">Desktop shortcuts for everyday browsing. Use Command instead of Control on macOS.</p>
     <div class="railhead">
       <span class="count"><span id="railCount">1</span>/6</span>
       <div class="railnav">
@@ -169,7 +169,7 @@
           <path d="M56 15h6M59 12v6"/></svg></div>
         <span class="num">01</span>
         <h3>A new tab, off the same engine</h3>
-        <p>New tabs open on the OS webview Ruzt already runs — no second renderer process to warm up, and one keypress opens exactly one tab. <kbd>Ctrl</kbd>&nbsp;<kbd>T</kbd></p>
+        <p>Open a tab with the same system web engine, without launching a separate browser. <kbd>Ctrl</kbd>&nbsp;<kbd>T</kbd></p>
       </article>
 
       <article class="card">
@@ -178,8 +178,8 @@
           <rect x="12" y="13.5" width="20" height="4" rx="2" fill="currentColor" stroke="none"/>
           <path d="M20 26l6 6M26 26l-6 6"/></svg></div>
         <span class="num">02</span>
-        <h3>Close a tab and get its memory back</h3>
-        <p>A closed tab leaves nothing behind, and the neighbours keep their order and their scroll positions. <kbd>Ctrl</kbd>&nbsp;<kbd>W</kbd></p>
+        <h3>Close the active tab</h3>
+        <p>Close the page you are on without reordering your other tabs. <kbd>Ctrl</kbd>&nbsp;<kbd>W</kbd></p>
       </article>
 
       <article class="card">
@@ -189,7 +189,7 @@
           <rect x="11" y="28" width="14" height="4" rx="2"/><path d="M66 10v36M56 10v36"/></svg></div>
         <span class="num">03</span>
         <h3>The sidebar folds out of the way</h3>
-        <p>Full sidebar, 52 px of tab icons, or hidden and back again — three states on one key, and the page keeps its width. <kbd>Ctrl</kbd>&nbsp;<kbd>B</kbd></p>
+        <p>Switch between a full sidebar, a 52 px icon rail, and a hidden sidebar for more page space. <kbd>Ctrl</kbd>&nbsp;<kbd>B</kbd></p>
       </article>
 
       <article class="card">
@@ -232,12 +232,12 @@
       <li><b>Downloads to <code>Downloads/Ruzt</code></b> — tracked in the sidebar, with the folder the file actually landed in.</li>
       <li><b>Torrents</b> — paste a <code>magnet:</code> link and the embedded librqbit engine takes it from there.</li>
       <li><b>Desktop extensions</b> — Windows loads native WebView2 unpacked folders; macOS and Linux run the Ruzt Extension Runtime (content scripts plus a <code>chrome.storage</code>/<code>chrome.tabs</code> subset). Background/service-worker execution is not supported there and is reported as such. Android and iOS have no extension runtime by platform design.</li>
-      <li><b>Built-in adblock</b> — Windows filters requests through WebView2; Linux and macOS apply cosmetic filters only, and Ruzt says so instead of pretending.</li>
+      <li><b>Built-in adblock</b> — Windows blocks requests to domains from unconditional rules. Linux and macOS apply cosmetic filters only.</li>
       <li><b>Split view and peek</b> — two panes side by side, or Shift-click a tab for a 62%×72% overlay that <kbd>Esc</kbd> closes.</li>
       <li><b>Mute, task manager, discard</b> — a speaker per tab, a panel that shows live renderers, and a Discard button that gives one back.</li>
       <li><b>Session persistence and folder sync</b> — session JSON plus an explicit sync folder (<code>RUZT_SYNC_DIR</code>, last-write-wins). Your transport, not a cloud account.</li>
       <li><b>Local address suggestions</b> — known sites and open tabs, without sending unsubmitted text to a search provider.</li>
-      <li><b>No telemetry, no account</b> — nothing leaves the machine unless you ask for it.</li>
+      <li><b>No telemetry, no required account</b> — local session data stays on the device unless you enable folder sync.</li>
     </ul>
   </section>
 
@@ -290,14 +290,15 @@
     <div class="scroll">
     <table>
       <tr><th>Platform</th><th>Engine</th><th>Extensions</th><th>Status</th></tr>
-      <tr><td>Windows</td><td>WebView2 Evergreen</td><td>Native WebView2 (unpacked folders)</td><td>Build and smoke checks defined in CI; native device testing pending. The unreleased shell passes <code>cargo xwin check</code> on x86_64 MSVC, and the Windows GUI has not been run.</td></tr>
-      <tr><td>macOS</td><td>WKWebView</td><td>Injected subset</td><td>Build and smoke checks defined in CI; native device testing pending. A DMG is published, and the revised shell still needs an Apple SDK build and native GUI verification.</td></tr>
-      <tr><td>Linux</td><td>WebKitGTK 4.1</td><td>Injected subset</td><td>Tested on Debian 13 x86_64 (X11 under Xvfb/Openbox, plus a native Wayland client on nested Weston 14): navigation, repeat downloads, session restore. Physical GNOME retest pending.</td></tr>
-      <tr><td>Android</td><td>System WebView</td><td>None</td><td>Tested on an Android 15 (API 35) x86_64 emulator: redirect, Back/Forward and tab switching. Physical devices not tested.</td></tr>
+      <tr><td>Windows</td><td>WebView2 Evergreen</td><td>Native WebView2 (unpacked folders)</td><td>Candidate built and rendered on a Windows Server 2025 x64 CI runner (2026-12-14). Hardware and installation tests pending.</td></tr>
+      <tr><td>macOS</td><td>WKWebView</td><td>Injected subset</td><td>Candidate built and rendered on a macOS 26.7.3 arm64 CI runner (2026-12-14). DMG installation and hardware tests pending.</td></tr>
+      <tr><td>Linux</td><td>WebKitGTK 4.1</td><td>Injected subset</td><td>Candidate tested on Debian 13 x86_64 under Xvfb and nested Weston 14 (2026-12-14). Physical GNOME retest pending.</td></tr>
+      <tr><td>Android</td><td>System WebView</td><td>None</td><td>Debug APK tested on an Android 15/API 35 x86_64 emulator, Ubuntu 26.04.1 CI host (2026-12-14). Physical devices not tested.</td></tr>
       <tr><td>iOS</td><td>WKWebView</td><td>None</td><td>Source skeleton only; no native build verified.</td></tr>
     </table>
     </div>
-    <p class="note">Extensions on macOS and Linux run the injected Ruzt Extension Runtime; background/service-worker execution is not supported there and is reported as an explicit error, never faked.</p>
+    <p class="note"><a href="https://github.com/Zwart04/ruzt-browser/actions/runs/49218282826">Unreleased candidate CI results</a>. The published packages below are still v0.1.6.</p>
+    <p class="note">The macOS and Linux extension runtime does not support background or service workers.</p>
   </section>
 
   <section class="block" id="downloads">
@@ -321,13 +322,13 @@
         <h3>Windows — .zip</h3>
         <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip">ruzt-browser-0.1.6-windows-x86_64.zip</a></p>
         <p class="mono">ruzt-browser.exe</p>
-        <p>Unzip and run. Needs the WebView2 Evergreen Runtime, which is preinstalled on Windows 11. The build is unsigned: SmartScreen → More info → Run. Build and smoke checks are defined in CI; native device testing pending.</p>
+        <p>Unzip and run. Requires the WebView2 Evergreen Runtime, which is preinstalled on Windows 11. The build is unsigned: SmartScreen → More info → Run.</p>
       </div>
       <div class="card">
         <h3>macOS — .dmg</h3>
         <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg">ruzt-browser-0.1.6-macos.dmg</a></p>
         <p class="mono">right-click the app → Open</p>
-        <p>The DMG is unsigned, so the first launch needs that right-click. Build and smoke checks are defined in CI; native device testing pending.</p>
+        <p>The DMG is unsigned. Right-click the app and choose Open on first launch.</p>
       </div>
       <div class="card">
         <h3>Android — .apk</h3>

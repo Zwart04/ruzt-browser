@@ -2,7 +2,7 @@
 
 # Ruzt Browser
 
-**Ruzt is a small, fast, quiet browser for every platform.**
+**A small, quiet browser for desktop and Android.**
 
 Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly. One shared Rust core drives system WebView2 / WKWebView / WebKitGTK / Android WebView — no Electron, no bundled Chromium, no telemetry. Free and open source under GPL-3.0-or-later.
 
@@ -14,7 +14,8 @@ Built on the web engines already in Windows, macOS, Linux and Android, so it sta
 
 > **Unreleased changes:** unified window controls, a foldable sidebar or
 > resizable top tabs, local address suggestions, an in-app release check with
-> an **Update** pill, and fixes for Linux downloads and Android navigation.
+> an **Update** button, and fixes for Windows ad blocking, Linux downloads,
+> and Android navigation.
 > `v0.1.6` remains the latest published download.
 
 <br clear="all">
@@ -68,10 +69,10 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
 
 | Platform | Engine | Extensions | Status |
 |---|---|---|---|
-| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | Build + smoke checks defined in CI; native device testing pending. The unreleased change passes `cargo xwin check` for x86_64 MSVC on Debian 13 (2026-12-12); the Windows GUI has not been run. |
-| macOS | WKWebView | Injected subset | Build + smoke checks defined in CI; native device testing pending. A DMG is published, and the revised shell still needs an Apple SDK build and native GUI verification. |
-| Linux | WebKitGTK 4.1 | Injected subset | Tested on Debian 13 x86_64 (2026-12-12): navigation, repeat downloads and session restore under X11 (Xvfb/Openbox) and a native Wayland client on nested Weston 14. Physical GNOME retest pending. |
-| Android | System WebView | None | Tested on an Android 15 (API 35) x86_64 emulator (2026-12-12): redirect, Back/Forward and tab switching. The APK is unreleased; physical devices are not tested. |
+| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | CI build, redirect and render passed on Windows Server 2025 x64 (2026-12-14), including upgrade from an old adblock cache. Desktop hardware and installation still untested. |
+| macOS | WKWebView | Injected subset | CI build, redirect and render passed on macOS 26.7.3 arm64 (2026-12-14). DMG installation and hardware tests still pending. |
+| Linux | WebKitGTK 4.1 | Injected subset | Tested on Debian 13 x86_64 with Xvfb and nested Weston 14 (2026-12-14). Ubuntu 24.04.5 CI smoke passed. Physical GNOME retest pending. |
+| Android | System WebView | None | Debug APK tested on an Android 15 (API 35) x86_64 emulator, Ubuntu 26.04.1 CI host (2026-12-14): navigation and tab switching. Physical devices still untested. |
 | iOS | WKWebView | None | Source skeleton only; no native build verified. |
 
 Extension details: background/service-worker execution is **not** supported
@@ -193,11 +194,10 @@ beside every artifact.
 - [All releases](https://github.com/Zwart04/ruzt-browser/releases) ·
   [Release page for v0.1.6](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6)
 
-CI is configured to build each shell and run smoke checks: WebKitGTK under
-Xvfb, WebView2 and WKWebView on their own OS runners, and the APK on an
-Android 15 emulator. Build + smoke checks are defined in CI; native device
-testing is still pending on Windows and macOS. These checks do not replace
-the native device and installation tests in
+[Candidate CI run](https://github.com/Zwart04/ruzt-browser/actions/runs/49218282826)
+passed native smoke checks for WebKitGTK under Xvfb, WebView2, WKWebView,
+and the APK on an Android 15 emulator. These checks do not replace the
+hardware and installation tests in
 [`progres.md`](progres.md#6-gerbang-verifikasi-sebelum-rilis-berikutnya).
 
 The Release workflow runs manually on an existing version tag and only

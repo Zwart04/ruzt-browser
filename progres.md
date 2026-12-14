@@ -1,6 +1,6 @@
 # Progres Ruzt Browser
 
-**Terakhir diperbarui:** 2026-12-12 (WIB)
+**Terakhir diperbarui:** 2026-12-14 (WIB)
 **Rilis terakhir:** `v0.1.6`. Perbaikan di bawah belum masuk paket unduhan.
 
 > Dokumen ini adalah papan progres yang jujur. Status hanya boleh naik ke
@@ -21,11 +21,11 @@
 
 | Platform | Verifikasi revisi belum rilis |
 |---|---|
-| **Windows** | Pemeriksaan silang `cargo xwin check` x86_64 MSVC lulus pada revisi shell sebelumnya dari Debian 13 (2026-12-12). Build/link dan GUI native belum diuji. |
-| **macOS** | Cross-check lokal berhenti di dependensi C (`network-interface`: `sys/param.h` tidak tersedia untuk target Apple). Build dan GUI belum terverifikasi. |
-| **Linux X11** | **Tested**, Debian 13 x86_64, Xvfb + Openbox (2026-12-12): navigasi, riwayat, tab baru/tutup, resize, unduhan berulang, dan pemulihan sesi. |
-| **Linux Wayland** | **Tested terbatas**, Debian 13 x86_64, Weston 14.0.2 nested di Xvfb (2026-12-12): klien tanpa `DISPLAY`, navigasi, riwayat, tab baru/tutup, unduhan berulang, fullscreen dan kembali ke ukuran awal, serta pemulihan sesi. GNOME fisik belum diuji ulang. |
-| **Android** | **Tested di emulator**, Android 15/API 35 x86_64 tanpa jendela, host Debian 13 (2026-12-12): APK debug, redirect, tautan, Back/Forward, tambah/pindah tab, dan Rust JNI. Perangkat fisik belum diuji. |
+| **Windows** | **Tested di CI**, Windows Server 2025 x64 (2026-12-14): build native, redirect dan render WebView2 dengan cache adblock lama. Instalasi dan pengujian di desktop fisik belum dilakukan. |
+| **macOS** | **Tested di CI**, macOS 26.7.3 arm64 (2026-12-14): build native, redirect dan render WKWebView. Instalasi DMG dan pengujian di perangkat fisik belum dilakukan. |
+| **Linux X11** | **Tested**, Debian 13 x86_64 dan Ubuntu 24.04.5 CI, Xvfb (2026-12-14): redirect, unduhan berulang dan pemulihan dari gagal koneksi. Klik Update juga lulus di Debian. |
+| **Linux Wayland** | **Tested terbatas**, Debian 13 x86_64, Weston 14.0.2 nested di Xvfb (2026-12-14): klien tanpa `DISPLAY`, riwayat, tab baru/tutup, unduhan berulang, fullscreen/restore dan pemulihan sesi. GNOME fisik belum diuji ulang. |
+| **Android** | **Tested di emulator**, Android 15/API 35 x86_64, host Ubuntu 26.04.1 CI (2026-12-14): APK debug, redirect, tautan, Back/Forward, tab, dan Rust JNI. Perangkat fisik belum diuji. |
 | **iOS** | Sumber shell saja; belum ada build pada perangkat atau simulator. |
 
 ## 3. Riwayat perbaikan desktop
@@ -189,19 +189,19 @@ Perubahan dari temuan itu:
 
 ## 6. Gerbang verifikasi sebelum rilis berikutnya
 
-- [x] Linux, Debian 13 x86_64 (2026-12-12): build debug, `cargo fmt --all -- --check`, Clippy desktop/JNI dengan `-D warnings`, 13 tes desktop (1 torrent jaringan diabaikan), 10 tes core/engine-api, dan cek sintaks JavaScript.
-- [x] Xvfb/Openbox dan Weston nested tanpa `DISPLAY` pada klien (Debian 13, 2026-12-12): redirect, Back/Forward, tambah/tutup tab, unduh dua kali tanpa mengganti halaman, dan pulihkan sesi lalu render halaman semula. Resize X11 dan fullscreen/restore Wayland lulus; pemulihan dari gagal koneksi lulus di X11.
-- [x] APK debug dibangun dengan JNI untuk `arm64-v8a` dan `x86_64`; navigasi dan tab lulus pada emulator Android 15 x86_64 (Debian 13, 2026-12-12). ABI ARM64 belum diuji di perangkat.
-- [x] `actionlint` lulus untuk CI dan Release. Validasi ref menerima tag `vX.Y.Z` dan menolak branch serta tag prarilis.
-- [x] Cek pembaruan: unit test perbandingan versi dan pemetaan aksi (`update` → buka halaman rilis) lulus. Build dengan versi dipaksa lama (`RUZT_BUILD_VERSION=v0.1.0`) terhadap feed GitHub sungguhan menampilkan pil **Update v0.1.6** di toolbar (tangkapan layar jendela GTK asli, Xvfb + Openbox, 2026-12-12).
-- [ ] Klik pil pembaruan belum terverifikasi end-to-end: pada sesi Xvfb ad-hoc, klik toolbar tidak terdaftar (klik tombol lain juga tidak), sehingga jalur klik harus diperiksa di desktop nyata. Pemetaan IPC-nya sudah di-unit-test.
+- [x] Debian 13 x86_64 (2026-12-14): build debug, `cargo fmt --all -- --check`, Clippy desktop `-D warnings`, 17 tes desktop lulus (1 tes torrent jaringan diabaikan), cek sintaks JavaScript dan Python, serta `actionlint` untuk CI.
+- [x] [CI kandidat `fc63a09`](https://github.com/Zwart04/ruzt-browser/actions/runs/49218282826): 9/9 job lulus. Windows membuktikan redirect dan render dengan cache lama; aturan EasyPrivacy bersyarat tidak lagi dianggap blokir untuk seluruh domain. Cache lama diabaikan dan diganti saat penyegaran daftar berhasil.
+- [x] Debian 13 x86_64 (2026-12-14): Xvfb lulus redirect, dua unduhan dan pemulihan koneksi. Weston nested lulus Back/Forward, tab, unduhan, fullscreen/restore dan pemulihan sesi tanpa `DISPLAY` pada klien.
+- [x] Debian 13 x86_64, Xvfb (2026-12-14): build `v0.1.0` mendeteksi rilis `v0.1.6` dari GitHub; klik **Update** membuka tab rilis pada lebar 1110 px dan 480 px. Setelan parsial `"update_check": false` menyembunyikan tombol.
+- [x] Biner Linux kandidat CI membutuhkan maksimal `GLIBC_2.39`; `.deb` kandidat diekstrak dan binernya berhasil merender di Debian 13/Xvfb (2026-12-14), tanpa instalasi. Tarball publik `v0.1.6` lolos checksum dan berjalan dari `./target/release/ruzt-browser`.
+- [x] APK debug CI memuat JNI untuk `arm64-v8a` dan `x86_64`; smoke Android 15 x86_64 lulus pada host Ubuntu 26.04.1 (2026-12-14). ABI ARM64 belum diuji di perangkat.
 - [x] Tema gelap mengikuti preferensi sistem dan kepiting berubah antar-frame pada setup (Xvfb, Debian 13, 2026-12-12).
 - [ ] Resize dan interaksi ulang pada GNOME Wayland fisik, termasuk skala 125% dan 150%.
-- [ ] Build/link, GUI native, dan pemasangan paket Windows/macOS; build dan uji iOS pada simulator atau perangkat; uji APK pada perangkat Android fisik.
+- [ ] Uji perangkat fisik dan pemasangan paket pada Windows/macOS/Android; build dan uji iOS di simulator atau perangkat.
 - [ ] Pemutaran YouTube, render 3D Google Earth, dan soak lintas platform. Kedua situs sempat terbuka di Linux (Debian 13, 2026-12-12); itu bukan verifikasi media atau 3D.
-- [ ] CI untuk revisi final, tinjau hasil audit, verifikasi checksum dan batas GLIBC paket baru, serta penandatanganan paket.
+- [ ] Verifikasi checksum paket rilis berikutnya dan tandatangani paket; tinjau peringatan audit sebelum publikasi.
 
-Audit lokal mengikuti pengecualian CI `RUSTSEC-2026-0293`; masih ada lima peringatan, termasuk `glib` (`RUSTSEC-2024-0429`). Runner Windows/macOS dan job emulator CI belum dijalankan untuk revisi ini.
+Audit CI lulus dengan pengecualian `RUSTSEC-2026-0293` dan lima peringatan, termasuk `glib` (`RUSTSEC-2024-0429`). Hasil smoke CI tidak menggantikan uji perangkat fisik.
 
 ## 7. Batasan yang diketahui (jangan dihilangkan dari dokumen)
 

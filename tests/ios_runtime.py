@@ -73,9 +73,12 @@ def main():
                     "SIMCTL_CHILD_RUZT_START_URL": address,
                     "SIMCTL_CHILD_RUZT_SMOKE_REPORT_URL": url + "/probe/youtube",
                 }
-                print(simctl("launch", udid, bundle, env=env, timeout=30))
+                print(f"Launching Ruzt at {address}")
+                # LaunchServices can still be slow after first boot. Keep
+                # the actual page and playback deadlines separate.
+                subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, bundle],
+                               env=env, check=True, timeout=120)
                 check(events)
-                simctl("terminate", udid, bundle, timeout=20)
         finally:
             subprocess.run(["xcrun", "simctl", "shutdown", udid], check=False, timeout=30)
             simctl("delete", udid, timeout=30)

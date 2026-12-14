@@ -10,7 +10,7 @@ import plistlib
 import subprocess
 import tempfile
 
-from desktop_runtime import assert_paint, assert_youtube, web_fixture
+from desktop_runtime import assert_media, assert_paint, assert_youtube, web_fixture
 
 
 def simctl(*args, **kwargs):
@@ -54,13 +54,13 @@ def main():
         try:
             simctl("bootstatus", udid, "-b", timeout=240)
             simctl("install", udid, str(app), timeout=60)
-            pages = [("first", lambda: assert_paint(events, "first"))]
+            pages = [("first", lambda events: assert_paint(events, "first")), ("media", assert_media)]
             if args.youtube:
-                pages.append(("youtube", lambda: assert_youtube(events)))
+                pages.append(("youtube", assert_youtube))
             for page, check in pages:
                 env = os.environ | {"SIMCTL_CHILD_RUZT_START_URL": f"{url}/{page}"}
                 print(simctl("launch", udid, bundle, env=env, timeout=30))
-                check()
+                check(events)
                 simctl("terminate", udid, bundle, timeout=20)
         finally:
             subprocess.run(["xcrun", "simctl", "shutdown", udid], check=False, timeout=30)

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import socket
 import subprocess
@@ -17,6 +18,27 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+# Original synthetic fixture: 36 moving-ball frames at 160×90, 12 fps, H.264 baseline.
+MEDIA = Path(__file__).with_name("fixtures") / "playback.mp4"
+MEDIA_PAGE = b'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Native video playback check</title><video width="160" height="90" muted playsinline></video>
+<script>
+const video = document.querySelector('video');
+const report = event => fetch('/probe/media/' + event);
+function frame(_, info) {
+    if (info.mediaTime >= 1 && info.presentedFrames > 1) {
+        report(`frames/${info.mediaTime}/${info.presentedFrames}`);
+    } else {
+        video.requestVideoFrameCallback(frame);
+    }
+}
+video.addEventListener('error', () => report('error/' + video.error.code));
+video.requestVideoFrameCallback(frame);
+video.src = '/playback.mp4';
+video.play().catch(error => report('error/' + error.name));
+</script>'''
+
+
 YOUTUBE_PAGE = b'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin"><title>YouTube playback check</title>
 <div id="player"></div>
@@ -24,7 +46,7 @@ YOUTUBE_PAGE = b'''<!doctype html><meta name="viewport" content="width=device-wi
 function report(event) { fetch('/probe/youtube/' + event); }
 function onYouTubeIframeAPIReady() {
     new YT.Player('player', {
-        width: '100%', height: 260, videoId: 'jNQXAC9IVRw',
+        width: '100%', height: 260, videoId: 'M7lc1UVf-VE',
         playerVars: {playsinline: 1, origin: location.origin},
         events: {
             onReady({target}) {
@@ -54,11 +76,14 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if self.path == "/youtube":
+        if self.path in ("/media", "/youtube"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
-            self.wfile.write(YOUTUBE_PAGE)
+            self.wfile.write(MEDIA_PAGE if self.path == "/media" else YOUTUBE_PAGE)
+            return
+        if self.path == "/playback.mp4":
+            self.send_video()
             return
         if self.path == "/redirect":
             self.send_response(302)
@@ -105,6 +130,44 @@ addEventListener('resize', report);
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(html)
+
+    def do_HEAD(self):
+        if self.path == "/playback.mp4":
+            self.send_video()
+        else:
+            self.send_error(404)
+
+    def send_video(self):
+        # AVFoundation probes with Range: bytes=0-1 before fetching media.
+        clip = MEDIA.read_bytes()
+        size = len(clip)
+        start, end = 0, size
+        request = self.headers.get("Range") if self.command == "GET" else None
+        if request is not None:
+            bounds = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", request)
+            if bounds:
+                first, last = bounds.groups()
+                if first:
+                    start = int(first)
+                    end = min(size, int(last) + 1) if last else size
+                elif last:
+                    start = max(0, size - int(last))
+                else:
+                    bounds = None
+            if not bounds or start >= end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+        self.send_response(206 if request is not None else 200)
+        if request is not None:
+            self.send_header("Content-Range", f"bytes {start}-{end - 1}/{size}")
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(end - start))
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(memoryview(clip)[start:end])
 
     def log_message(self, fmt, *args):
         print(f"fixture: {fmt % args}", file=sys.stderr)
@@ -160,6 +223,23 @@ def assert_paint(events, page):
             print(f"{page}: committed and painted at {width}×{height}")
             return
     raise AssertionError(f"page did not render: {page}")
+
+
+def assert_media(events):
+    deadline = time.monotonic() + 20
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            event = events.get(timeout=remaining)
+        except queue.Empty:
+            break
+        if event.startswith("media/"):
+            _, kind, *fields = event.split("/")
+            assert kind != "error", f"Native media error: {'/'.join(fields)}"
+            seconds, frames = float(fields[0]), int(fields[1])
+            assert seconds >= 1 and frames > 1, (seconds, frames)
+            print(f"Native H.264: {seconds:.2f}s, {frames} presented frames")
+            return
+    raise AssertionError("Native H.264 never presented one second of video")
 
 
 def assert_youtube(events):
@@ -245,12 +325,14 @@ def main():
     parser.add_argument("browser", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--x11-navigation", action="store_true")
+    mode.add_argument("--media", action="store_true")
     mode.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
     exe = args.browser.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="ruzt-desktop-smoke-") as folder, web_fixture() as (url, events):
         root = Path(folder)
-        env = profile_env(root, url + ("/youtube" if args.youtube else "/redirect"))
+        start = "/media" if args.media else "/youtube" if args.youtube else "/redirect"
+        env = profile_env(root, url + start)
         launch = exe
         if os.name == "nt":
             # An upgrade must discard the old global block of the fixture host.
@@ -265,7 +347,9 @@ def main():
         with (root / "browser.log").open("w+") as log:
             browser = subprocess.Popen([launch], cwd=root, env=env, stdout=log, stderr=log)
             try:
-                if args.youtube:
+                if args.media:
+                    assert_media(events)
+                elif args.youtube:
                     assert_youtube(events)
                 else:
                     assert_paint(events, "first")

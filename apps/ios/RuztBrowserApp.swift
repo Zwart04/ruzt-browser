@@ -71,7 +71,7 @@ struct ContentView: View {
                 Button("↻") { model.activeTab?.webView.reload() }
                 TextField("Search or enter address", text: $model.addressText,
                           onCommit: { model.navigate(to: model.addressText) })
-                    .textFieldStyle(RoundedBorder())
+                    .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Button("→") { model.navigate(to: model.addressText) }

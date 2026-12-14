@@ -76,14 +76,14 @@ boundary. These are release-review gates, not equivalent to Chrome's model.
   MASTER_PROMPT §16/P1; current desktop build: default profile store.
 - Extension storage: PQ-encrypted at rest (above).
 - Downloads: saved under `~/Downloads/Ruzt` (user-visible, user-owned).
-- No browsing data is sent anywhere by Ruzt itself.
+- No telemetry. The desktop app refreshes public adblock lists and fetches
+  tab favicons directly from the corresponding sites.
 - **Update check**: once per launch the desktop build asks
   `api.github.com/repos/Zwart04/ruzt-browser/releases/latest` for the newest
-  tag and shows an *Update* pill in the toolbar when it is newer than the
-  running build. The request carries no identifier, cookie, or browsing
-  data, is the only outbound call Ruzt makes on its own behalf, and is
-  off-switchable with `"update_check": false` in `settings.json` or
-  `RUZT_UPDATE_CHECK=0`. Android does not check (release channel pending).
+  tag and shows an **Update** button when it is newer than the running build.
+  The request sends no account identifier, cookie, or browsing data. Set
+  `"update_check": false` in `settings.json` or run with `RUZT_UPDATE_CHECK=0`
+  to skip it. Android does not check for updates.
 
 ## Supply chain
 

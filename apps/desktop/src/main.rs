@@ -456,8 +456,6 @@ fn url_host(url: &str) -> Option<String> {
     }
 }
 
-/// The only request Ruzt makes on its own behalf: the latest release of this
-/// project. It carries no identifier and can be turned off in settings.
 const UPDATE_FEED: &str = "https://api.github.com/repos/Zwart04/ruzt-browser/releases/latest";
 const UPDATE_PAGE: &str = "https://github.com/Zwart04/ruzt-browser/releases/latest";
 
@@ -723,18 +721,6 @@ fn fatal_exit(msg: &str) -> ! {
     std::process::exit(2);
 }
 
-fn default_true() -> bool {
-    true
-}
-
-fn default_search_engine() -> String {
-    "duckduckgo".to_string()
-}
-
-fn default_tabstrip_h() -> f64 {
-    40.0
-}
-
 fn default_controls() -> &'static str {
     if cfg!(target_os = "windows") {
         "windows"
@@ -752,18 +738,16 @@ struct WelcomeChoice {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Settings {
     start_page: String,
     layout: String,
     tab_icons: String,
     controls: String,
-    #[serde(default = "default_search_engine")]
     search_engine: String,
     /// Tab-strip row height in tabstrip layout (draggable, clamped).
-    #[serde(default = "default_tabstrip_h")]
     tabstrip_h: f64,
     /// Check GitHub Releases for a newer version once per launch.
-    #[serde(default = "default_true")]
     update_check: bool,
 }
 
@@ -774,8 +758,8 @@ impl Default for Settings {
             layout: "sidebar".to_string(),
             tab_icons: "site".to_string(),
             controls: default_controls().to_string(),
-            search_engine: default_search_engine(),
-            tabstrip_h: default_tabstrip_h(),
+            search_engine: "duckduckgo".to_string(),
+            tabstrip_h: 40.0,
             update_check: true,
         }
     }
@@ -1494,9 +1478,11 @@ impl App {
         let builder = extensions::apply_extension_config(builder);
         let view = window.build_view(builder, page)?;
         #[cfg(target_os = "windows")]
-        connect_windows_shortcuts(&view, proxy.clone());
-        #[cfg(target_os = "windows")]
-        adblock::apply_windows(&view);
+        {
+            connect_windows_shortcuts(&view, proxy.clone());
+            connect_windows_load_diagnostics(&view);
+            adblock::apply_windows(&view);
+        }
         // WebKitGTK reports TLS and provisional load failures separately.
         #[cfg(target_os = "linux")]
         {
@@ -2762,6 +2748,35 @@ impl ApplicationHandler<UserEvent> for App {
 }
 
 #[cfg(target_os = "windows")]
+fn connect_windows_load_diagnostics(view: &WebView) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler};
+    use windows::core::BOOL;
+    use wry::WebViewExtWindows;
+
+    let handler = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        let mut success = BOOL::default();
+        let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+        unsafe {
+            args.IsSuccess(&mut success)?;
+            if !success.as_bool() {
+                args.WebErrorStatus(&mut status)?;
+                if status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+                    eprintln!("[ruzt] WebView2 navigation failed: {status:?}");
+                }
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    if let Err(err) = unsafe { view.webview().add_NavigationCompleted(&handler, &mut token) } {
+        eprintln!("[ruzt] WebView2 navigation diagnostics unavailable: {err}");
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn connect_windows_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) {
     use webview2_com::{AcceleratorKeyPressedEventHandler, Microsoft::Web::WebView2::Win32::*};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -3069,6 +3084,16 @@ mod tests {
             Some(UserEvent::OpenUpdate)
         ));
         assert!(UPDATE_PAGE.starts_with("https://github.com/Zwart04/ruzt-browser/releases"));
+    }
+
+    #[test]
+    fn partial_settings_can_disable_update_checks() {
+        let settings: Settings = serde_json::from_str(r#"{"update_check":false}"#).unwrap();
+        assert!(!settings.update_check);
+        assert_eq!(settings.search_engine, "duckduckgo");
+        let legacy: Settings = serde_json::from_str(r#"{"search_engine":"google"}"#).unwrap();
+        assert_eq!(legacy.search_engine, "google");
+        assert!(legacy.update_check);
     }
 
     #[test]

@@ -64,8 +64,8 @@ addEventListener('resize', report);
         self.end_headers()
         self.wfile.write(html)
 
-    def log_message(self, *_):
-        pass
+    def log_message(self, fmt, *args):
+        print(f"fixture: {fmt % args}", file=sys.stderr)
 
 
 @contextlib.contextmanager
@@ -109,7 +109,10 @@ def profile_env(root, start):
 def assert_paint(events, page):
     deadline = time.monotonic() + 20
     while (remaining := deadline - time.monotonic()) > 0:
-        name, width, height, alpha = events.get(timeout=remaining).split("/")
+        try:
+            name, width, height, alpha = events.get(timeout=remaining).split("/")
+        except queue.Empty:
+            break
         if name == page:
             assert int(width) >= 300 and int(height) >= 96 and alpha == "255", (width, height, alpha)
             print(f"{page}: committed and painted at {width}×{height}")
@@ -189,9 +192,13 @@ def main():
                 assert_saved_address(root, url + "/first")
                 if args.x11_navigation:
                     assert_x11_navigation(browser, root, url, events)
-            except (AssertionError, queue.Empty, subprocess.SubprocessError):
+            except (AssertionError, subprocess.SubprocessError):
+                print(f"Browser exit status: {browser.poll()}")
                 log.seek(0)
                 print(log.read())
+                for name in ("ruzt.log", "session.json"):
+                    for path in root.glob(f"**/{name}"):
+                        print(f"{path.relative_to(root)}:\n{path.read_text(encoding='utf-8')}")
                 raise
             finally:
                 if browser.poll() is None:

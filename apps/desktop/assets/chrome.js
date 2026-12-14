@@ -11,7 +11,8 @@ const paths = {
   back: 'm14 6-6 6 6 6', forward: 'm10 6 6 6-6 6', reload: 'M20 4v5h-5m5 0a8 8 0 1 0 .7 5',
   split: 'M3 5h18v14H3zM12 5v14',
   extension: 'M10 4a2 2 0 1 1 4 0h6v6a2 2 0 1 0 0 4v6h-6a2 2 0 1 1-4 0H4v-6a2 2 0 1 0 0-4V4h6z',
-  download: 'M12 4v11m-5-5 5 5 5-5M4 20h16', pin: 'M6 4h12v16l-6-4-6 4z',
+  download: 'M12 4v11m-5-5 5 5 5-5M4 20h16', update: 'M12 19V5m-5 5 5-5 5 5',
+  pin: 'M6 4h12v16l-6-4-6 4z',
   task: 'M3 12h4l3-7 4 14 3-7h4',
   mute: 'M11 5 6 9H3v6h3l5 4zM16 9l5 6m0-6-5 6',
   sound: 'M11 5 6 9H3v6h3l5 4zM15 8a5 5 0 0 1 0 8'
@@ -207,8 +208,10 @@ function updateToolbar(theme, controls, strip, height, icons, downloads, extensi
   const updatePill = $('update');
   updatePill.hidden = !update;
   if (update) {
-    updatePill.title = 'Ruzt ' + update + ' is available';
-    updatePill.textContent = 'Update ' + update;
+    const label = 'Update ' + update;
+    updatePill.title = label;
+    updatePill.setAttribute('aria-label', label);
+    updatePill.querySelector('span').textContent = label;
   }
   pressed($('layout'), strip);
   if (strip) renderList($('tabstrip'), tabs, icons, t => tabButton(t, icons));

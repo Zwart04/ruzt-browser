@@ -154,7 +154,12 @@ function setAddressForce(url) {
   addr.removeAttribute('aria-invalid');
   hideSuggestions();
 }
-function focusAddress() { addr.focus(); addr.select(); }
+function focusAddress() {
+  addr.focus();
+  // Native focus and script evaluation arrive independently. An automatic
+  // focus request must never select a prefix the user has already typed.
+  if (!dirty) addr.select();
+}
 function hideSuggestions() {
   request++;
   suggestions = [];
@@ -273,6 +278,13 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
 }
 if (addr) {
   addEventListener('resize', alignSuggestions);
+  addEventListener('keydown', e => {
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      addr.focus();
+      addr.select();
+    }
+  });
   $('location').addEventListener('submit', e => {
     e.preventDefault();
     if (!e.isComposing) submitAddress(suggestions[selected]?.[1] ?? addr.value);

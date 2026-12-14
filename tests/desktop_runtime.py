@@ -415,6 +415,23 @@ def assert_x11_navigation(browser, root, url, events):
     assert reports == {"page/isolated", "addon/alpha/alpha", "addon/beta/beta"}, reports
     print("Two content scripts have independent storage; page has no extension storage API")
 
+    # Ctrl+L when the new tab already owns keyboard focus must not reselect
+    # a prefix in the middle of subsequent keystrokes.
+    xdo("key", "ctrl+t")
+    for _ in range(80):
+        data = json.loads(next(root.glob("**/session.json")).read_text(encoding="utf-8"))
+        if len(data["tabs"]) == 2 and data["tabs"][-1]["url"] == new_tab:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("new tab not saved")
+    xdo("key", "ctrl+l", "type", "--delay", "20", url + "/second")
+    xdo("key", "Return")
+    assert_paint(events, "second")
+    xdo("key", "ctrl+w")
+    assert_saved_address(root, url + "/extensions")
+    print("New tab kept the complete address during immediate typing")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

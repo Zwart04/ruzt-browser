@@ -1445,8 +1445,8 @@ impl App {
             self.focus_address_pending = true;
         } else if let (Some(window), Some(view)) = (&self.window, &self.topbar) {
             self.focus_address_pending = false;
-            window.focus_view(view);
             let _ = view.evaluate_script("focusAddress()");
+            window.focus_view(view);
         }
     }
 
@@ -3070,7 +3070,12 @@ impl App {
         let (header, sidebar, _, _) = self.regions(window.content_size());
         let bar = self.build_chrome(TOPBAR_HTML, true, header)?;
         #[cfg(target_os = "linux")]
-        window.capture_drag_press(&bar);
+        {
+            use gtk::prelude::*;
+            use wry::WebViewExtUnix;
+            bar.webview().set_widget_name("ruzt-toolbar");
+            window.capture_drag_press(&bar);
+        }
         self.topbar = Some(bar);
         self.sidebar = Some(self.build_chrome(
             SIDEBAR_HTML,
@@ -3329,7 +3334,7 @@ fn connect_linux_shortcuts(window: &gtk::ApplicationWindow, proxy: EventLoopProx
 
     let held = std::rc::Rc::new(RefCell::new(std::collections::HashSet::new()));
     let pressed = held.clone();
-    window.connect_key_press_event(move |_, event| {
+    window.connect_key_press_event(move |window, event| {
         let mut buffer = [0; 4];
         let key = match event.keyval() {
             constants::F11 => "F11",
@@ -3347,6 +3352,15 @@ fn connect_linux_shortcuts(window: &gtk::ApplicationWindow, proxy: EventLoopProx
         let Some(action) = browser_shortcut(key, command) else {
             return Propagation::Proceed;
         };
+        // Do not enqueue a delayed select-all after typing has already begun.
+        // Inside the toolbar WebKit can process Ctrl+L in keystroke order.
+        if matches!(action, UserEvent::FocusAddress)
+            && window
+                .focused_widget()
+                .is_some_and(|w| w.widget_name() == "ruzt-toolbar")
+        {
+            return Propagation::Proceed;
+        }
         if key == "Escape" {
             let _ = proxy.send_event(action);
             return Propagation::Proceed;

@@ -25,8 +25,9 @@ def main():
     source = Path(__file__).resolve().parents[1] / "apps" / "ios"
     sdk = ["xcrun", "--sdk", "iphonesimulator"]
     sdk_version = subprocess.check_output([*sdk, "--show-sdk-version"], text=True).strip()
+    # CoreSimulator can start cold on a freshly provisioned macOS runner.
     runtime = next(
-        item for item in json.loads(simctl("list", "runtimes", "-j", timeout=30))["runtimes"]
+        item for item in json.loads(simctl("list", "runtimes", "-j", timeout=90))["runtimes"]
         if item["isAvailable"] and item["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")
         and item["version"].split(".")[:2] == sdk_version.split(".")[:2]
     )

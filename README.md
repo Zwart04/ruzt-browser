@@ -69,11 +69,11 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
 
 | Platform | Engine | Extensions | Status |
 |---|---|---|---|
-| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | CI build, redirect and render passed on Windows Server 2025 x64 (2026-12-14), including upgrade from an old adblock cache. Desktop hardware and installation still untested. |
-| macOS | WKWebView | Injected subset | CI build, redirect and render passed on macOS 26.7.3 arm64 (2026-12-14). DMG installation and hardware tests still pending. |
-| Linux | WebKitGTK 4.1 | Injected subset | Tested on Debian 13 x86_64 with Xvfb and nested Weston 14 (2026-12-14). Ubuntu 24.04.5 CI smoke passed. Physical GNOME retest pending. |
-| Android | System WebView | None | Debug APK tested on an Android 15 (API 35) x86_64 emulator, Ubuntu 26.04.1 CI host (2026-12-14): navigation and tab switching. Physical devices still untested. |
-| iOS | WKWebView | None | Source skeleton only; no native build verified. |
+| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | Redirect, render and local H.264 playback passed on Windows Server 2025 x64 CI (2026-12-14). YouTube required sign-in on the hosted runner. |
+| macOS | WKWebView | Injected subset | Redirect, render and local H.264 playback passed on macOS 26.7.3 arm64 CI (2026-12-14). YouTube required sign-in on the hosted runner. |
+| Linux | WebKitGTK 4.1 | Injected subset | YouTube watch page played on Debian 13 x86_64, WebKitGTK 2.54.3, with Xvfb, nested Weston 14 and headless GNOME 48 Wayland (2026-12-14). Physical GNOME retest pending. |
+| Android | System WebView | None | Navigation, local H.264 and YouTube playback passed on the Android 15 x86_64 KVM emulator on Debian 13 (2026-12-14). Physical device still untested. |
+| iOS | WKWebView | None | Shell built and installed on iOS 18.5 Simulator (macOS 15.8.3 Intel, 2026-12-14). App launch timed out; playback unverified. |
 
 Extension details: background/service-worker execution is **not** supported
 by the injected macOS/Linux runtime and is reported as such. See
@@ -173,8 +173,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### iOS
 
-Skeleton only — see [`apps/ios/README.md`](apps/ios/README.md). Needs Xcode
-on macOS to build.
+Experimental SwiftUI shell; see [`apps/ios/README.md`](apps/ios/README.md)
+for the Xcode simulator check. No device package is published.
 
 ## CI & releases
 
@@ -194,12 +194,13 @@ beside every artifact.
 - [All releases](https://github.com/Zwart04/ruzt-browser/releases) ·
   [Release page for v0.1.6](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6)
 
-[Candidate CI run](https://github.com/Zwart04/ruzt-browser/actions/runs/49218282826)
-passed native smoke checks for WebKitGTK under Xvfb, WebView2, WKWebView,
-and the APK on an Android 15 emulator. Google Earth rendered and zoomed on
-Debian 13 x86_64 with WebKitGTK 2.54.3 under Xvfb (2026-12-14); YouTube
-loaded but video did not start in that environment. See the remaining gates
-in [`progres.md`](progres.md#6-gerbang-verifikasi-sebelum-rilis-berikutnya).
+[Candidate media CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49237994319)
+checks presented H.264 frames separately from live YouTube playback. Passing
+local media does not count as passing YouTube. Linux playback passed locally
+with WebKitGTK's default renderer; `WEBKIT_DISABLE_DMABUF_RENDERER=1` in the
+old Xvfb test reproduced a web-process crash in standalone WebKitGTK. Use a
+normal Linux launch without that test override. See the evidence and remaining
+release gates in [`progres.md`](progres.md#6-gerbang-verifikasi-sebelum-rilis-berikutnya).
 
 The Release workflow runs manually on an existing version tag and only
 creates a draft. Publish it only after the release checklist passes.

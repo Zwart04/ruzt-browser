@@ -290,14 +290,14 @@
     <div class="scroll">
     <table>
       <tr><th>Platform</th><th>Engine</th><th>Extensions</th><th>Status</th></tr>
-      <tr><td>Windows</td><td>WebView2 Evergreen</td><td>Native WebView2 (unpacked folders)</td><td>Candidate built and rendered on a Windows Server 2025 x64 CI runner (2026-12-14). Hardware and installation tests pending.</td></tr>
-      <tr><td>macOS</td><td>WKWebView</td><td>Injected subset</td><td>Candidate built and rendered on a macOS 26.7.3 arm64 CI runner (2026-12-14). DMG installation and hardware tests pending.</td></tr>
-      <tr><td>Linux</td><td>WebKitGTK 4.1</td><td>Injected subset</td><td>Candidate tested on Debian 13 x86_64 under Xvfb and nested Weston 14 (2026-12-14). Physical GNOME retest pending.</td></tr>
-      <tr><td>Android</td><td>System WebView</td><td>None</td><td>Debug APK tested on an Android 15/API 35 x86_64 emulator, Ubuntu 26.04.1 CI host (2026-12-14). Physical devices not tested.</td></tr>
-      <tr><td>iOS</td><td>WKWebView</td><td>None</td><td>Source skeleton only; no native build verified.</td></tr>
+      <tr><td>Windows</td><td>WebView2 Evergreen</td><td>Native WebView2 (unpacked folders)</td><td>Local H.264 playback passed on Windows Server 2025 x64 CI (2026-12-14). YouTube required sign-in.</td></tr>
+      <tr><td>macOS</td><td>WKWebView</td><td>Injected subset</td><td>Local H.264 playback passed on macOS 26.7.3 arm64 CI (2026-12-14). YouTube required sign-in.</td></tr>
+      <tr><td>Linux</td><td>WebKitGTK 4.1</td><td>Injected subset</td><td>YouTube played on Debian 13 x86_64 under Xvfb and headless GNOME 48 Wayland (2026-12-14).</td></tr>
+      <tr><td>Android</td><td>System WebView</td><td>None</td><td>YouTube played on an Android 15 x86_64 emulator on Debian 13 (2026-12-14). Physical device not tested.</td></tr>
+      <tr><td>iOS</td><td>WKWebView</td><td>None</td><td>Built and installed on iOS 18.5 Simulator, macOS 15.8.3 Intel (2026-12-14). App launch timed out.</td></tr>
     </table>
     </div>
-    <p class="note"><a href="https://github.com/Zwart04/ruzt-browser/actions/runs/49218282826">Unreleased candidate CI results</a>. The published packages below are still v0.1.6.</p>
+    <p class="note"><a href="https://github.com/Zwart04/ruzt-browser/actions/runs/49237994319">Unreleased candidate media checks</a>. The published packages below are still v0.1.6.</p>
     <p class="note">The macOS and Linux extension runtime does not support background or service workers.</p>
   </section>
 

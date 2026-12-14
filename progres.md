@@ -21,12 +21,12 @@
 
 | Platform | Verifikasi revisi belum rilis |
 |---|---|
-| **Windows** | **Tested di CI**, Windows Server 2025 x64 (2026-12-14): build native, redirect dan render WebView2 dengan cache adblock lama. Instalasi dan pengujian di desktop fisik belum dilakukan. |
-| **macOS** | **Tested di CI**, macOS 26.7.3 arm64 (2026-12-14): build native, redirect dan render WKWebView. Instalasi DMG dan pengujian di perangkat fisik belum dilakukan. |
-| **Linux X11** | **Tested**, Debian 13 x86_64 dan Ubuntu 24.04.5 CI, Xvfb (2026-12-14): redirect, unduhan berulang dan pemulihan dari gagal koneksi. Klik Update juga lulus di Debian. |
-| **Linux Wayland** | **Tested terbatas**, Debian 13 x86_64, Weston 14.0.2 nested di Xvfb (2026-12-14): klien tanpa `DISPLAY`, riwayat, tab baru/tutup, unduhan berulang, fullscreen/restore dan pemulihan sesi. GNOME fisik belum diuji ulang. |
-| **Android** | **Tested di emulator**, Android 15/API 35 x86_64, host Ubuntu 26.04.1 CI (2026-12-14): APK debug, redirect, tautan, Back/Forward, tab, dan Rust JNI. Perangkat fisik belum diuji. |
-| **iOS** | Sumber shell saja; belum ada build pada perangkat atau simulator. |
+| **Windows** | **Tested di CI**, Windows Server 2025 x64 (2026-12-14): redirect, render dengan cache adblock lama, dan H.264 lokal lulus. YouTube meminta login. Instalasi dan desktop fisik belum diuji. |
+| **macOS** | **Tested di CI**, macOS 26.7.3 arm64 (2026-12-14): redirect, render, dan H.264 lokal lulus. YouTube meminta login. Instalasi DMG dan perangkat fisik belum diuji. |
+| **Linux X11** | **Tested**, Debian 13 x86_64 dan Ubuntu 24.04.5 CI, Xvfb (2026-12-14): redirect, unduhan berulang, pemulihan koneksi, dan H.264 lokal. Klik Update dan YouTube lulus di Debian. |
+| **Linux Wayland** | **Tested terbatas**, Debian 13 x86_64 (2026-12-14): riwayat, tab, unduhan, fullscreen/restore, pemulihan sesi pada Weston 14.0.2 nested. YouTube lulus pada Weston dan GNOME Shell 48.7 headless tanpa X11. GNOME fisik belum diuji ulang. |
+| **Android** | **Tested di emulator**, Android 15/API 35 x86_64, Debian 13/KVM (2026-12-14): APK debug, navigasi, tab, Rust JNI, H.264 lokal dan YouTube. Perangkat fisik belum diuji. |
+| **iOS** | **Implemented**, shell dikompilasi dan dipasang di simulator iOS 18.5 pada macOS 15.8.3 Intel (2026-12-14). Peluncuran melewati batas waktu; pemutaran belum terverifikasi. |
 
 ## 3. Riwayat perbaikan desktop
 
@@ -197,9 +197,13 @@ Perubahan dari temuan itu:
 - [x] APK debug CI memuat JNI untuk `arm64-v8a` dan `x86_64`; smoke Android 15 x86_64 lulus pada host Ubuntu 26.04.1 (2026-12-14). ABI ARM64 belum diuji di perangkat.
 - [x] Tema gelap mengikuti preferensi sistem dan kepiting berubah antar-frame pada setup (Xvfb, Debian 13, 2026-12-12).
 - [ ] Resize dan interaksi ulang pada GNOME Wayland fisik, termasuk skala 125% dan 150%.
-- [ ] Uji perangkat fisik dan pemasangan paket pada Windows/macOS/Android; build dan uji iOS di simulator atau perangkat.
+- [ ] Uji perangkat fisik dan pemasangan paket pada Windows/macOS/Android/iOS.
+- [ ] Jalankan shell iOS di simulator iPhone 16 Pro, iOS 18.5/Xcode 16.4 (macOS 15.8.3, 2026-12-14). [Runner arm64](https://github.com/Zwart04/ruzt-browser/actions/runs/49240185934/job/151484546690): build lulus, `simctl install` timeout. [Runner Intel](https://github.com/Zwart04/ruzt-browser/actions/runs/49241590051/job/151489174078): build dan instalasi lulus, `simctl launch` timeout. [Uji ulang Intel](https://github.com/Zwart04/ruzt-browser/actions/runs/49243183451/job/151494463306) kembali timeout saat instalasi dan shutdown. Tidak ada sampel frame iOS.
 - [x] Google Earth menampilkan globe 3D dan merespons zoom di Debian 13 x86_64, WebKitGTK 2.54.3, Xvfb (2026-12-14). Akselerasi GPU fisik belum diuji.
-- [ ] YouTube terbuka tanpa crash, tetapi pemutar tetap di `0:00` pada Debian 13 x86_64, WebKitGTK 2.54.3, Xvfb (2026-12-14). Video lokal VP8/WebM dan H.264/MediaSource masing-masing mendekode 13 frame dalam sekitar satu detik. Kontrol WebKitGTK tanpa Ruzt juga belum membuktikan pemutaran YouTube; penyebab belum terkonfirmasi.
+- [x] Halaman tonton YouTube memajukan waktu dan frame pada kandidat `fc63a09` di Debian 13 x86_64, WebKitGTK 2.54.3 (2026-12-14): X11/Xvfb, Weston nested, dan GNOME 48.7 headless tanpa X11. Uji X11 terpisah merekam sinyal audio dari sink PipeWire virtual. `WEBKIT_DISABLE_DMABUF_RENDERER=1` memicu crash proses web pada kontrol WebKitGTK; override dilepas dari CI, bukan dipaksakan dari aplikasi. Uji halaman tonton pada biner publik `v0.1.6` masih sempat tertahan di `0:00`.
+- [x] Halaman tonton YouTube lulus pada APK debug kandidat `fc63a09`, Android 15 x86_64 dengan WebView 124.0.6367.219, emulator KVM pada Debian 13 (2026-12-14): 145 frame tercatat, posisi 18,34 detik, proses APK tetap hidup.
+- [x] [CI media `9e4143b`](https://github.com/Zwart04/ruzt-browser/actions/runs/49237994319) memverifikasi frame H.264 lokal pada Ubuntu 24.04.5/Xvfb, Windows Server 2025 x64, macOS 26.7.3 arm64, dan Android 15 x86_64 di Ubuntu 26.04.1 (2026-12-14).
+- [ ] YouTube lintas OS belum lulus: CI Windows/macOS/Android menerima permintaan verifikasi login dari YouTube; CI Ubuntu tidak memajukan frame dalam batas uji. Uji ulang Windows/macOS dan perangkat iOS/Android pada jaringan yang mengizinkan pemutaran. Tidak ada bypass login atau perubahan TLS.
 - [ ] Uji durasi panjang lintas platform.
 - [ ] Verifikasi checksum paket rilis berikutnya dan tandatangani paket; tinjau peringatan audit sebelum publikasi.
 
@@ -210,7 +214,7 @@ Audit CI lulus dengan pengecualian `RUSTSEC-2026-0293` dan lima peringatan, term
 - **Linux adblock jaringan**: WebKitGTK 4.1 yang terpasang tidak menyediakan simbol content-filter jaringan; hanya kosmetik. Filter jaringan menunggu adapter WebKitGTK 6.0/GTK4.
 - **macOS network adblock**: belum diimplementasikan; jangan sebut sudah.
 - **Ekstensi**: Windows native WebView2; macOS/Linux runtime injeksi (content script + subset `chrome.storage`/`chrome.tabs`); background/service worker tidak didukung. Android/iOS tidak punya ekstensi.
-- **iOS**: skeleton, belum dikompilasi.
+- **iOS**: shell eksperimental tanpa integrasi Rust, profil terpisah, atau paket perangkat yang ditandatangani.
 - **Wayland**: `v0.1.3` tidak mendukung; `v0.1.4` regresi di GNOME fraksional (§3.5). `v0.1.5` (GTK native) terverifikasi di Weston nested **dan di GNOME Wayland asli pengguna (2026-12-11, normal)**. Perangkat/driver lain tetap bisa berbeda — bila muncul crash, laporkan log terminalnya.
 - **TLS**: validasi sertifikat tidak pernah dimatikan. Jaringan ISP pengguna melakukan intersepsi TLS; halaman error Ruzt menjelaskan dan menyediakan retry/HTTP eksplisit.
 

@@ -1,12 +1,13 @@
-# Ruzt Browser — iOS (skeleton, untested)
+# Ruzt Browser — iOS
 
-Status: **Planned / skeleton source only.** This directory contains a
-minimal SwiftUI + WKWebView shell written against the same architecture
-as the macOS build (system WebKit engine, simple address-row chrome,
-per-tab `WKWebView`, metadata-first tab records). It has **not** been
-compiled or run — there is no Xcode/macOS host in the dev environment
-where the desktop/Android builds were verified. Treat it as a starting
-point for the iOS track, not a shipped build.
+**Experimental SwiftUI shell.** Uses system WKWebView with inline video.
+Built and installed on iOS 18.5 Simulator on macOS 15.8.3 Intel with
+Xcode 16.4 (2026-12-14). `simctl launch` timed out; navigation and playback
+remain unverified. No signed iOS package is published.
+
+Run `python3 -Bu tests/ios_runtime.py` from the repository root on a Mac
+with Xcode and its matching iOS simulator runtime. Add `--youtube` to
+check presented frames on the live watch page in addition to local H.264.
 
 Planned integration:
 

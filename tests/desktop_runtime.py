@@ -456,6 +456,23 @@ def assert_x11_navigation(browser, root, url, events):
     assert reports == {"page/isolated", "addon/alpha/alpha", "addon/beta/beta"}, reports
     print("Two content scripts have independent storage; page has no extension storage API")
 
+    def web_processes():
+        # Linux GTK may launch sandbox helpers between the app and WebKit.
+        pending = [browser.pid]
+        renderers = set()
+        while pending:
+            pid = pending.pop()
+            try:
+                proc = Path(f"/proc/{pid}")
+                if (proc / "comm").read_text().strip().startswith("WebKitWebProces"):
+                    renderers.add(pid)
+                for task in (proc / "task").iterdir():
+                    pending.extend(map(int, (task / "children").read_text().split()))
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        return renderers
+
+    existing = web_processes()
     # Ctrl+L when the new tab already owns keyboard focus must not reselect
     # a prefix in the middle of subsequent keystrokes.
     xdo("key", "ctrl+t")
@@ -469,8 +486,14 @@ def assert_x11_navigation(browser, root, url, events):
     xdo("key", "ctrl+l", "type", "--delay", "20", url + "/second")
     xdo("key", "Return")
     assert_paint(events, "second")
+    opened = web_processes() - existing
+    assert opened, "new tab renderer not found"
     xdo("key", "ctrl+w")
     assert_saved_address(root, url + "/extensions")
+    deadline = time.monotonic() + 10
+    while opened & web_processes():
+        assert time.monotonic() < deadline, f"closed tab kept WebKit renderer alive: {opened}"
+        time.sleep(0.2)
     print("New tab kept the complete address during immediate typing")
 
 

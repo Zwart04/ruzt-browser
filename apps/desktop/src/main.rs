@@ -1643,7 +1643,14 @@ impl App {
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         let search_key = format!("search:{token}:");
         let icon_key = format!("icon:{token}:");
-        let mut builder = tab_builder(search_key.clone())
+        let builder = tab_builder(search_key.clone());
+        // wry 0.57's GTK IPC callback owns its WebView through the content
+        // manager. Register a body-only callback below so closed tabs can die.
+        #[cfg(target_os = "linux")]
+        let builder = builder.with_initialization_script(
+            "Object.defineProperty(window,'ipc',{value:Object.freeze({postMessage:x=>window.webkit.messageHandlers.ipc.postMessage(x)})})",
+        );
+        let mut builder = builder
             .with_visible(false)
             .with_focused(false)
             .with_document_title_changed_handler({
@@ -1745,8 +1752,7 @@ impl App {
             include_str!("../assets/favicon.js").replace("__ICON_KEY__", &icon_key),
         );
         let ipc_proxy = proxy.clone();
-        builder = builder.with_ipc_handler(move |req: wry::http::Request<String>| {
-            let body = req.body();
+        let handle_message = move |body: &str| {
             if let Some(input) = body
                 .strip_prefix(&search_key)
                 .filter(|input| input.len() <= 8192)
@@ -1777,7 +1783,9 @@ impl App {
                     });
                 }
             }
-        });
+        };
+        #[cfg(not(target_os = "linux"))]
+        let builder = builder.with_ipc_handler(move |req| handle_message(req.body()));
         let page = self.regions(window.content_size()).2;
         #[cfg(target_os = "windows")]
         let builder = extensions::apply_extension_config(builder);
@@ -1790,9 +1798,20 @@ impl App {
         #[cfg(target_os = "linux")]
         {
             use gtk::prelude::*;
-            use webkit2gtk::WebViewExt as _;
+            use webkit2gtk::{UserContentManagerExt, WebViewExt as _};
             use wry::WebViewExtUnix;
             let raw = view.webview();
+            let manager = raw
+                .user_content_manager()
+                .ok_or(wry::Error::InitScriptError)?;
+            manager.connect_script_message_received(Some("ipc"), move |_, message| {
+                if let Some(value) = message.js_value() {
+                    handle_message(&value.to_string());
+                }
+            });
+            if !manager.register_script_message_handler("ipc") {
+                return Err(wry::Error::InitScriptError.into());
+            }
             raw.set_is_muted(self.tabs[idx].record.muted);
             // WebKit can display cross-origin icons that a page canvas cannot read.
             if let Some(context) = raw.context() {

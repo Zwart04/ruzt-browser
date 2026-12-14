@@ -24,6 +24,8 @@ pub struct SessionTab {
 pub struct SessionData {
     pub version: u32,
     pub active_space: u64,
+    #[serde(default = "crate::default_spaces")]
+    pub spaces: Vec<crate::SpaceDef>,
     pub active_tab: Option<u64>,
     pub tabs: Vec<SessionTab>,
 }

@@ -42,6 +42,9 @@ YOUTUBE_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 YOUTUBE_PROBE = Path(__file__).with_name("youtube_probe.js")
 
 
+NAVIGATIONS = 12
+
+
 class Fixture(BaseHTTPRequestHandler):
     download = b"Ruzt download check\n"
 
@@ -108,6 +111,10 @@ async function report() {{
         const response = await fetch(`/probe/${{location.pathname.slice(1)}}/${{innerWidth}}/${{innerHeight}}/${{alpha}}`);
         if (!response.ok) throw new Error('probe returned HTTP ' + response.status);
         document.title = '{page} — Ruzt runtime';
+        const step = /^\\/cycle-(\\d+)$/.exec(location.pathname);
+        if (step && Number(step[1]) < {NAVIGATIONS}) {{
+            requestAnimationFrame(() => requestAnimationFrame(() => location.assign('/cycle-' + (Number(step[1]) + 1))));
+        }}
     }} catch (error) {{
         document.title = 'Render probe failed: ' + error.message;
     }}
@@ -218,11 +225,45 @@ def assert_paint(events, page):
             name, width, height, alpha = events.get(timeout=remaining).split("/")
         except queue.Empty:
             break
+        assert not name.startswith("idle-"), f"background tab rendered during restore: {name}"
         if name == page:
             assert int(width) >= 300 and int(height) >= 96 and alpha == "255", (width, height, alpha)
             print(f"{page}: committed and painted at {width}×{height}")
             return
     raise AssertionError(f"page did not render: {page}")
+
+
+def assert_navigation_cycle(events):
+    for step in range(1, NAVIGATIONS + 1):
+        assert_paint(events, f"cycle-{step}")
+    print(f"Verified {NAVIGATIONS} consecutive document navigations")
+
+
+def restore_fixture(root, url):
+    folder = root / {"darwin": "home/Library/Application Support/Ruzt", "win32": "config/Ruzt"}.get(sys.platform, "config/ruzt")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "welcome.done").touch()
+    spaces = [{"id": 1, "name": "Personal", "color": "#71869b"},
+              {"id": 4, "name": "Project Alpha", "color": "#508c98"}]
+    tabs = [dict(id=i, url=url + f"/idle-{i}", title=f"Tab {i}", pinned=i == 1, space_id=1) for i in range(1, 100)]
+    tabs.append(dict(id=100, url=url + "/cycle-1", title="Active", pinned=False, space_id=4))
+    path = folder / "session.json"
+    path.write_text(json.dumps(dict(version=1, active_space=4, active_tab=100, spaces=spaces, tabs=tabs)), encoding="utf-8")
+    return path, spaces, tabs
+
+
+def assert_workspace_restored(fixture, url):
+    path, spaces, tabs = fixture
+    for _ in range(100):
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if saved["tabs"][-1]["url"] == url + f"/cycle-{NAVIGATIONS}":
+            assert saved["active_space"] == 4 and saved["active_tab"] == 100
+            assert saved["spaces"] == spaces and saved["tabs"][:-1] == tabs[:-1]
+            assert saved["tabs"][-1]["space_id"] == 4
+            print("Restored 100 tabs, active custom workspace and original pins intact")
+            return
+        time.sleep(0.1)
+    raise AssertionError("Final navigation not persisted in restored workspace")
 
 
 def assert_media(events):
@@ -439,6 +480,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--x11-navigation", action="store_true")
     mode.add_argument("--media", action="store_true")
+    mode.add_argument("--restore", action="store_true")
     mode.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
     exe = args.browser.resolve(strict=True)
@@ -474,10 +516,16 @@ def main():
             }), encoding="utf-8")
             # WebView2's default tab profile is stored beside the executable.
             launch = shutil.copyfile(exe, root / exe.name)
+        if args.restore:
+            env.pop("RUZT_START_URL")
+            fixture = restore_fixture(root, url)
         with (root / "browser.log").open("w+") as log:
             browser = subprocess.Popen([launch], cwd=root, env=env, stdout=log, stderr=log)
             try:
-                if args.media:
+                if args.restore:
+                    assert_navigation_cycle(events)
+                    assert_workspace_restored(fixture, url)
+                elif args.media:
                     assert_media(events)
                 elif args.youtube:
                     assert_youtube_session(browser, root)

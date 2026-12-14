@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
-from desktop_runtime import YOUTUBE_PROBE, YOUTUBE_URL, assert_media, assert_paint, assert_youtube_report, web_fixture
+from desktop_runtime import YOUTUBE_PROBE, YOUTUBE_URL, assert_media, assert_navigation_cycle, assert_paint, assert_youtube_report, web_fixture
 
 
 def simctl(*args, **kwargs):
@@ -66,7 +66,8 @@ def main():
             subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], check=True, timeout=240)
             print("Installing on booted simulator")
             simctl("install", udid, str(app), timeout=240)
-            pages = [(url + "/first", lambda events: assert_paint(events, "first")), (url + "/media", assert_media)]
+            pages = [(url + "/first", lambda events: assert_paint(events, "first")),
+                     (url + "/cycle-1", assert_navigation_cycle), (url + "/media", assert_media)]
             if args.youtube:
                 pages.append((YOUTUBE_URL, assert_youtube_report))
             for address, check in pages:

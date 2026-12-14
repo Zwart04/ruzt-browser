@@ -85,6 +85,7 @@ fn window_icon() -> Option<Icon> {
 #[derive(Clone, Debug)]
 enum UserEvent {
     Navigate(String),
+    NewTabSearch(u64, String),
     Back,
     Forward,
     Reload,
@@ -169,10 +170,19 @@ enum UserEvent {
         origin: String,
         icon: Option<String>,
     },
+    DocumentIcon {
+        tab_id: u64,
+        url: String,
+        icon: String,
+    },
     /// A newer GitHub release than this build (release tag name).
     UpdateAvailable(String),
     OpenUpdate,
-    SetSearchEngine(String),
+    SetPreference(String, String),
+    EditSpace {
+        id: u64,
+        name: String,
+    },
     SuggestRows(u8),
     SuggestQuery(String),
     CloseActiveTab,
@@ -212,29 +222,29 @@ struct TabView {
     load_failed: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct SpaceDef {
     id: u64,
-    name: &'static str,
-    color: &'static str,
+    name: String,
+    color: String,
 }
 
 fn default_spaces() -> Vec<SpaceDef> {
     vec![
         SpaceDef {
             id: 1,
-            name: "Personal",
-            color: "#71869b",
+            name: "Personal".into(),
+            color: "#71869b".into(),
         },
         SpaceDef {
             id: 2,
-            name: "Work",
-            color: "#668470",
+            name: "Work".into(),
+            color: "#668470".into(),
         },
         SpaceDef {
             id: 3,
-            name: "Study",
-            color: "#94746f",
+            name: "Study".into(),
+            color: "#94746f".into(),
         },
     ]
 }
@@ -375,7 +385,6 @@ struct App {
     panel: Option<Panel>,
     panel_view: Option<WebView>,
     panel_ready: bool,
-    panel_closed_at: Option<Instant>,
     ext_status: String,
     /// Newer release tag reported by the update check, if any.
     update_version: Option<String>,
@@ -408,8 +417,8 @@ struct App {
     topbar_ready: bool,
     sidebar_ready: bool,
     suggest_height: i32,
-    /// origin -> favicon data URL (None = fetch failed; don't retry this run)
-    favicon_cache: std::collections::HashMap<String, Option<String>>,
+    /// Keep only successful results; transient failures can recover on reload.
+    favicon_cache: std::collections::HashMap<String, String>,
     favicon_pending: std::collections::HashSet<String>,
     window: Option<PlatformWindow>,
 }
@@ -634,6 +643,25 @@ fn update_check_enabled(settings: &Settings) -> bool {
         })
 }
 
+// Page scripts can post arbitrary messages. Never fetch a supplied URL or
+// render arbitrary markup in chrome. Accept only small, decoded PNG tiles.
+fn document_icon(data: &str) -> Option<String> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.strip_prefix("data:image/png;base64,")?)
+        .ok()?;
+    if bytes.len() > 8192 || bytes.get(16..24)? != [0, 0, 0, 32, 0, 0, 0, 32] {
+        return None;
+    }
+    let icon = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
+    let mut output = std::io::Cursor::new(Vec::new());
+    icon.write_to(&mut output, image::ImageFormat::Png).ok()?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(output.into_inner())
+    ))
+}
+
 /// Fetch the origin's favicon without sending credentials or the page URL.
 fn spawn_favicon_fetch(proxy: EventLoopProxy<UserEvent>, origin: String) {
     std::thread::spawn(move || {
@@ -674,6 +702,8 @@ fn fetch_favicon(origin: &str) -> Option<String> {
         "image/png"
     } else if buf.starts_with(&[0xff, 0xd8]) {
         "image/jpeg"
+    } else if buf.starts_with(b"RIFF") && buf.get(8..12) == Some(b"WEBP") {
+        "image/webp"
     } else if buf.starts_with(b"GIF8") {
         "image/gif"
     } else if buf.starts_with(&[0, 0, 1, 0]) || buf.starts_with(&[0, 0, 2, 0]) {
@@ -755,9 +785,9 @@ fn tab_title(tab: &TabRecord) -> std::borrow::Cow<'_, str> {
         .map_or_else(|| tab.url.as_str().into(), Into::into)
 }
 
-fn tab_builder() -> WebViewBuilder<'static> {
+fn tab_builder(search_key: String) -> WebViewBuilder<'static> {
     use std::borrow::Cow;
-    WebViewBuilder::new().with_custom_protocol("ruzt".into(), |_, request| {
+    WebViewBuilder::new().with_custom_protocol("ruzt".into(), move |_, request| {
         let page = request
             .uri()
             .authority()
@@ -769,11 +799,16 @@ fn tab_builder() -> WebViewBuilder<'static> {
         wry::http::Response::builder()
             .status(if page { 200 } else { 404 })
             .header("Content-Type", "text/html; charset=utf-8")
-            .body(Cow::Borrowed(if page {
-                NEW_TAB_HTML.as_bytes()
+            .header("Cache-Control", "no-store")
+            .body(if page {
+                Cow::Owned(
+                    NEW_TAB_HTML
+                        .replace("__SEARCH_KEY__", &search_key)
+                        .into_bytes(),
+                )
             } else {
-                b"Not found"
-            }))
+                Cow::Borrowed(&b"Not found"[..])
+            })
             .expect("static response metadata")
     })
 }
@@ -1004,14 +1039,6 @@ fn error_html_kind(url: &str, tls: bool) -> String {
         .as_ref()
         .and_then(url::Url::host_str)
         .unwrap_or(url);
-    let http_link = url
-        .strip_prefix("https://")
-        .map_or_else(String::new, |rest| {
-            format!(
-                "<a id=\"http\" href=\"http://{}\">Continue via HTTP (insecure)</a>",
-                html_escape(rest)
-            )
-        });
     let host_esc = html_escape(host);
     let (heading, detail) = if tls {
         (
@@ -1036,7 +1063,6 @@ fn error_html_kind(url: &str, tls: bool) -> String {
         ("__HEADING__", heading),
         ("__DETAIL__", detail.as_str()),
         ("__URL_ATTR__", escaped_url.as_str()),
-        ("__HTTP_LINK__", http_link.as_str()),
         ("__URL_TEXT__", escaped_url.as_str()),
     ] {
         let (before, after) = rest.split_once(marker).expect("error page marker");
@@ -1134,11 +1160,15 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         .and_then(|n| n.parse::<u8>().ok())
     {
         Some(UserEvent::SuggestRows(rows))
-    } else if let Some(engine) = body
-        .strip_prefix("engine:")
-        .filter(|name| known_engine(name))
-    {
-        Some(UserEvent::SetSearchEngine(engine.to_string()))
+    } else if let Some(pref) = body.strip_prefix("pref:") {
+        let (key, value) = pref.split_once(':')?;
+        Some(UserEvent::SetPreference(key.into(), value.into()))
+    } else if let Some(edit) = body.strip_prefix("workspace:") {
+        let (id, name) = edit.split_once(':')?;
+        Some(UserEvent::EditSpace {
+            id: id.parse().ok()?,
+            name: name.trim().into(),
+        })
     } else if body == "ext_menu" {
         Some(UserEvent::ShowExtensions)
     } else if body == "home" {
@@ -1327,7 +1357,11 @@ impl App {
         let (back, forward) = (active.is_some(), active.is_some());
         let (panel, panel_data) = match self.panel {
             Some(Panel::Menu) => ("menu", String::new()),
-            Some(Panel::Settings) => ("settings", js_str(&self.settings.search_engine)),
+            Some(Panel::Settings) => ("settings", serde_json::json!({
+                "engine": self.settings.search_engine, "icons": self.settings.tab_icons,
+                "layout": self.settings.layout, "controls": self.settings.controls,
+                "updates": self.settings.update_check, "active":self.active_space, "spaces":self.spaces
+            }).to_string()),
             Some(Panel::Adblock) => {
                 let rules = adblock::rules();
                 let host = active
@@ -1460,6 +1494,18 @@ impl App {
         self.sync_chrome();
     }
 
+    fn cache_icon(&mut self, origin: String, icon: String) {
+        if self.favicon_cache.len() >= 128 {
+            self.favicon_cache.clear();
+        }
+        for tab in &mut self.tabs {
+            if tab.icon.is_none() && favicon_origin(&tab.record.url).as_ref() == Some(&origin) {
+                tab.icon = Some(icon.clone());
+            }
+        }
+        self.favicon_cache.insert(origin, icon);
+    }
+
     fn record_navigation(&mut self, tab_id: u64, mut url: String, same_document: bool) {
         // Welcome and the local error document are loaded without an engine URL.
         if url.is_empty() || url == "about:blank" {
@@ -1477,7 +1523,7 @@ impl App {
             tab.icon = None;
             if let Some(origin) = origin {
                 if let Some(cached) = self.favicon_cache.get(&origin) {
-                    tab.icon.clone_from(cached);
+                    tab.icon = Some(cached.clone());
                 } else if let Some(proxy) = &self.proxy {
                     if self.favicon_pending.len() < 8 && self.favicon_pending.insert(origin.clone())
                     {
@@ -1528,7 +1574,8 @@ impl App {
     fn toggle_panel(&mut self, panel: Option<Panel>) {
         let Some(window) = &self.window else { return };
         self.panel = if self.panel == panel { None } else { panel };
-        self.panel_closed_at = self.panel.is_none().then(Instant::now);
+        // WebKitGTK can retain a context after its widget is dropped. Reuse
+        // one lazy tools view instead of creating another after every idle.
         if self.panel.is_some() && self.panel_view.is_none() {
             let bounds = self
                 .regions(window.content_size())
@@ -1590,7 +1637,13 @@ impl App {
             .clone()
             .expect("event loop proxy set in resumed()");
         let tab_id = self.tabs[idx].record.id.0;
-        let mut builder = tab_builder()
+        use base64::Engine as _;
+        let mut bytes = [0; 24];
+        getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
+        let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        let search_key = format!("search:{token}:");
+        let icon_key = format!("icon:{token}:");
+        let mut builder = tab_builder(search_key.clone())
             .with_visible(false)
             .with_focused(false)
             .with_document_title_changed_handler({
@@ -1688,10 +1741,19 @@ impl App {
                 bridges.insert(key.clone(), ext.dir_name.clone());
             }
         }
+        builder = builder.with_initialization_script(
+            include_str!("../assets/favicon.js").replace("__ICON_KEY__", &icon_key),
+        );
         let ipc_proxy = proxy.clone();
         builder = builder.with_ipc_handler(move |req: wry::http::Request<String>| {
             let body = req.body();
-            if let Some(action) = welcome_key.as_ref().and_then(|key| body.strip_prefix(key)) {
+            if let Some(input) = body
+                .strip_prefix(&search_key)
+                .filter(|input| input.len() <= 8192)
+            {
+                let _ = ipc_proxy.send_event(UserEvent::NewTabSearch(tab_id, input.to_owned()));
+            } else if let Some(action) = welcome_key.as_ref().and_then(|key| body.strip_prefix(key))
+            {
                 let event = if action == "default" {
                     Some(UserEvent::MakeDefault(tab_id))
                 } else {
@@ -1701,6 +1763,10 @@ impl App {
                 };
                 if let Some(event) = event {
                     let _ = ipc_proxy.send_event(event);
+                }
+            } else if let Some(data) = body.strip_prefix(&icon_key).filter(|v| v.len() <= 16384) {
+                if let Ok((url, icon)) = serde_json::from_str::<(String, String)>(data) {
+                    let _ = ipc_proxy.send_event(UserEvent::DocumentIcon { tab_id, url, icon });
                 }
             } else if let Some((key, rest)) = body.split_once(':') {
                 if let Some(extension) = bridges.get(key) {
@@ -1728,6 +1794,43 @@ impl App {
             use wry::WebViewExtUnix;
             let raw = view.webview();
             raw.set_is_muted(self.tabs[idx].record.muted);
+            // WebKit can display cross-origin icons that a page canvas cannot read.
+            if let Some(context) = raw.context() {
+                use webkit2gtk::WebContextExt;
+                let cache = gtk::glib::user_cache_dir().join("ruzt/favicons");
+                if let Some(path) = cache.to_str() {
+                    context.set_favicon_database_directory(Some(path));
+                }
+            }
+            let icon_proxy = proxy.clone();
+            raw.connect_favicon_notify(move |view| {
+                let (Some(uri), Some(surface)) = (view.uri(), view.favicon()) else {
+                    return;
+                };
+                let Ok(image) = gtk::cairo::ImageSurface::try_from(surface) else {
+                    return;
+                };
+                let (w, h) = (image.width(), image.height());
+                if !(1..=512).contains(&w) || !(1..=512).contains(&h) {
+                    return;
+                }
+                let Some(tile) = gtk::gdk::pixbuf_get_from_surface(&image, 0, 0, w, h)
+                    .and_then(|p| p.scale_simple(32, 32, gtk::gdk_pixbuf::InterpType::Bilinear))
+                else {
+                    return;
+                };
+                if let Ok(bytes) = tile.save_to_bufferv("png", &[]) {
+                    let icon = format!(
+                        "data:image/png;base64,{}",
+                        base64::engine::general_purpose::STANDARD.encode(bytes)
+                    );
+                    let _ = icon_proxy.send_event(UserEvent::DocumentIcon {
+                        tab_id,
+                        url: uri.to_string(),
+                        icon,
+                    });
+                }
+            });
             let audio_proxy = proxy.clone();
             raw.connect_is_playing_audio_notify(move |view| {
                 let _ = audio_proxy.send_event(UserEvent::TabAudioChanged {
@@ -2002,6 +2105,51 @@ impl App {
         self.layout_all();
     }
 
+    fn edit_space(&mut self, id: u64, name: String) -> Result<u64, &'static str> {
+        if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+            return Err("Use a workspace name of 1 to 40 characters.");
+        }
+        let folded = name.to_lowercase();
+        if self
+            .spaces
+            .iter()
+            .any(|s| s.id != id && s.name.to_lowercase() == folded)
+        {
+            return Err("That workspace name is already in use.");
+        }
+        let mut data = self.session_data();
+        let target = if id == 0 {
+            let next = self
+                .spaces
+                .iter()
+                .map(|s| s.id)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .filter(|n| *n < 1 << 53)
+                .ok_or("No more workspace IDs available.")?;
+            let colors = ["#8979a8", "#ae815e", "#508c98", "#a76176", "#6586b0"];
+            let color = colors[self.spaces.len() % colors.len()];
+            data.spaces.push(SpaceDef {
+                id: next,
+                name,
+                color: color.into(),
+            });
+            next
+        } else {
+            let space = data
+                .spaces
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or("Workspace not found.")?;
+            space.name = name;
+            id
+        };
+        session::save(&data).map_err(|_| "Could not save workspace. Check the session folder.")?;
+        self.spaces = data.spaces;
+        Ok(target)
+    }
+
     fn switch_space(&mut self, space_id: u64) -> Result<(), Box<dyn std::error::Error>> {
         if space_id == self.active_space || !self.spaces.iter().any(|space| space.id == space_id) {
             return Ok(());
@@ -2086,7 +2234,7 @@ impl App {
         let Some(tab) = self.tabs.iter().find(|t| t.record.id.0 == tab_id) else {
             return Ok(());
         };
-        if tab.record.url == WELCOME_SENTINEL {
+        if matches!(tab.record.url.as_str(), WELCOME_SENTINEL | NEW_TAB_URL) {
             return self.switch_tab(TabId(tab_id));
         }
         let url = tab_document(&tab.record.url);
@@ -2096,7 +2244,7 @@ impl App {
             return Ok(());
         }
         let window = self.window.as_ref().expect("window before peek");
-        let peek_builder = tab_builder().with_url(url);
+        let peek_builder = WebViewBuilder::new().with_url(url);
         #[cfg(target_os = "windows")]
         let peek_builder = extensions::apply_extension_config(peek_builder);
         let view = window.build_view(peek_builder, self.regions(window.content_size()).2)?;
@@ -2162,6 +2310,7 @@ impl App {
         session::SessionData {
             version: 1,
             active_space: self.active_space,
+            spaces: self.spaces.clone(),
             active_tab: self.active_tab.map(|t| t.0),
             tabs,
         }
@@ -2175,23 +2324,53 @@ impl App {
         let Ok(text) = serde_json::to_string(&data) else {
             return;
         };
-        if text != self.last_session_json && session::save(&data).is_ok() {
-            self.last_session_json = text;
+        if text != self.last_session_json {
+            match session::save(&data) {
+                Ok(()) => self.last_session_json = text,
+                Err(err) => eprintln!("[ruzt] could not save session: {err}"),
+            }
         }
     }
 
     /// Restore metadata only. Startup decides which tab to render first.
     fn restore_session_data(&mut self) -> Option<TabId> {
         let data = session::load()?;
+        let mut ids = std::collections::HashSet::new();
+        let spaces: Vec<_> = data
+            .spaces
+            .into_iter()
+            .filter(|space| {
+                space.id > 0
+                    && space.id < 1 << 53
+                    && !space.name.trim().is_empty()
+                    && space.name.chars().count() <= 40
+                    && space.color.len() == 7
+                    && space.color.starts_with('#')
+                    && space.color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+                    && ids.insert(space.id)
+            })
+            .collect();
+        if !spaces.is_empty() {
+            self.spaces = spaces;
+        }
+        self.active_space = self.spaces[0].id;
         if self.spaces.iter().any(|sp| sp.id == data.active_space) {
             self.active_space = data.active_space;
         }
+        let mut seen = std::collections::HashSet::new();
         for st in data.tabs {
+            if st.id == 0 || st.id >= 1 << 53 || !seen.insert(st.id) {
+                continue;
+            }
             let id = TabId(st.id);
             let mut rec = TabRecord::new_saved(
                 id,
                 ProfileId(1),
-                SpaceId(st.space_id),
+                SpaceId(if self.spaces.iter().any(|s| s.id == st.space_id) {
+                    st.space_id
+                } else {
+                    self.active_space
+                }),
                 if st.url == "ruzt://extensions" {
                     NEW_TAB_URL.to_string()
                 } else {
@@ -2407,6 +2586,31 @@ impl App {
             app.toggle_panel(None);
         }
         match ev {
+            UserEvent::NewTabSearch(id, input) => {
+                let Some(tab) = app
+                    .active_record()
+                    .filter(|t| t.record.id.0 == id && t.record.url == NEW_TAB_URL)
+                else {
+                    return;
+                };
+                let Some(view) = &tab.view else { return };
+                if view.url().as_deref().ok() != Some(NEW_TAB_DOCUMENT) {
+                    return;
+                }
+                let target = normalize_with(&input, &app.settings.search_engine)
+                    .filter(|url| web_url(url).is_some());
+                if let Some(url) = target.filter(|_| {
+                    !input.trim().is_empty()
+                        && !input
+                            .trim()
+                            .get(..7)
+                            .is_some_and(|s| s.eq_ignore_ascii_case("magnet:"))
+                }) {
+                    app.handle(UserEvent::Navigate(url));
+                } else {
+                    let _ = view.evaluate_script("document.getElementById('error').hidden=false");
+                }
+            }
             UserEvent::Navigate(u) => {
                 if u.trim()
                     .get(..7)
@@ -2649,6 +2853,9 @@ impl App {
                 app.handle_ext_message(tab_id, &extension, &body);
             }
             UserEvent::UpdateAvailable(tag) => {
+                if !update_check_enabled(&app.settings) {
+                    return;
+                }
                 app.update_version = Some(tag);
                 app.sync_chrome();
             }
@@ -2657,18 +2864,30 @@ impl App {
                     eprintln!("failed to open the release page: {err}");
                 }
             }
+            UserEvent::DocumentIcon { tab_id, url, icon } => {
+                let Some(tab) = app
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.record.id.0 == tab_id && t.record.url == url && t.view.is_some())
+                else {
+                    return;
+                };
+                let Some(origin) = favicon_origin(&url) else {
+                    return;
+                };
+                let Some(icon) = document_icon(&icon) else {
+                    return;
+                };
+                tab.icon = Some(icon.clone());
+                app.cache_icon(origin, icon);
+                app.sync_chrome();
+            }
             UserEvent::Favicon { origin, icon } => {
                 app.favicon_pending.remove(&origin);
-                if app.favicon_cache.len() >= 128 {
-                    app.favicon_cache.clear();
+                if let Some(icon) = icon.filter(|_| !app.favicon_cache.contains_key(&origin)) {
+                    app.cache_icon(origin, icon);
+                    app.sync_chrome();
                 }
-                for tab in &mut app.tabs {
-                    if favicon_origin(&tab.record.url).as_deref() == Some(origin.as_str()) {
-                        tab.icon.clone_from(&icon);
-                    }
-                }
-                app.favicon_cache.insert(origin, icon);
-                app.sync_chrome();
             }
             UserEvent::SuggestQuery(query) => {
                 if let (Some(topbar), Some((token, q))) = (&app.topbar, query.split_once(':')) {
@@ -2681,26 +2900,45 @@ impl App {
                     }
                 }
             }
-            UserEvent::SetSearchEngine(search_engine) => {
-                let settings = Settings {
-                    search_engine,
-                    ..app.settings.clone()
-                };
-                match save_settings(&settings) {
-                    Ok(()) => {
-                        app.settings = settings;
-                        app.sync_chrome();
-                    }
-                    Err(err) => {
-                        eprintln!("[ruzt] failed to save search engine: {err}");
-                        if let Some(view) = &app.panel_view {
-                            let _ = view.evaluate_script(&format!(
-                                "searchSaveFailed({})",
-                                js_str(&app.settings.search_engine)
-                            ));
-                        }
-                    }
+            UserEvent::EditSpace { id, name } => {
+                let result = app.edit_space(id, name).and_then(|target| {
+                    app.switch_space(target)
+                        .map_err(|_| "Workspace saved, but the tab could not open.")
+                });
+                app.sync_chrome();
+                if let Some(view) = &app.panel_view {
+                    let _ = view.evaluate_script(&format!(
+                        "spaceResult({})",
+                        js_str(result.err().unwrap_or(""))
+                    ));
                 }
+            }
+            UserEvent::SetPreference(key, value) => {
+                let mut settings = app.settings.clone();
+                match (key.as_str(), value.as_str()) {
+                    ("engine", engine) if known_engine(engine) => settings.search_engine = value,
+                    ("icons", "site" | "letters") => settings.tab_icons = value,
+                    ("controls", "windows" | "macos") => settings.controls = value,
+                    ("layout", "sidebar" | "tabstrip") => settings.layout = value,
+                    ("updates", "true" | "false") => settings.update_check = value == "true",
+                    _ => return,
+                }
+                if let Err(err) = save_settings(&settings) {
+                    eprintln!("[ruzt] failed to save settings: {err}");
+                    if let Some(view) = &app.panel_view {
+                        let _ = view.evaluate_script("preferenceFailed()");
+                    }
+                    return;
+                }
+                if settings.layout != app.settings.layout {
+                    app.sidebar_mode = SidebarMode::Full;
+                }
+                if !settings.update_check {
+                    app.update_version = None;
+                }
+                app.settings = settings;
+                app.layout_all();
+                app.sync_chrome();
             }
             UserEvent::CloseActiveTab => {
                 if let Some(id) = app.active_tab {
@@ -3121,17 +3359,6 @@ impl App {
     }
 
     fn tick(&mut self) {
-        // Keep the drawer warm across quick switches, not for the entire session.
-        if self.panel.is_none()
-            && self
-                .panel_closed_at
-                .is_some_and(|t| t.elapsed().as_secs() >= 30)
-        {
-            self.panel_view = None;
-            self.panel_ready = false;
-            self.chrome_scripts.get_mut().2.clear();
-            self.panel_closed_at = None;
-        }
         #[cfg(target_os = "linux")]
         if self
             .last_theme_check
@@ -3645,6 +3872,23 @@ mod tests {
     }
 
     #[test]
+    fn workspaces_restore_legacy_defaults_and_reject_duplicate_names() {
+        let data: session::SessionData =
+            serde_json::from_str(r#"{"version":1,"active_space":1,"active_tab":null,"tabs":[]}"#)
+                .unwrap();
+        assert_eq!(data.spaces.len(), 3);
+        let mut app = App {
+            spaces: data.spaces,
+            ..App::default()
+        };
+        assert!(app.edit_space(0, "work".into()).is_err());
+        assert!(app.edit_space(0, String::new()).is_err());
+        assert!(app.edit_space(2, "Study".into()).is_err());
+        assert!(app.edit_space(0, "x".repeat(41)).is_err());
+        assert_eq!(app.spaces[1].name, "Work");
+    }
+
+    #[test]
     fn default_engine_opens_google_and_old_profiles_keep_their_choice() {
         let settings = Settings::default();
         assert_eq!(
@@ -3698,6 +3942,24 @@ mod tests {
     }
 
     #[test]
+    fn favicon_rejects_invalid_input_and_stale_origins() {
+        assert!(document_icon("data:image/svg+xml,<svg/>").is_none());
+        assert!(document_icon("data:image/png;base64,YmFk").is_none());
+        let mut app = App::default();
+        app.cache_icon("https://one.test".into(), "icon".into());
+        app.handle(UserEvent::Favicon {
+            origin: "https://one.test".into(),
+            icon: None,
+        });
+        assert_eq!(app.favicon_cache["https://one.test"], "icon");
+        app.handle(UserEvent::Favicon {
+            origin: "https://two.test".into(),
+            icon: None,
+        });
+        assert!(!app.favicon_cache.contains_key("https://two.test"));
+    }
+
+    #[test]
     fn release_check_compares_versions() {
         assert_eq!(version_tuple("v0.1.7"), Some((0, 1, 7)));
         assert_eq!(version_tuple("0.2"), Some((0, 2, 0)));
@@ -3719,11 +3981,13 @@ mod tests {
     }
 
     #[test]
-    fn error_page_offers_http_only_for_https() {
-        let secure = error_html_kind("https://example.com/path", true);
-        assert!(secure.contains("href=\"http://example.com/path\""));
-        let plain = error_html_kind("http://example.com/", true);
-        assert!(!plain.contains("id=\"http\""));
+    fn retry_preserves_scheme_even_after_certificate_failure() {
+        for tls in [true, false] {
+            let html = error_html_kind("https://example.com/search?q=private", tls);
+            assert!(html.contains("href=\"https://example.com/search?q=private\""));
+            assert!(!html.contains("href=\"http://"));
+        }
+        assert!(error_html_kind("http://localhost/", false).contains("href=\"http://localhost/\""));
     }
 
     #[test]

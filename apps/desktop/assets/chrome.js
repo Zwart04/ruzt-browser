@@ -52,6 +52,10 @@ function avatar(tab, icons) {
   el.className = 'avatar';
   const text = tab.title || tab.url || '?';
   const letter = String.fromCodePoint(text.codePointAt(0)).toUpperCase();
+  if (icons && (tab.url === 'ruzt://newtab' || tab.url === 'ruzt://welcome')) {
+    el.innerHTML = icon(tab.url === 'ruzt://newtab' ? 'plus' : 'home');
+    return el;
+  }
   el.textContent = letter;
   el.setAttribute('aria-hidden', 'true');
   if (icons && tab.icon) {
@@ -349,6 +353,11 @@ function updateSidebar(theme, iconsOnly, icons, spaces, tabs) {
   });
   const current = spaces.find(space => space.on);
   $('space-name').textContent = current?.name ?? 'Tabs';
+  $('space-name').title = current?.name ?? '';
+  if ($('rail').dataset.active !== String(current?.id)) {
+    $('rail').dataset.active = String(current?.id);
+    $('rail').querySelector('[aria-pressed="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
   $('space-name').style.setProperty('--space', current?.color ?? 'currentColor');
   const pins = tabs.filter(t => t.pinned);
   $('pins').hidden = !pins.length;
@@ -379,10 +388,7 @@ function updatePanel(theme, panel, data, extStatus, full) {
   } else if (panel === 'menu') {
     $('menu-full').querySelector('span').textContent = full ? 'Exit full screen' : 'Enter full screen';
   } else if (panel === 'settings') {
-    const select = $('search-provider');
-    select.value = data[0];
-    if (!select.value) select.value = 'google';
-    $('search-error').hidden = true;
+    applySettings(data[0]);
   } else if (panel === 'downloads') {
     $('magnet-error').textContent = extStatus;
     $('magnet-error').hidden = !extStatus;
@@ -408,9 +414,33 @@ function updatePanel(theme, panel, data, extStatus, full) {
     });
   }
 }
-function searchSaveFailed(engine) {
-  $('search-provider').value = engine;
+let prefs, renaming = false;
+function applySettings(next) {
+  if (prefs?.active !== next.active) resetSpaceForm();
+  prefs = next;
+  for (const field of document.querySelectorAll('[data-pref]')) {
+    const value = next[field.dataset.pref];
+    if (field.type === 'checkbox') field.checked = value;
+    else field.value = value;
+  }
+  $('workspace').replaceChildren(...next.spaces.map(s => new Option(s.name, s.id)));
+  $('workspace').value = String(next.active);
+  $('search-error').hidden = true;
+}
+function preferenceFailed() {
+  applySettings(prefs);
   $('search-error').hidden = false;
+}
+function resetSpaceForm() {
+  renaming = false;
+  $('space-input').value = '';
+  $('space-save').textContent = 'Create';
+  $('space-rename').textContent = 'Rename current';
+  $('space-status').textContent = '';
+}
+function spaceResult(error) {
+  if (!error) resetSpaceForm();
+  $('space-status').textContent = error || 'Workspace saved.';
 }
 
 if ($('sidebar')) {
@@ -418,7 +448,23 @@ if ($('sidebar')) {
   post('chrome_ready:sidebar');
 }
 if ($('panel')) {
-  $('search-provider').addEventListener('change', event => post('engine:' + event.target.value));
+  for (const field of document.querySelectorAll('[data-pref]')) {
+    field.addEventListener('change', () => post('pref:' + field.dataset.pref + ':' + (field.type === 'checkbox' ? field.checked : field.value)));
+  }
+  $('workspace').onchange = () => post('space:' + $('workspace').value);
+  $('space-rename').onclick = () => {
+    if (renaming) return resetSpaceForm();
+    renaming = true;
+    $('space-rename').textContent = 'Cancel rename';
+    $('space-save').textContent = 'Save';
+    $('space-input').value = $('workspace').selectedOptions[0].text;
+    $('space-input').focus();
+    $('space-input').select();
+  };
+  $('space-form').onsubmit = event => {
+    event.preventDefault();
+    post('workspace:' + (renaming ? prefs.active : 0) + ':' + $('space-input').value.trim());
+  };
   for (const [form, field, prefix] of [['magnetform','magnet','magnet:'], ['extensionform','extid','extinstall:']]) {
     $(form).addEventListener('submit', e => {
       e.preventDefault();

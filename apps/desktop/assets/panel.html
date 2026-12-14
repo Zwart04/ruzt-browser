@@ -15,10 +15,27 @@
   </div>
   <div id="settings" hidden>
     <label for="search-provider">Default search engine</label>
-    <select id="search-provider" aria-describedby="search-note">
+    <select id="search-provider" data-pref="engine" aria-describedby="search-note">
       <option value="google">Google</option><option value="duckduckgo">DuckDuckGo</option><option value="bing">Bing</option>
     </select>
-    <p id="search-note" class="note">Used by address searches and Home.</p>
+    <p id="search-note" class="note">Used by New Tab, the address bar and Home.</p>
+    <h2>Workspaces</h2>
+    <label for="workspace">Switch workspace</label>
+    <select id="workspace"></select>
+    <form id="space-form">
+      <input id="space-input" placeholder="New workspace" aria-label="Workspace name" maxlength="40" autocomplete="off" required>
+      <button class="pill" id="space-save">Create</button>
+    </form>
+    <button class="pill" type="button" id="space-rename">Rename current</button>
+    <p class="note" id="space-status" role="status"></p>
+    <h2>Appearance</h2>
+    <label for="layout">Tab position</label>
+    <select id="layout" data-pref="layout"><option value="sidebar">Left sidebar</option><option value="tabstrip">Top strip</option></select>
+    <label for="icons">Tab icons</label>
+    <select id="icons" data-pref="icons"><option value="site">Site icons</option><option value="letters">Letters</option></select>
+    <label for="controls">Window buttons</label>
+    <select id="controls" data-pref="controls"><option value="macos">Left</option><option value="windows">Right</option></select>
+    <label><input id="updates" data-pref="updates" type="checkbox"> Check for updates at startup</label>
     <p id="search-error" class="note" role="alert" hidden>Could not save. Check that your profile folder is writable.</p>
     <button class="pill" data-action="setup">Run setup again</button>
   </div>

@@ -7,7 +7,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-from desktop_runtime import YOUTUBE_URL, assert_media, assert_paint, assert_youtube_cdp, web_fixture
+from desktop_runtime import NAVIGATIONS, YOUTUBE_URL, assert_media, assert_navigation_cycle, assert_paint, assert_youtube_cdp, web_fixture
 
 PACKAGE = "com.ruzt.browser"
 
@@ -87,6 +87,9 @@ def main():
             lines = adb("logcat", "-d", "--pid", pid, "-s", "Ruzt:I")
             assert "nativeLoaded=true" in lines, lines
             print("Android redirect, page link, Back/Forward, add/switch tab, renderer and JNI verified")
+            navigate(url + "/cycle-1")
+            assert_navigation_cycle(events)
+            find(url + f"/cycle-{NAVIGATIONS}", "android.widget.EditText")
             navigate(url + "/media")
             assert_media(events)
             if args.youtube:

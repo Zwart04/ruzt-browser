@@ -369,6 +369,69 @@ def assert_saved_address(root, address, *, failed=False, title=None):
     raise AssertionError(f"session did not save {address}")
 
 
+def linux_processes(browser):
+    # GTK may launch sandbox helpers between the app and WebKit.
+    pending = [browser.pid]
+    while pending:
+        proc = Path(f"/proc/{pending.pop()}")
+        try:
+            name = (proc / "comm").read_text().strip()
+            for task in (proc / "task").iterdir():
+                pending.extend(map(int, (task / "children").read_text().split()))
+            yield proc, name
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+
+
+def assert_endurance(browser, root, url, events):
+    started = time.monotonic()
+
+    def sample(phase):
+        ram = swap = processes = 0
+        for proc, _ in linux_processes(browser):
+            try:
+                lines = (proc / "smaps_rollup").read_text().splitlines()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            fields = {line.split(':')[0]: int(line.split()[1]) for line in lines
+                      if line.startswith(("Pss:", "SwapPss:"))}
+            ram += fields['Pss']
+            swap += fields['SwapPss']
+            processes += 1
+        assert browser.poll() is None and processes, browser.returncode
+        print(f"RAM {time.monotonic()-started:.1f}s {phase}: {processes} processes, "
+              f"PSS {ram/1024:.1f} MiB, SwapPSS {swap/1024:.1f} MiB")
+        return processes
+
+    def xdo(*args):
+        return subprocess.check_output(["xdotool", *args], text=True, timeout=10).strip()
+
+    window = xdo("search", "--sync", "--onlyvisible", "--pid", str(browser.pid), "--name", "^Ruzt Browser$").splitlines()[0]
+    xdo("windowfocus", "--sync", window)
+    baseline = sample('initial')
+    for _ in range(60):
+        time.sleep(60)
+        sample('idle')
+    for cycle in range(30):
+        for tab in range(3):
+            page = f"tab-{cycle}-{tab}"
+            xdo("key", "ctrl+t", "sleep", "0.5", "key", "ctrl+l", "sleep", "0.2", "key", "ctrl+a", "type", url + '/' + page)
+            xdo("key", "Return")
+            assert_paint(events, page)
+        sample('four-tabs')
+        xdo("key", "ctrl+l", "sleep", "0.2", "key", "ctrl+a", "type", url + '/media')
+        xdo("key", "Return")
+        assert_media(events)
+        for _ in range(3):
+            xdo("key", "ctrl+w", "sleep", "0.4")
+        assert_saved_address(root, url + '/first')
+        xdo("key", "ctrl+r")
+        assert_paint(events, 'first')
+        time.sleep(5)
+        assert sample('closed') <= baseline + 2, f"process accumulation at cycle {cycle+1}"
+    print('Completed one hour idle and 30 tab/video/reload cycles')
+
+
 def assert_x11_navigation(browser, root, url, events):
     def xdo(*args):
         return subprocess.check_output(["xdotool", *args], text=True, timeout=8).strip()
@@ -457,20 +520,7 @@ def assert_x11_navigation(browser, root, url, events):
     print("Two content scripts have independent storage; page has no extension storage API")
 
     def web_processes():
-        # Linux GTK may launch sandbox helpers between the app and WebKit.
-        pending = [browser.pid]
-        renderers = set()
-        while pending:
-            pid = pending.pop()
-            try:
-                proc = Path(f"/proc/{pid}")
-                if (proc / "comm").read_text().strip().startswith("WebKitWebProces"):
-                    renderers.add(pid)
-                for task in (proc / "task").iterdir():
-                    pending.extend(map(int, (task / "children").read_text().split()))
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-        return renderers
+        return {proc for proc, name in linux_processes(browser) if name.startswith("WebKitWebProces")}
 
     existing = web_processes()
     # Ctrl+L when the new tab already owns keyboard focus must not reselect
@@ -502,6 +552,7 @@ def main():
     parser.add_argument("browser", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--x11-navigation", action="store_true")
+    mode.add_argument("--endurance", action="store_true")
     mode.add_argument("--media", action="store_true")
     mode.add_argument("--restore", action="store_true")
     mode.add_argument("--youtube", action="store_true")
@@ -557,6 +608,8 @@ def main():
                     assert_saved_address(root, url + "/first")
                     if args.x11_navigation:
                         assert_x11_navigation(browser, root, url, events)
+                    elif args.endurance:
+                        assert_endurance(browser, root, url, events)
                 assert browser.poll() is None, f"browser exited: {browser.returncode}"
             except (AssertionError, subprocess.SubprocessError):
                 print(f"Browser exit status: {browser.poll()}")

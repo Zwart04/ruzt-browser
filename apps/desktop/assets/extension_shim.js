@@ -3,55 +3,38 @@
  * Provides a chrome.* subset backed by the Rust host over IPC:
  *   chrome.storage.local / .session  get/set/remove/clear
  *   chrome.tabs.query / get / create
- *   chrome.runtime.getURL / id, chrome.i18n.getMessage (identity)
+ *   chrome.runtime.id, chrome.i18n.getUILanguage
  * Callbacks and MV3-style promises are both supported.
  * Unsupported (documented): background/service-worker execution,
  * webRequest, native messaging, alarms, cookies, declarativeNetRequest.
- * This file deliberately contains no template placeholders other than the
- * surrounding Rust code setting window.__ruzt_tabid before injection.
  */
-(function () {
-  if (window.__ruzt_shim_loaded) return;
-  window.__ruzt_shim_loaded = true;
-
-  var callbacks = {};
-  var seq = 0;
-
+function extensionApi(key, id) {
+  const send = window.ipc.postMessage.bind(window.ipc);
+  const stringify = JSON.stringify;
+  const runtime = {id, lastError: null};
+  const pending = new Map();
+  const previous = window.__ruzt_ext_reply;
   window.__ruzt_ext_reply = function (reqid, payloadJson, error) {
-    var entry = callbacks[reqid];
-    if (!entry) return;
-    delete callbacks[reqid];
-    if (error) {
-      entry.reject(new Error(error));
-      return;
-    }
-    var value = null;
-    try { value = JSON.parse(payloadJson); } catch (e) { value = null; }
-    if (entry.callback) {
-      try { entry.callback(value); } catch (e) {}
-    }
-    if (entry.resolve) entry.resolve(value);
+    const entry = pending.get(reqid);
+    if (!entry) return previous?.(reqid, payloadJson, error);
+    pending.delete(reqid);
+    if (error) entry.reject(new Error(error));
+    else entry.resolve(JSON.parse(payloadJson));
   };
 
-  function callExt(message, callback) {
-    var reqid = "r" + (++seq);
-    var promise = new Promise(function (resolve, reject) {
-      callbacks[reqid] = { resolve: resolve, reject: reject, callback: callback || null };
+  function callExt(message) {
+    const reqid = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    return new Promise((resolve, reject) => {
+      pending.set(reqid, {resolve, reject});
+      try { send(key + ':' + stringify({...message, reqid})); }
+      catch (error) { pending.delete(reqid); reject(error); }
     });
-    message.reqid = reqid;
-    message.tabid = window.__ruzt_tabid || 0;
-    try {
-      window.ipc.postMessage("ext:" + JSON.stringify(message));
-    } catch (e) {
-      window.__ruzt_ext_reply(reqid, null, 'Extension bridge unavailable');
-    }
-    return promise;
   }
 
   function withCallback(promise, callback) {
     if (callback) promise.then(callback, function (error) {
-      window.chrome.runtime.lastError = {message:error.message};
-      try { callback(); } finally { window.chrome.runtime.lastError = null; }
+      runtime.lastError = {message:error.message};
+      try { callback(); } finally { runtime.lastError = null; }
     });
     return promise;
   }
@@ -68,7 +51,7 @@
       get: function (keys, callback) {
         if (typeof keys === "function") { callback = keys; keys = null; }
         var n = normalizeKeys(keys);
-        var p = callExt({ kind: "storage", extid: "ruzt-global", area: areaName, op: "get", keys: n.ipcKeys }, null)
+        var p = callExt({ kind: "storage", area: areaName, op: "get", keys: n.ipcKeys })
           .then(function (result) {
             var out = result || {};
             if (n.defaults) {
@@ -81,15 +64,15 @@
         return withCallback(p, callback);
       },
       set: function (values, callback) {
-        var p = callExt({ kind: "storage", extid: "ruzt-global", area: areaName, op: "set", values: values || {} }, null);
+        var p = callExt({ kind: "storage", area: areaName, op: "set", values: values || {} });
         return withCallback(p, callback);
       },
       remove: function (keys, callback) {
-        var p = callExt({ kind: "storage", extid: "ruzt-global", area: areaName, op: "remove", keys: keys }, null);
+        var p = callExt({ kind: "storage", area: areaName, op: "remove", keys: keys });
         return withCallback(p, callback);
       },
       clear: function (callback) {
-        var p = callExt({ kind: "storage", extid: "ruzt-global", area: areaName, op: "clear" }, null);
+        var p = callExt({ kind: "storage", area: areaName, op: "clear" });
         return withCallback(p, callback);
       }
     };
@@ -97,54 +80,18 @@
 
   function tabsQuery(queryInfo, callback) {
     if (typeof queryInfo === "function") { callback = queryInfo; queryInfo = {}; }
-    var p = callExt({ kind: "tabs.query", query: queryInfo || {} }, null);
+    var p = callExt({ kind: "tabs.query", query: queryInfo || {} });
     return withCallback(p, callback);
   }
 
-  if (!window.chrome) {
-    window.chrome = {
-      runtime: {
-        id: "ruzt-runtime",
-        lastError: null,
-        getURL: function (path) {
-          return "chrome-extension://ruzt-runtime/" + String(path || "").replace(/^\//, "");
-        },
-        onMessage: { addListener: function () {}, removeListener: function () {} },
-        onInstalled: { addListener: function () {} },
-        sendMessage: function (message, callback) {
-          var p = callExt({ kind: "runtime.sendMessage", message: message }, null);
-          return withCallback(p, callback);
-        }
-      },
-      storage: {
-        local: storageArea("local"),
-        session: storageArea("session"),
-        onChanged: { addListener: function () {}, removeListener: function () {} }
-      },
-      tabs: {
-        query: tabsQuery,
-        get: function (tabId, callback) {
-          var p = callExt({ kind: "tabs.query", query: {} }, null).then(function (all) {
-            var found = null;
-            (all || []).forEach(function (t) { if (t.id === tabId) found = t; });
-            return found;
-          });
-          return withCallback(p, callback);
-        },
-        create: function (props, callback) {
-          props = props || {};
-          var p = callExt({ kind: "tabs.create", url: props.url || "about:blank" }, null);
-          return withCallback(p, callback);
-        },
-        onUpdated: { addListener: function () {}, removeListener: function () {} },
-        onActivated: { addListener: function () {}, removeListener: function () {} },
-        onCreated: { addListener: function () {}, removeListener: function () {} },
-        onRemoved: { addListener: function () {}, removeListener: function () {} }
-      },
-      i18n: {
-        getMessage: function (name) { return name; },
-        getUILanguage: function () { return navigator.language || "en"; }
-      }
-    };
-  }
-})();
+  return {
+    runtime,
+    storage: {local: storageArea('local'), session: storageArea('session')},
+    tabs: {
+      query: tabsQuery,
+      get: (tabId, callback) => withCallback(tabsQuery({}).then(all => all.find(t => t.id === tabId)), callback),
+      create: (props, callback) => withCallback(callExt({kind:'tabs.create', url:props?.url || 'about:blank'}), callback)
+    },
+    i18n: {getUILanguage: () => navigator.language || 'en'}
+  };
+}

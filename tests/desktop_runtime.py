@@ -63,6 +63,12 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path == "/playback.mp4":
             self.send_video()
             return
+        if self.path == "/extensions":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b'<!doctype html><title>Extension test</title><script>fetch("/probe/page/" + (window.chrome?.storage ? "exposed" : "isolated"))</script>')
+            return
         if self.path == "/spa":
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -396,6 +402,18 @@ def assert_x11_navigation(browser, root, url, events):
     click(144, 27)
     assert_saved_address(root, spa + "/detail#section", title="History fixture")
     print("New Tab history and same-document Back/Forward verified")
+    navigate(url + "/extensions")
+    reports = set()
+    deadline = time.monotonic() + 15
+    while len(reports) < 3 and time.monotonic() < deadline:
+        try:
+            event = events.get(timeout=1)
+        except queue.Empty:
+            continue
+        if event.startswith(("page/", "addon/")):
+            reports.add(event)
+    assert reports == {"page/isolated", "addon/alpha/alpha", "addon/beta/beta"}, reports
+    print("Two content scripts have independent storage; page has no extension storage API")
 
 
 def main():
@@ -414,6 +432,20 @@ def main():
             start = url + "/youtube-probe" if os.name == "nt" else YOUTUBE_URL
             install_youtube_probe(root, start)
         env = profile_env(root, start)
+        if args.x11_navigation:
+            for name in ("alpha", "beta"):
+                directory = root / "extensions" / name
+                directory.mkdir(parents=True)
+                (directory / "manifest.json").write_text(json.dumps({
+                    "manifest_version": 3, "name": name, "version": "1.0",
+                    "content_scripts": [{"matches": [url + "/extensions"], "js": ["probe.js"]}],
+                }))
+                (directory / "probe.js").write_text('''(async () => {
+                    const id = chrome.runtime.id;
+                    await chrome.storage.local.set({owner: id});
+                    const {owner} = await chrome.storage.local.get("owner");
+                    fetch(`/probe/addon/${id}/${owner}`);
+                })();''')
         launch = exe
         if os.name == "nt":
             # An upgrade must discard the old global block of the fixture host.

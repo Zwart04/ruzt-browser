@@ -10,7 +10,7 @@
 //!   approach as the Search reference's extension shims): manifest
 //!   `content_scripts` are injected as engine user scripts when their
 //!   match patterns apply, and a `chrome.*` subset (`storage.local/session`,
-//!   `tabs.query/get/create`, `runtime.onMessage` no-op sink) is bridged
+//!   `tabs.query/get/create`) is bridged
 //!   from JS to Rust over IPC. Background pages/service workers are NOT
 //!   supported in this runtime — documented, never faked.
 //! - All: background/service-worker execution, `webRequest` blocking and
@@ -222,55 +222,52 @@ pub fn pattern_to_regex(pattern: &str) -> Option<String> {
 /// URL (the previous approach) meant extensions never ran after
 /// in-tab navigation; the guard makes them apply per navigation.
 #[cfg(not(target_os = "windows"))]
-pub fn injected_scripts(exts: &[ExtensionInfo]) -> Vec<String> {
+pub fn injected_scripts(ext: &ExtensionInfo, key: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for ext in exts {
-        for cs in &ext.content_scripts {
-            let regexes: Vec<String> = cs
-                .matches
-                .iter()
-                .filter_map(|m| pattern_to_regex(m))
-                .collect();
-            if regexes.is_empty() {
-                continue;
-            }
-            let Ok(root) = ext.path.canonicalize() else {
+    let Ok(root) = ext.path.canonicalize() else {
+        return out;
+    };
+    for cs in &ext.content_scripts {
+        let regexes: Vec<String> = cs
+            .matches
+            .iter()
+            .filter_map(|m| pattern_to_regex(m))
+            .collect();
+        if regexes.is_empty() {
+            continue;
+        }
+        let mut src = String::new();
+        for js_file in &cs.js {
+            let Ok(path) = root.join(js_file).canonicalize() else {
                 continue;
             };
-            let mut src = String::new();
-            for js_file in &cs.js {
-                let Ok(path) = root.join(js_file).canonicalize() else {
-                    continue;
-                };
-                if !path.starts_with(&root) || !path.is_file() {
-                    continue;
-                }
-                match std::fs::read_to_string(path) {
-                    Ok(s) => {
-                        src.push_str(&s);
-                        src.push('\n');
-                    }
-                    Err(e) => eprintln!(
-                        "[ruzt] extension {}: cannot read content script {js_file}: {e}",
-                        ext.dir_name
-                    ),
-                }
-            }
-            if src.trim().is_empty() {
+            if !path.starts_with(&root) || !path.is_file() {
                 continue;
             }
-            let guard = regexes.join("|").replace('\\', "\\\\").replace('\'', "\\'");
-            // Initialization scripts run at document-start, before
-            // <body> exists; defer to DOMContentLoaded like Chrome's
-            // default run_at=document_idle so scripts can touch the DOM.
-            let mut wrapped = format!(
-                "/* ruzt-ext: {} */\n(function(){{try{{if(new RegExp('{}').test(location.href)){{var __run=function(){{",
-                ext.dir_name, guard
-            );
-            wrapped.push_str(&src);
-            wrapped.push_str("};if(document.body){__run();}else{document.addEventListener('DOMContentLoaded',__run,{once:true});}}}catch(e){console.error('[ruzt-ext]',e);}})();");
-            out.push(wrapped);
+            match std::fs::read_to_string(path) {
+                Ok(s) => {
+                    src.push_str(&s);
+                    src.push('\n');
+                }
+                Err(e) => eprintln!(
+                    "[ruzt] extension {}: cannot read content script {js_file}: {e}",
+                    ext.dir_name
+                ),
+            }
         }
+        if src.trim().is_empty() {
+            continue;
+        }
+        let guard = crate::js_str(&regexes.join("|"));
+        let shim = include_str!("../assets/extension_shim.js");
+        // Keep the bridge lexical: page scripts must not inherit chrome.*.
+        let mut wrapped = format!(
+                "(function(){{if(!/^https?:$/.test(location.protocol)||!new RegExp({guard}).test(location.href))return;const chrome=({shim})({},{});const run=function(){{\n",
+                crate::js_str(key), crate::js_str(&ext.dir_name)
+            );
+        wrapped.push_str(&src);
+        wrapped.push_str("\n};if(document.body){run();}else{document.addEventListener('DOMContentLoaded',run,{once:true});}})();");
+        out.push(wrapped);
     }
     out
 }
@@ -551,22 +548,20 @@ pub fn install_crx_bytes(bytes: &[u8], id: &str) -> Result<(usize, String), Stri
 
 // ---------------------------------------------------------------- storage
 
-fn sanitize_id(id: &str) -> String {
-    let cleaned: String = id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if cleaned.is_empty() {
-        "default".to_string()
-    } else {
-        cleaned
+fn sanitize_id(id: &str) -> std::borrow::Cow<'_, str> {
+    if id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return id.into();
     }
+    // Keep regular extension IDs readable, encode unusual folder names without collisions.
+    use base64::Engine as _;
+    format!(
+        "~{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(id)
+    )
+    .into()
 }
 
 type Storage = serde_json::Map<String, serde_json::Value>;
@@ -598,12 +593,29 @@ fn save_storage(path: &std::path::Path, map: &Storage) -> Result<(), String> {
 pub fn storage_apply(ext_id: &str, area: &str, payload: &str) -> Result<String, String> {
     let req: serde_json::Value = serde_json::from_str(payload).map_err(|e| e.to_string())?;
     let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
-    let path = storage_dir().join(format!(
-        "{}-{}.json",
-        sanitize_id(ext_id),
-        sanitize_id(area)
-    ));
+    if !matches!(area, "local" | "session") {
+        return Err("Unknown storage area".into());
+    }
+    if area == "session" {
+        // The injected runtime dispatches on the desktop UI thread. Session
+        // values are shared across tabs, never serialized or restored.
+        thread_local! {
+            static SESSION: std::cell::RefCell<std::collections::HashMap<String, Storage>> = std::cell::RefCell::new(std::collections::HashMap::new());
+        }
+        return SESSION.with_borrow_mut(|areas| {
+            storage_op(areas.entry(ext_id.to_owned()).or_default(), &req, op)
+        });
+    }
+    let path = storage_dir().join(format!("{}-local.json", sanitize_id(ext_id)));
     let mut store = load_storage(&path)?;
+    let reply = storage_op(&mut store, &req, op)?;
+    if op != "get" {
+        save_storage(&path, &store)?;
+    }
+    Ok(reply)
+}
+
+fn storage_op(store: &mut Storage, req: &serde_json::Value, op: &str) -> Result<String, String> {
     let reply = match op {
         "get" => {
             let mut result = serde_json::Map::new();
@@ -622,7 +634,7 @@ pub fn storage_apply(ext_id: &str, area: &str, payload: &str) -> Result<String, 
                         result.insert(key.clone(), v.clone());
                     }
                 }
-                _ => result = store, // null/omitted: whole store
+                _ => return serde_json::to_string(store).map_err(|e| e.to_string()),
             }
             serde_json::Value::Object(result)
         }
@@ -631,7 +643,6 @@ pub fn storage_apply(ext_id: &str, area: &str, payload: &str) -> Result<String, 
                 for (k, v) in values {
                     store.insert(k.clone(), v.clone());
                 }
-                save_storage(&path, &store)?;
             }
             serde_json::Value::Null
         }
@@ -647,15 +658,13 @@ pub fn storage_apply(ext_id: &str, area: &str, payload: &str) -> Result<String, 
             for k in keys {
                 store.remove(&k);
             }
-            save_storage(&path, &store)?;
             serde_json::Value::Null
         }
         "clear" => {
             store.clear();
-            save_storage(&path, &store)?;
             serde_json::Value::Null
         }
-        _ => serde_json::Value::Null,
+        _ => return Err("Unknown storage operation".into()),
     };
     Ok(reply.to_string())
 }
@@ -877,6 +886,22 @@ mod tests {
         std::env::set_var("RUZT_EXTENSIONS_DIR", &base);
         std::env::set_var("RUZT_PQ_KEY_PATH", base.join("seed"));
         let apply = |payload| storage_apply("ext1", "local", payload);
+        storage_apply(
+            "ext1",
+            "session",
+            r#"{"op":"set","values":{"token":"temp"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            storage_apply("ext1", "session", r#"{"op":"get"}"#).unwrap(),
+            r#"{"token":"temp"}"#
+        );
+        assert_eq!(
+            storage_apply("ext2", "session", r#"{"op":"get"}"#).unwrap(),
+            "{}"
+        );
+        assert_eq!(apply(r#"{"op":"get"}"#).unwrap(), "{}");
+        assert!(!storage_dir().exists());
         apply(r#"{"op":"set","values":{"k":"v"}}"#).unwrap();
         assert_eq!(
             apply(r#"{"op":"get","keys":["k","missing"]}"#).unwrap(),

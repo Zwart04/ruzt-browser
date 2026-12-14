@@ -107,6 +107,7 @@ enum UserEvent {
     },
     ExtMessage {
         tab_id: u64,
+        extension: String,
         body: String,
     }, // extension-runtime IPC (macOS/Linux)
     ToggleSidebar,
@@ -374,6 +375,7 @@ struct App {
     panel: Option<Panel>,
     panel_view: Option<WebView>,
     panel_ready: bool,
+    panel_closed_at: Option<Instant>,
     ext_status: String,
     /// Newer release tag reported by the update check, if any.
     update_version: Option<String>,
@@ -1335,7 +1337,7 @@ impl App {
                     format!("{} domain rules loaded. WebView2 filters network requests.", rules.hosts.len())
                 } else {
                     let site = host.as_ref().and_then(|h| rules.cosmetic_by_host.get(h));
-                    format!("{} cosmetic rules available. Ads are hidden on the page, not blocked on the network.", rules.cosmetic_global.len().min(400) + site.map_or(0, |s| s.len().min(200)))
+                    format!("Cosmetic rules available: {}. Matching elements are hidden on the page. Network requests are not blocked.", rules.cosmetic_global.len().min(400) + site.map_or(0, |s| s.len().min(200)))
                 };
                 ("adblock", format!("{},{}", js_str(host.as_deref().unwrap_or("Internal page")), js_str(&mode)))
             }
@@ -1526,6 +1528,7 @@ impl App {
     fn toggle_panel(&mut self, panel: Option<Panel>) {
         let Some(window) = &self.window else { return };
         self.panel = if self.panel == panel { None } else { panel };
+        self.panel_closed_at = self.panel.is_none().then(Instant::now);
         if self.panel.is_some() && self.panel_view.is_none() {
             let bounds = self
                 .regions(window.content_size())
@@ -1670,6 +1673,21 @@ impl App {
             }
             None
         };
+        #[cfg(target_os = "windows")]
+        let bridges = std::collections::HashMap::<String, String>::new();
+        #[cfg(not(target_os = "windows"))]
+        let mut bridges = std::collections::HashMap::new();
+        #[cfg(not(target_os = "windows"))]
+        for ext in &self.extensions_list {
+            use base64::Engine as _;
+            let mut bytes = [0; 24];
+            getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
+            let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+            for script in extensions::injected_scripts(ext, &key) {
+                builder = builder.with_initialization_script(script);
+                bridges.insert(key.clone(), ext.dir_name.clone());
+            }
+        }
         let ipc_proxy = proxy.clone();
         builder = builder.with_ipc_handler(move |req: wry::http::Request<String>| {
             let body = req.body();
@@ -1684,30 +1702,16 @@ impl App {
                 if let Some(event) = event {
                     let _ = ipc_proxy.send_event(event);
                 }
-            } else if let Some(rest) = body.strip_prefix("ext:") {
-                let _ = ipc_proxy.send_event(UserEvent::ExtMessage {
-                    tab_id,
-                    body: rest.to_string(),
-                });
+            } else if let Some((key, rest)) = body.split_once(':') {
+                if let Some(extension) = bridges.get(key) {
+                    let _ = ipc_proxy.send_event(UserEvent::ExtMessage {
+                        tab_id,
+                        extension: extension.clone(),
+                        body: rest.to_string(),
+                    });
+                }
             }
         });
-        // Ruzt Extension Runtime (injected): macOS/Linux only. Windows uses
-        // native WebView2 extensions instead (apply_extension_config), so
-        // injecting a chrome.* shim there would shadow the real APIs.
-        #[cfg(not(target_os = "windows"))]
-        {
-            builder = builder.with_initialization_script(format!("window.__ruzt_tabid={tab_id};"));
-            builder = builder.with_initialization_script(
-                include_str!("../assets/extension_shim.js").to_string(),
-            );
-            // Content scripts for ALL extensions, each guarded by a
-            // location.href match-pattern regex so they apply on
-            // in-tab navigations too (not just tabs created for a
-            // matching URL).
-            for wrapped in extensions::injected_scripts(&self.extensions_list) {
-                builder = builder.with_initialization_script(wrapped);
-            }
-        }
         let page = self.regions(window.content_size()).2;
         #[cfg(target_os = "windows")]
         let builder = extensions::apply_extension_config(builder);
@@ -2216,9 +2220,9 @@ impl App {
     }
 
     /// Extension-runtime IPC reply path (macOS/Linux injected shim).
-    /// `body` is the JSON after the `ext:` prefix:
-    /// {reqid, kind, extid?, area?, op?, keys?, values?, query?, url?}
-    fn handle_ext_message(&mut self, tab_id: u64, body: &str) {
+    /// The IPC handler resolves the extension ID before forwarding the body:
+    /// {reqid, kind, area?, op?, keys?, values?, query?, url?}
+    fn handle_ext_message(&mut self, tab_id: u64, extension: &str, body: &str) {
         let req: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
         let reqid = req
             .get("reqid")
@@ -2232,23 +2236,8 @@ impl App {
             .to_string();
         let reply: String = match kind.as_str() {
             "storage" => {
-                eprintln!("[ruzt] ext storage op tab={tab_id}");
-                let extid = req
-                    .get("extid")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("ruzt-global");
                 let area = req.get("area").and_then(|v| v.as_str()).unwrap_or("local");
-                let mut payload = serde_json::Map::new();
-                for k in ["op", "keys", "values"] {
-                    if let Some(v) = req.get(k) {
-                        payload.insert(k.to_string(), v.clone());
-                    }
-                }
-                match extensions::storage_apply(
-                    extid,
-                    area,
-                    &serde_json::Value::Object(payload).to_string(),
-                ) {
+                match extensions::storage_apply(extension, area, body) {
                     Ok(reply) => reply,
                     Err(error) => {
                         eprintln!("[ruzt] extension storage unavailable: {error}");
@@ -2259,7 +2248,7 @@ impl App {
                             .and_then(|t| t.view.as_ref())
                         {
                             let _ = view.evaluate_script(&format!(
-                                "window.__ruzt_ext_reply({}, null, 'Storage unavailable')",
+                                "window.__ruzt_ext_reply?.({}, null, 'Storage unavailable')",
                                 js_str(&reqid)
                             ));
                         }
@@ -2268,15 +2257,16 @@ impl App {
                 }
             }
             "tabs.query" => {
-                let only_active = req
+                let active = req
                     .get("query")
                     .and_then(|q| q.get("active"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+                    .and_then(|v| v.as_bool());
                 let list: Vec<serde_json::Value> = self
                     .tabs
                     .iter()
-                    .filter(|t| !only_active || Some(t.record.id) == self.active_tab)
+                    .filter(|t| {
+                        active.is_none_or(|want| want == (Some(t.record.id) == self.active_tab))
+                    })
                     .map(|t| {
                         serde_json::json!({
                             "id": t.record.id.0,
@@ -2317,7 +2307,7 @@ impl App {
         if let Some(t) = self.tabs.iter().find(|t| t.record.id.0 == tab_id) {
             if let Some(v) = &t.view {
                 let _ = v.evaluate_script(&format!(
-                    "window.__ruzt_ext_reply({}, {})",
+                    "window.__ruzt_ext_reply?.({}, {})",
                     js_str(&reqid),
                     js_str(&reply)
                 ));
@@ -2651,8 +2641,12 @@ impl App {
                     }
                 }
             }
-            UserEvent::ExtMessage { tab_id, body } => {
-                app.handle_ext_message(tab_id, &body);
+            UserEvent::ExtMessage {
+                tab_id,
+                extension,
+                body,
+            } => {
+                app.handle_ext_message(tab_id, &extension, &body);
             }
             UserEvent::UpdateAvailable(tag) => {
                 app.update_version = Some(tag);
@@ -3122,6 +3116,17 @@ impl App {
     }
 
     fn tick(&mut self) {
+        // Keep the drawer warm across quick switches, not for the entire session.
+        if self.panel.is_none()
+            && self
+                .panel_closed_at
+                .is_some_and(|t| t.elapsed().as_secs() >= 30)
+        {
+            self.panel_view = None;
+            self.panel_ready = false;
+            self.chrome_scripts.get_mut().2.clear();
+            self.panel_closed_at = None;
+        }
         #[cfg(target_os = "linux")]
         if self
             .last_theme_check

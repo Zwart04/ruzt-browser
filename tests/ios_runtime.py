@@ -41,7 +41,10 @@ def main():
         info = plistlib.loads((source / "Info.plist").read_bytes())
         info.update({
             "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
+            "DTPlatformName": "iphonesimulator",
             "MinimumOSVersion": "17.0",
+            "UIDeviceFamily": [1, 2],
+            "UILaunchScreen": {},
             # Permit only local networking for the plain HTTP test fixture.
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         })
@@ -60,8 +63,8 @@ def main():
         udid = simctl("create", "Ruzt smoke", device["identifier"], runtime["identifier"], timeout=30)
         bundle = info["CFBundleIdentifier"]
         try:
-            print(simctl("bootstatus", udid, "-b", timeout=240))
-            simctl("install", udid, str(app), timeout=120)
+            subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], check=True, timeout=240)
+            subprocess.run(["xcrun", "simctl", "install", udid, str(app)], check=True, timeout=120)
             pages = [(url + "/first", lambda events: assert_paint(events, "first")), (url + "/media", assert_media)]
             if args.youtube:
                 pages.append((YOUTUBE_URL, assert_youtube_report))

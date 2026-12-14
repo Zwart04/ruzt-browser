@@ -1,136 +1,123 @@
-//! Torrent support via librqbit, on its own thread with its own Tokio
-//! runtime so magnet metadata fetching never blocks the UI thread.
-//!
-//! The UI talks to this module with plain strings/ids through the winit
-//! `EventLoopProxy` (see `UserEvent::TorrentProgress` in main.rs):
-//! - App assigns each torrent a UI id and sends `TorrentCmd::AddMagnet`.
-//! - This thread echoes progress back as fully formatted label/status
-//!   strings, so the UI stays a dumb renderer.
-//!
-//! Honest scope: magnet links and .torrent URLs via librqbit. No fake
-//! progress — percentages come from `TorrentStats` of the real engine.
-
+//! Lazy librqbit session. Each magnet resolves independently of other transfers.
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 
-use librqbit::{AddTorrent, Session};
+use librqbit::{AddTorrent, Magnet, Session};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::{EventLoopProxy, UserEvent};
 
-pub enum TorrentCmd {
-    AddMagnet { id: u64, magnet: String },
+pub struct TorrentCmd {
+    pub id: u64,
+    pub magnet: String,
 }
 
-fn magnet_label(magnet: &str) -> String {
-    // Short, recognizable label until metadata provides a real name.
-    let hex: String = magnet
-        .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .take(8)
-        .collect();
-    if hex.is_empty() {
-        "Torrent".to_string()
-    } else {
-        format!("Torrent · {hex}…")
+pub fn magnet_label(link: &str) -> Result<String, &'static str> {
+    let invalid = "Paste a magnet link with a valid BitTorrent v1 hash.";
+    if link.len() > 8192 || !link.starts_with("magnet:?") {
+        return Err(invalid);
     }
+    // librqbit expands file ranges into a Vec before checking the file count.
+    let url = url::Url::parse(link).map_err(|_| invalid)?;
+    if url.query_pairs().any(|(key, _)| key == "so") {
+        return Err("Selective file ranges are not supported. Use a full torrent link.");
+    }
+    let parsed = Magnet::parse(link).map_err(|_| invalid)?;
+    let id = parsed.as_id20().ok_or(invalid)?;
+    Ok(parsed.name.unwrap_or_else(|| id.to_string()))
 }
 
-/// Start the torrent thread. Returns a sender for AddMagnet commands.
-/// The thread owns the librqbit Session for its whole lifetime.
-pub fn start(download_dir: PathBuf, proxy: EventLoopProxy<UserEvent>) -> Sender<TorrentCmd> {
-    let (tx, rx) = channel::<TorrentCmd>();
-    std::thread::Builder::new()
-        .name("ruzt-torrent".to_string())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = proxy.send_event(UserEvent::TorrentError {
-                        id: 0,
-                        msg: format!("torrent runtime: {e}"),
-                    });
-                    return;
-                }
-            };
-            runtime.block_on(run_loop(download_dir, rx, proxy));
-        })
-        .expect("spawn torrent thread");
-    tx
-}
-
-async fn run_loop(
+pub fn start(
     download_dir: PathBuf,
-    rx: Receiver<TorrentCmd>,
     proxy: EventLoopProxy<UserEvent>,
-) {
-    let session = match Session::new(download_dir).await {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = proxy.send_event(UserEvent::TorrentError {
-                id: 0,
-                msg: format!("torrent session: {e}"),
+) -> std::io::Result<UnboundedSender<TorrentCmd>> {
+    let (tx, mut rx) = unbounded_channel::<TorrentCmd>();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    std::thread::Builder::new()
+        .name("ruzt-torrent".into())
+        .spawn(move || {
+            runtime.block_on(async move {
+                let mut session = None;
+                while let Some(cmd) = rx.recv().await {
+                    if session.is_none() {
+                        match Session::new(download_dir.clone()).await {
+                            Ok(ready) => session = Some(ready),
+                            Err(err) => {
+                                let _ = proxy.send_event(UserEvent::TorrentError {
+                                    id: cmd.id,
+                                    msg: err.to_string(),
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(ready) = &session {
+                        tokio::spawn(transfer(ready.clone(), cmd, proxy.clone()));
+                    }
+                }
             });
+        })?;
+    Ok(tx)
+}
+
+async fn transfer(session: Arc<Session>, cmd: TorrentCmd, proxy: EventLoopProxy<UserEvent>) {
+    let TorrentCmd { id, magnet } = cmd;
+    let handle = match session
+        .add_torrent(AddTorrent::from_url(magnet), None)
+        .await
+    {
+        Ok(librqbit::AddTorrentResponse::Added(_, handle)) => handle,
+        other => {
+            let msg = match other {
+                Ok(librqbit::AddTorrentResponse::AlreadyManaged(..)) => {
+                    "Already in Downloads".to_string()
+                }
+                Ok(_) => "Metadata unavailable".to_string(),
+                Err(err) => err.to_string(),
+            };
+            let _ = proxy.send_event(UserEvent::TorrentError { id, msg });
             return;
         }
     };
-    // (ui id, handle, label)
-    let mut handles: Vec<(u64, std::sync::Arc<librqbit::ManagedTorrent>, String)> = Vec::new();
+    let label = handle
+        .name()
+        .unwrap_or_else(|| handle.info_hash().to_string());
+    let mut last = String::new();
     loop {
-        match rx.try_recv() {
-            Ok(TorrentCmd::AddMagnet { id, magnet }) => {
-                let label = magnet_label(&magnet);
-                let _ = proxy.send_event(UserEvent::TorrentProgress {
+        let stats = handle.stats();
+        if let Some(msg) = stats.error {
+            let _ = proxy.send_event(UserEvent::TorrentError { id, msg });
+            break;
+        }
+        let status = if stats.finished {
+            "Completed".to_string()
+        } else {
+            format!(
+                "{:?} · {} · {} / {} bytes",
+                stats.state,
+                stats.progress_percent_human_readable(),
+                stats.progress_bytes_human_readable(),
+                stats.total_bytes
+            )
+        };
+        if last != status {
+            last.clone_from(&status);
+            if proxy
+                .send_event(UserEvent::TorrentProgress {
                     id,
                     label: label.clone(),
-                    status: "fetching metadata…".to_string(),
-                });
-                match session
-                    .add_torrent(AddTorrent::from_url(magnet), None)
-                    .await
-                {
-                    Ok(resp) => match resp.into_handle() {
-                        Some(handle) => handles.push((id, handle, label)),
-                        None => {
-                            let _ = proxy.send_event(UserEvent::TorrentError {
-                                id,
-                                msg: "metadata not ready yet (ListOnly)".to_string(),
-                            });
-                        }
-                    },
-                    Err(e) => {
-                        let _ = proxy.send_event(UserEvent::TorrentError {
-                            id,
-                            msg: format!("add_torrent: {e}"),
-                        });
-                    }
-                }
+                    status,
+                })
+                .is_err()
+            {
+                break;
             }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
-        for (id, handle, label) in &handles {
-            let st = handle.stats();
-            let status = if st.finished {
-                "completed".to_string()
-            } else if let Some(err) = &st.error {
-                format!("error: {err}")
-            } else {
-                format!(
-                    "{:?} · {} · {} / {}",
-                    st.state,
-                    st.progress_percent_human_readable(),
-                    st.progress_bytes_human_readable(),
-                    st.total_bytes
-                )
-            };
-            let _ = proxy.send_event(UserEvent::TorrentProgress {
-                id: *id,
-                label: label.clone(),
-                status,
-            });
+        if stats.finished {
+            break;
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
@@ -139,6 +126,18 @@ async fn run_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_magnets_before_opening_a_session() {
+        let link = "magnet:?xt=urn:btih:cab507494d02ebb1178b38f2e9d7be299c86b862";
+        assert_eq!(
+            magnet_label(&format!("{link}&dn=My%20file")).unwrap(),
+            "My file"
+        );
+        assert!(magnet_label("magnet:?xt=urn:btih:bad").is_err());
+        assert!(magnet_label(&format!("{link}&so=0-999999999")).is_err());
+        assert!(magnet_label("https://example.org").is_err());
+    }
 
     /// Live-network test (ignored by default): adds the librqbit docs
     /// example magnet and asserts the engine reaches a non-error state

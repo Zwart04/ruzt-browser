@@ -4381,6 +4381,7 @@ dependencies = [
  "tao",
  "tokio",
  "ureq",
+ "url",
  "webkit2gtk",
  "webview2-com",
  "windows",

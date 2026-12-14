@@ -9,7 +9,6 @@ from pathlib import Path
 import queue
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -63,6 +62,13 @@ class Fixture(BaseHTTPRequestHandler):
             return
         if self.path == "/playback.mp4":
             self.send_video()
+            return
+        if self.path == "/spa":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><title>History fixture</title>
+<button style="margin: 12px; width: 150px; height: 42px" onclick="history.pushState({}, '', '/spa/detail'); history.replaceState({}, '', '/spa/detail#section')">In-page route</button>''')
             return
         if self.path == "/redirect":
             self.send_response(302)
@@ -252,8 +258,20 @@ def install_youtube_probe(root, start):
     extension.mkdir(parents=True)
     matches = ["https://www.youtube.com/*"]
     script = YOUTUBE_PROBE.read_text(encoding="utf-8")
-    script += "\nif (location.protocol === 'https:' && location.hostname === 'www.youtube.com' && location.pathname === '/watch') {\n"
-    script += "    observeYoutube(state => document.title = 'Ruzt playback: ' + JSON.stringify(state));\n}\n"
+    script += """
+if (location.origin === 'https://www.youtube.com' && location.pathname === '/watch') {
+    observeYoutube(({title, ...state}) => {
+        const sample = 'Ruzt playback: ' + JSON.stringify(state);
+        document.title = sample;
+        // YouTube can replace its title before Ruzt saves the session.
+        if (state.passed || state.blocked) {
+            new MutationObserver(() => {
+                if (document.title !== sample) document.title = sample;
+            }).observe(document.head, {childList: true, subtree: true, characterData: true});
+        }
+    });
+}
+"""
     if os.name == "nt":
         matches.append("http://127.0.0.1/*")
         script += f"if (location.href === {json.dumps(start)}) location.replace({json.dumps(YOUTUBE_URL)});\n"
@@ -290,14 +308,15 @@ def assert_youtube_cdp(port):
     subprocess.run(["node", str(YOUTUBE_PROBE.with_name("youtube_cdp.mjs")), str(port)], check=True, timeout=40)
 
 
-def assert_saved_address(root, address, *, failed=False):
+def assert_saved_address(root, address, *, failed=False, title=None):
     for _ in range(65):
         paths = list(root.glob("**/session.json"))
         if len(paths) == 1:
             data = json.loads(paths[0].read_text(encoding="utf-8"))
             if len(data["tabs"]) == 1:
                 tab = data["tabs"][0]
-                if tab["url"] == address and tab["title"].endswith(" — connection error") == failed:
+                if (tab["url"] == address and tab["title"].endswith(" — connection error") == failed
+                        and (title is None or tab["title"] == title)):
                     return
         time.sleep(0.1)
     raise AssertionError(f"session did not save {address}")
@@ -331,16 +350,47 @@ def assert_x11_navigation(browser, root, url, events):
     assert_saved_address(root, url + "/first")
     print("Both attachments saved without replacing the page")
 
-    # Hold an unused port open without listening so the connection fails locally.
-    with socket.socket() as unavailable:
-        unavailable.bind(("127.0.0.1", 0))
-        address = f"http://127.0.0.1:{unavailable.getsockname()[1]}/unavailable"
+    # Bind without listening, then recover the same URL via Ctrl+R.
+    with ThreadingHTTPServer(("127.0.0.1", 0), Fixture, bind_and_activate=False) as recovery:
+        recovery.server_bind()
+        recovery.events = events
+        address = f"http://127.0.0.1:{recovery.server_port}/recovered"
         navigate(address)
         assert_saved_address(root, address, failed=True)
-    navigate(url + "/first")
-    assert_paint(events, "first")
-    assert_saved_address(root, url + "/first")
-    print("Connection failure and recovery verified")
+        recovery.server_activate()
+        thread = threading.Thread(target=recovery.serve_forever, daemon=True)
+        thread.start()
+        try:
+            xdo("key", "ctrl+r")
+            assert_paint(events, "recovered")
+            assert_saved_address(root, address)
+        finally:
+            recovery.shutdown()
+            thread.join()
+    print("Reload recovered the failed URL")
+
+    # New Tab must be a real history entry. SPA URL changes must not need a new title.
+    new_tab = "ruzt://newtab"
+    navigate("about:blank")
+    assert_saved_address(root, new_tab, title="New Tab")
+    spa = url + "/spa"
+    navigate(spa)
+    assert_saved_address(root, spa, title="History fixture")
+
+    def click(x, y):
+        xdo("mousemove", "--window", window, str(x), str(y), "click", "1")
+
+    click(278, 82)
+    assert_saved_address(root, spa + "/detail#section", title="History fixture")
+    click(116, 27)
+    assert_saved_address(root, spa, title="History fixture")
+    click(116, 27)
+    assert_saved_address(root, new_tab, title="New Tab")
+    click(144, 27)
+    assert_saved_address(root, spa, title="History fixture")
+    click(144, 27)
+    assert_saved_address(root, spa + "/detail#section", title="History fixture")
+    print("New Tab history and same-document Back/Forward verified")
 
 
 def main():

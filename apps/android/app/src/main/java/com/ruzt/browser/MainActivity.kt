@@ -4,6 +4,13 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.text.InputType
+import android.text.TextUtils
+import android.view.WindowInsets
+import android.webkit.RenderProcessGoneDetail
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -42,7 +49,7 @@ class MainActivity : Activity() {
         var url: String,
         var title: String,
         var webView: WebView? = null,
-        var lastUsedMs: Long = System.currentTimeMillis(),
+        var lastUsedMs: Long = SystemClock.elapsedRealtime(),
     )
 
     private val tabs = mutableListOf<Tab>()
@@ -50,6 +57,16 @@ class MainActivity : Activity() {
     private var nextId = 1
 
     private lateinit var tabStrip: LinearLayout
+    private lateinit var tabScroll: HorizontalScrollView
+    private val prefs by lazy { getSharedPreferences("browser", MODE_PRIVATE) }
+    private val providers = linkedMapOf(
+        "Google" to "https://www.google.com/search?q=",
+        "DuckDuckGo" to "https://duckduckgo.com/?q=",
+        "Bing" to "https://www.bing.com/search?q=",
+    )
+    private val provider get() = prefs.getString("provider", "Google") ?: "Google"
+    private val homeUrl get() = Uri.parse(providers[provider] ?: providers.getValue("Google"))
+        .buildUpon().clearQuery().path("/").build().toString()
     private lateinit var container: FrameLayout
     private lateinit var addressInput: EditText
     private lateinit var progress: ProgressBar
@@ -74,13 +91,15 @@ class MainActivity : Activity() {
                 "sleepAfter=${Native.sleepAfterOrDefault(ramMiB)}s nativeLoaded=${Native.available}"
         )
         buildUi()
-        openTab(HOME_URL)
+        openTab(homeUrl)
         handler.postDelayed(memoryPass, 30_000)
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(memoryPass)
+        container.removeAllViews()
         tabs.forEach { it.webView?.destroy() }
+        tabs.clear()
         super.onDestroy()
     }
 
@@ -102,22 +121,40 @@ class MainActivity : Activity() {
 
         // Tab strip
         tabStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val scroll = HorizontalScrollView(this).apply {
+        tabScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(tabStrip)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        root.addView(scroll)
+        root.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(tabScroll)
+            addView(navButton("+", "New tab") { openTab(homeUrl) })
+            addView(navButton("⋮", "Settings") {
+                val names = providers.keys.toTypedArray()
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Default search engine")
+                    .setSingleChoiceItems(names, names.indexOf(provider)) { dialog, index ->
+                        prefs.edit().putString("provider", names[index]).apply()
+                        dialog.dismiss()
+                    }.show()
+            })
+        })
 
         // Address row: back / forward / reload / input / go
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val back = navButton("‹") { activeTab()?.webView?.takeIf { it.canGoBack() }?.goBack() }
-        val fwd = navButton("›") { activeTab()?.webView?.takeIf { it.canGoForward() }?.goForward() }
-        val reload = navButton("↻") { activeTab()?.webView?.reload() }
+        val back = navButton("‹", "Back") { activeTab()?.webView?.takeIf { it.canGoBack() }?.goBack() }
+        val fwd = navButton("›", "Forward") { activeTab()?.webView?.takeIf { it.canGoForward() }?.goForward() }
+        val reload = navButton("↻", "Reload") {
+            activeTab()?.let { tab -> tab.webView?.reload() ?: attachWebView(tab, tab.url) }
+        }
         addressInput = EditText(this).apply {
             hint = "Search or enter address"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            textSize = 15f
             isSingleLine = true
             setSelectAllOnFocus(true)
             imeOptions = EditorInfo.IME_ACTION_GO
@@ -129,7 +166,7 @@ class MainActivity : Activity() {
                 } else false
             }
         }
-        val go = navButton("→") { navigateTo(addressInput.text.toString()) }
+        val go = navButton("→", "Go") { navigateTo(addressInput.text.toString()) }
         row.addView(back); row.addView(fwd); row.addView(reload); row.addView(addressInput); row.addView(go)
         root.addView(row)
 
@@ -146,26 +183,31 @@ class MainActivity : Activity() {
         }
         root.addView(container)
 
-        // Edge-to-edge (targetSdk 35): keep the tab strip below the status
-        // bar instead of drawing underneath the clock/icons.
-        val statusBarH = resources.getDimensionPixelSize(
-            resources.getIdentifier("status_bar_height", "dimen", "android")
-        ).coerceAtLeast(0)
-        val navBarH = resources.getDimensionPixelSize(
-            resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        ).coerceAtLeast(0)
-        root.setPadding(0, statusBarH, 0, navBarH)
+        // Android 15 enforces edge-to-edge. Earlier versions fit system bars by default.
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or
+                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                insets
+            }
+        }
 
         setContentView(root)
     }
 
-    private fun navButton(label: String, onClick: () -> Unit): TextView =
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private fun navButton(label: String, description: String, onClick: () -> Unit): TextView =
         TextView(this).apply {
             text = label
             textSize = 20f
             gravity = Gravity.CENTER
             setTextColor(Color.BLACK)
-            setPadding(28, 16, 28, 16)
+            contentDescription = description
+            minWidth = dp(48)
+            minHeight = dp(48)
+            isFocusable = true
             setOnClickListener { onClick() }
         }
 
@@ -175,34 +217,31 @@ class MainActivity : Activity() {
             val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(28, 14, 28, 14)
+                setPadding(dp(10), 0, 0, 0)
                 background = if (tab.id == activeId)
                     android.graphics.drawable.ColorDrawable(Color.rgb(220, 230, 255))
                 else null
             }
             val titleView = TextView(this).apply {
                 text = tab.title.ifBlank { tab.url }
-                maxLines = 1
-                setSingleLine(true)
+                isSingleLine = true
+                maxWidth = dp(140)
+                minHeight = dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+                ellipsize = TextUtils.TruncateAt.END
                 textSize = 13f
             }
             titleView.setOnClickListener { switchTo(tab.id) }
-            val close = TextView(this).apply {
-                text = " ×"
-                textSize = 16f
-            }
-            close.setOnClickListener { closeTab(tab.id) }
+            val close = navButton("×", "Close ${titleView.text}") { closeTab(tab.id) }
             chip.addView(titleView)
             chip.addView(close)
             tabStrip.addView(chip)
         }
-        val newTab = TextView(this).apply {
-            text = " +"
-            textSize = 18f
-            setPadding(28, 14, 28, 14)
+        tabScroll.post {
+            val chip = tabStrip.getChildAt(tabs.indexOfFirst { it.id == activeId }) ?: return@post
+            if (chip.left < tabScroll.scrollX) tabScroll.scrollTo(chip.left, 0)
+            else if (chip.right > tabScroll.scrollX + tabScroll.width) tabScroll.scrollTo(chip.right - tabScroll.width, 0)
         }
-        newTab.setOnClickListener { openTab(HOME_URL) }
-        tabStrip.addView(newTab)
     }
 
     // ------------------------------------------------------------- tabs
@@ -211,7 +250,10 @@ class MainActivity : Activity() {
 
     private fun openTab(url: String) {
         // Background current tab's view (keep it alive until memory pass).
+        addressInput.clearFocus()
+        addressInput.error = null
         activeTab()?.webView?.visibility = View.GONE
+        progress.visibility = View.GONE
         val tab = Tab(id = nextId++, url = url, title = url)
         tabs.add(tab)
         activeId = tab.id
@@ -222,13 +264,17 @@ class MainActivity : Activity() {
     private fun switchTo(id: Int) {
         val target = tabs.firstOrNull { it.id == id } ?: return
         if (id == activeId) return
+        addressInput.clearFocus()
+        addressInput.error = null
         activeTab()?.webView?.visibility = View.GONE
+        progress.visibility = View.GONE
         activeId = id
-        target.lastUsedMs = System.currentTimeMillis()
+        target.lastUsedMs = SystemClock.elapsedRealtime()
         if (target.webView == null) {
             attachWebView(target, target.url) // lazy recreation after reclaim
         } else {
             target.webView?.visibility = View.VISIBLE
+            target.webView?.requestFocus()
             addressInput.setText(target.url)
         }
         refreshTabStrip()
@@ -241,12 +287,13 @@ class MainActivity : Activity() {
         removed.webView?.let { container.removeView(it); it.destroy() }
         if (tabs.isEmpty()) {
             activeId = -1
-            openTab(HOME_URL)
+            openTab(homeUrl)
             return
         }
         if (activeId == id) {
             activeId = -1
-            switchTo(tabs.last().id)
+            switchTo(tabs[minOf(idx, tabs.lastIndex)].id)
+            return
         }
         refreshTabStrip()
     }
@@ -266,29 +313,46 @@ class MainActivity : Activity() {
             }
             webViewClient = object : WebViewClient() {
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    if (tab.webView !== view) return
                     tab.url = url
-                    if (tab.id == activeId) addressInput.setText(url)
+                    if (tab.id == activeId && !addressInput.hasFocus()) addressInput.setText(url)
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    if (tab.webView === view) {
+                        container.removeView(view)
+                        tab.webView = null
+                        view.destroy()
+                        if (activeId == tab.id) {
+                            progress.visibility = View.GONE
+                            addressInput.error = "Page stopped. Tap Reload to try again."
+                        }
+                    }
+                    return true
                 }
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
-                    if (tab.id != activeId) return
+                    if (tab.id != activeId || tab.webView !== view) return
                     val bar = this@MainActivity.progress
                     bar.progress = newProgress
                     bar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
                 }
 
                 override fun onReceivedTitle(view: WebView, title: String?) {
+                    if (tab.webView !== view || title == tab.title) return
                     tab.title = title ?: tab.url
-                    if (tab.id == activeId) refreshTabStrip()
+                    refreshTabStrip()
                 }
             }
-            loadUrl(url)
         }
         tab.webView = wv
-        tab.lastUsedMs = System.currentTimeMillis()
+        tab.lastUsedMs = SystemClock.elapsedRealtime()
         container.addView(wv)
         addressInput.setText(url)
+        addressInput.error = null
+        wv.requestFocus()
+        wv.loadUrl(url)
     }
 
     /** Destroy LRU background WebViews beyond the Rust budget. Metadata survives. */
@@ -302,28 +366,38 @@ class MainActivity : Activity() {
                 it.destroy()
             }
             tab.webView = null
-            Log.i(TAG, "reclaimed tab ${tab.id} (budget=$maxBackgroundRenderers, url=${tab.url})")
+            Log.i(TAG, "reclaimed tab ${tab.id} (budget=$maxBackgroundRenderers)")
         }
     }
 
     // ------------------------------------------------------------- nav
 
     private fun navigateTo(input: String) {
-        val url = normalize(input)
+        val url = normalize(input) ?: run {
+            addressInput.error = "Enter a valid HTTP or HTTPS address."
+            return
+        }
+        addressInput.error = null
         val tab = activeTab() ?: run { openTab(url); return }
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(addressInput.windowToken, 0)
-        tab.lastUsedMs = System.currentTimeMillis()
+        tab.lastUsedMs = SystemClock.elapsedRealtime()
+        addressInput.clearFocus()
         if (tab.webView == null) attachWebView(tab, url) else tab.webView?.loadUrl(url)
         tab.webView?.requestFocus()
     }
 
-    private fun normalize(input: String): String {
+    private fun normalize(input: String): String? {
         val t = input.trim()
-        if (t.isEmpty()) return HOME_URL
-        if (t.contains("://")) return t
-        val looksLikeHost = !t.contains(' ') && t.contains('.')
-        return if (looksLikeHost) "https://$t"
-        else "https://duckduckgo.com/?q=${URLEncoder.encode(t, "UTF-8")}"
+        if (t.isEmpty()) return homeUrl
+        val address = when {
+            t.contains("://") -> t
+            t.none { it.isWhitespace() } && t.contains('.') -> "https://$t"
+            else -> return (providers[provider] ?: providers.getValue("Google")) + URLEncoder.encode(t, "UTF-8")
+        }
+        val uri = Uri.parse(address).normalizeScheme()
+        if (uri.scheme != "https" && uri.scheme != "http") return null
+        val host = uri.host ?: return null
+        return uri.toString().takeIf { host.isNotEmpty() && host.none(Char::isWhitespace) }
     }
 
     private fun totalRamMiB(): Long {
@@ -334,6 +408,5 @@ class MainActivity : Activity() {
 
     companion object {
         private const val TAG = "Ruzt"
-        private const val HOME_URL = "https://duckduckgo.com/"
     }
 }

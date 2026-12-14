@@ -6,12 +6,15 @@ const paths = {
   close: 'M6 6l12 12M18 6 6 18', minus: 'M5 12h14', plus: 'M12 5v14M5 12h14',
   max: 'M5 5h14v14H5z', restore: 'M8 5h11v11M5 8h11v11H5z',
   full: 'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5',
-  exit: 'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5',
-  sidebar: 'M3 5h18v14H3zM9 5v14', layout: 'M3 5h18v14H3zM3 10h18',
+  menu: 'M4 6h16M4 12h16M4 18h16', settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0m6 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  sidebar: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16', layout: 'M3 5h18v14H3zM3 10h18',
+  shield: 'M12 2.5 20 6v5c0 5-3 8.5-8 10.5C7 19.5 4 16 4 11V6zM8.7 11.7l2.2 2.2 4.6-4.6',
+  home: 'M3 11l9-8 9 8m-16-2v11h5v-6h4v6h5V9',
+  folder: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   back: 'm14 6-6 6 6 6', forward: 'm10 6 6 6-6 6', reload: 'M20 4v5h-5m5 0a8 8 0 1 0 .7 5',
   split: 'M3 5h18v14H3zM12 5v14',
   extension: 'M10 4a2 2 0 1 1 4 0h6v6a2 2 0 1 0 0 4v6h-6a2 2 0 1 1-4 0H4v-6a2 2 0 1 0 0-4V4h6z',
-  download: 'M12 4v11m-5-5 5 5 5-5M4 20h16', update: 'M12 19V5m-5 5 5-5 5 5',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3', update: 'M12 19V5m-5 5 5-5 5 5',
   pin: 'M6 4h12v16l-6-4-6 4z',
   task: 'M3 12h4l3-7 4 14 3-7h4',
   mute: 'M11 5 6 9H3v6h3l5 4zM16 9l5 6m0-6-5 6',
@@ -78,9 +81,15 @@ function tabButton(tab, icons, tile = false) {
   pick.append(label);
   const row = document.createElement('div');
   row.className = tab.on ? 'tab on' : 'tab';
-  const mute = button(tab.muted ? 'Unmute tab' : 'Mute tab', 'mute:' + tab.id, tab.muted ? 'mute' : 'sound');
-  pressed(mute, tab.muted);
-  row.append(pick, mute, button('Close tab', 'close:' + tab.id, 'close'));
+  const actions = document.createElement('div');
+  actions.className = 'tab-actions';
+  if (tab.audioControl) {
+    const mute = button(tab.muted ? 'Unmute tab' : 'Mute tab', 'mute:' + tab.id, tab.muted ? 'mute' : 'sound');
+    pressed(mute, tab.muted);
+    actions.append(mute);
+  }
+  actions.append(button('Close tab', 'close:' + tab.id, 'close'));
+  row.append(pick, actions);
   return row;
 }
 function renderList(el, list, key, item) {
@@ -92,6 +101,14 @@ function renderList(el, list, key, item) {
   for (const value of list) fragment.append(item(value));
   el.replaceChildren(fragment);
   if (focus) [...el.querySelectorAll('button')].find(b => b.dataset.action === focus)?.focus({preventScroll:true});
+}
+
+function revealActive(el, tabs) {
+  const id = String(tabs.find(t => t.on)?.id ?? '');
+  if (el.dataset.active !== id) {
+    el.dataset.active = id;
+    el.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
 }
 
 function resizeHandle(id, vertical, measure, send, done) {
@@ -130,10 +147,11 @@ function resizeHandle(id, vertical, measure, send, done) {
 }
 
 const addr = $('addr');
-let address = '', dirty = false, suggestions = [], selected = 0, request = 0;
+let address = '', dirty = false, suggestions = [], selected = -1, request = 0;
 function setAddressForce(url) {
   address = addr.value = url;
   dirty = false;
+  addr.removeAttribute('aria-invalid');
   hideSuggestions();
 }
 function focusAddress() { addr.focus(); addr.select(); }
@@ -147,19 +165,44 @@ function hideSuggestions() {
   }
 }
 function submitAddress(value) {
-  address = addr.value = value;
+  addr.value = address;
   dirty = false;
+  addr.removeAttribute('aria-invalid');
   hideSuggestions();
   post('nav:' + value);
+}
+function alignSuggestions() {
+  const box = $('suggest');
+  if (box.hidden) return;
+  const bounds = $('location').getBoundingClientRect();
+  box.style.marginLeft = bounds.left + 'px';
+  box.style.width = bounds.width + 'px';
+}
+function showInvalidAddress(input) {
+  addr.value = input;
+  addr.focus();
+  dirty = true;
+  addr.setAttribute('aria-invalid', 'true');
+  const box = $('suggest');
+  box.inert = false;
+  const note = document.createElement('p');
+  note.setAttribute('role', 'alert');
+  note.textContent = 'Enter a valid web or file address.';
+  box.replaceChildren(note);
+  box.hidden = false;
+  box.dataset.rows = '1';
+  alignSuggestions();
+  post('suggest:1');
 }
 function renderSuggest(token, list) {
   if (token !== request || !dirty || document.activeElement !== addr) return;
   suggestions = list;
-  selected = 0;
+  selected = -1;
   paintSuggestions();
 }
 function paintSuggestions() {
   const box = $('suggest');
+  box.inert = false;
   box.replaceChildren(...suggestions.map(([label, value, kind], i) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -174,6 +217,7 @@ function paintSuggestions() {
     return b;
   }));
   box.hidden = suggestions.length === 0;
+  alignSuggestions();
   if (box.dataset.rows !== String(suggestions.length)) {
     box.dataset.rows = suggestions.length;
     post('suggest:' + suggestions.length);
@@ -183,26 +227,32 @@ function paintSuggestions() {
     row.scrollIntoView({block:'nearest'});
   }
 }
-function updateToolbar(theme, controls, strip, height, icons, downloads, extensions, engine, url, full, max, tabs, update) {
+let panelButton, seenDownloads = 0;
+function focusPanelButton() { panelButton?.focus(); }
+function updateToolbar(theme, controls, strip, height, icons, url, full, max, back, forward, panel, tabs, update, downloads, extensions) {
   document.documentElement.classList.toggle('dark', theme === 'dark');
   $('bar').classList.toggle('left', controls !== 'windows');
   const windowGroup = $('window');
-  const close = windowGroup.querySelector('.close'), min = windowGroup.querySelector('.min');
-  const captions = controls === 'windows' ? [$('full'), min, $('max'), close] : [close, min, $('full'), $('max')];
+  const close = windowGroup.querySelector('.close'), min = windowGroup.querySelector('.min'), maximize = $('max');
+  const captions = controls === 'windows' ? [min, maximize, close] : [close, min, maximize];
   if (captions.some((b, i) => windowGroup.children[i] !== b)) windowGroup.append(...captions);
-  for (const [id, state, on, off, onIcon, offIcon] of [
-    ['full', full, 'Exit full screen', 'Enter full screen', 'exit', 'full'],
-    ['max', max, 'Restore window', 'Maximize window', 'restore', 'max']
-  ]) {
-    const b = $(id);
-    const name = state ? on : off;
-    if (b.getAttribute('aria-label') !== name) {
-      b.setAttribute('aria-label', name);
-      b.title = name + (id === 'full' ? ' (F11)' : '');
-      b.innerHTML = icon(state ? onIcon : offIcon);
-    }
+  const name = max ? 'Restore window' : 'Maximize window';
+  if (maximize.getAttribute('aria-label') !== name) {
+    maximize.setAttribute('aria-label', name);
+    maximize.title = name;
+    maximize.innerHTML = icon(max ? 'restore' : 'max');
   }
-  $('max').disabled = full;
+  maximize.disabled = full;
+  $('back').disabled = !back;
+  $('forward').disabled = !forward;
+  if (panel) panelButton = $(panel + '-button') || $('menu-button');
+  for (const b of $('bar').querySelectorAll('[aria-expanded]')) {
+    b.setAttribute('aria-expanded', String(!!panel && b === panelButton));
+  }
+  if (panel === 'downloads') seenDownloads = downloads;
+  $('downloads-button').classList.toggle('unseen', downloads > seenDownloads);
+  $('downloads-button').title = `Downloads (${downloads})`;
+  $('extensions-button').title = `Extensions (${extensions})`;
   $('tabbar').hidden = !strip;
   $('tabbar').style.height = height + 'px';
   const updatePill = $('update');
@@ -213,32 +263,31 @@ function updateToolbar(theme, controls, strip, height, icons, downloads, extensi
     updatePill.setAttribute('aria-label', label);
     updatePill.querySelector('span').textContent = label;
   }
-  pressed($('layout'), strip);
-  if (strip) renderList($('tabstrip'), tabs, icons, t => tabButton(t, icons));
-  for (const [id, count] of [['downloads', downloads], ['extensions', extensions]]) {
-    const badge = $(id).querySelector('.badge');
-    badge.textContent = count;
-    badge.hidden = !count;
+  if (strip) {
+    renderList($('tabstrip'), tabs, icons, t => tabButton(t, icons));
+    revealActive($('tabstrip'), tabs);
   }
-  const name = {duckduckgo:'DuckDuckGo', google:'Google', bing:'Bing'}[engine] || 'DuckDuckGo';
-  $('engine').textContent = name[0];
-  $('engine').title = 'Search engine: ' + name;
   address = url;
-  if (!dirty) addr.value = url;
+  if (!dirty && addr.value !== url) addr.value = url;
+  alignSuggestions();
 }
 if (addr) {
+  addEventListener('resize', alignSuggestions);
   $('location').addEventListener('submit', e => {
     e.preventDefault();
     if (!e.isComposing) submitAddress(suggestions[selected]?.[1] ?? addr.value);
   });
   addr.addEventListener('input', () => {
     dirty = true;
-    suggestions = [];
+    addr.removeAttribute('aria-invalid');
     const q = addr.value.trim();
-    if (q && q.length <= 512 && !q.includes('://')) post('suggestq:' + (++request) + ':' + q);
-    else hideSuggestions();
+    if (q && q.length <= 512 && !q.includes('://')) {
+      suggestions = [];
+      $('suggest').inert = true;
+      post('suggestq:' + (++request) + ':' + q);
+    } else hideSuggestions();
   });
-  addr.addEventListener('blur', hideSuggestions);
+  addr.addEventListener('blur', () => { if (!addr.hasAttribute('aria-invalid')) hideSuggestions(); });
   addr.addEventListener('keydown', e => {
     if (e.isComposing) return;
     if (e.key === 'Escape') {
@@ -247,7 +296,9 @@ if (addr) {
       else setAddressForce(address);
     } else if (suggestions.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
-      selected = (selected + suggestions.length + (e.key === 'ArrowDown' ? 1 : -1)) % suggestions.length;
+      const down = e.key === 'ArrowDown';
+      selected = selected < 0 ? (down ? 0 : suggestions.length - 1) :
+        (selected + suggestions.length + (down ? 1 : -1)) % suggestions.length;
       paintSuggestions();
     }
   });
@@ -272,16 +323,10 @@ function entry(title, text, action) {
   row.append(heading, p);
   return row;
 }
-function updateSidebar(theme, iconsOnly, icons, spaces, tabs, panel, data, extStatus) {
+function updateSidebar(theme, iconsOnly, icons, spaces, tabs) {
   const root = document.documentElement;
   root.classList.toggle('dark', theme === 'dark');
   root.classList.toggle('icons', iconsOnly);
-  $('browsing').hidden = !!panel;
-  $('panel').hidden = !panel;
-  for (const [id, text] of [['downloads', 'Downloads'], ['extensions', 'Extensions'], ['tasks', 'Task manager']]) {
-    $(id).hidden = panel !== id;
-    if (panel === id) $('paneltitle').textContent = text;
-  }
   renderList($('rail'), spaces, null, space => {
     const b = button('', 'space:' + space.id);
     b.title = space.name;
@@ -290,14 +335,51 @@ function updateSidebar(theme, iconsOnly, icons, spaces, tabs, panel, data, extSt
     b.style.setProperty('--space', space.color);
     return b;
   });
-  if (!panel) {
-    const pins = tabs.filter(t => t.pinned);
-    $('pins').hidden = !pins.length;
-    renderList($('pins'), pins, icons, t => tabButton(t, icons, true));
-    renderList($('tabs'), tabs.filter(t => !t.pinned), icons, t => tabButton(t, icons));
+  const current = spaces.find(space => space.on);
+  $('space-name').textContent = current?.name ?? 'Tabs';
+  $('space-name').style.setProperty('--space', current?.color ?? 'currentColor');
+  const pins = tabs.filter(t => t.pinned);
+  $('pins').hidden = !pins.length;
+  renderList($('pins'), pins, icons, t => tabButton(t, icons, true));
+  renderList($('tabs'), tabs.filter(t => !t.pinned), icons, t => tabButton(t, icons));
+  revealActive($('browsing'), tabs);
+}
+
+let activePanel = '';
+function updatePanel(theme, panel, data, extStatus, full) {
+  document.documentElement.classList.toggle('dark', theme === 'dark');
+  if (panel !== activePanel) {
+    if (activePanel) $(activePanel).hidden = true;
+    activePanel = panel;
+    $('panel').hidden = !panel;
+    if (!panel) return;
+    const titles = {menu:'Browser menu', settings:'Settings', downloads:'Downloads', extensions:'Extensions', tasks:'Task manager', adblock:'Ad blocker'};
+    $('paneltitle').textContent = titles[panel];
+    $(panel).hidden = false;
+    $('panel').scrollTop = 0;
+    const targets = {menu:'menu-settings', settings:'search-provider', downloads:'magnet'};
+    $(targets[panel] || 'panel-close').focus({preventScroll:true});
+  }
+  if (!panel) return;
+  if (panel === 'adblock') {
+    $('filter-host').textContent = data[0];
+    $('filter-mode').textContent = data[1];
+  } else if (panel === 'menu') {
+    $('menu-full').querySelector('span').textContent = full ? 'Exit full screen' : 'Enter full screen';
+  } else if (panel === 'settings') {
+    const select = $('search-provider');
+    select.value = data[0];
+    if (!select.value) select.value = 'google';
+    $('search-error').hidden = true;
   } else if (panel === 'downloads') {
-    renderList($('downloadlist'), data.length ? data : [{label:'No downloads yet', status:''}], null, d =>
-      entry((d.kind === 'torrent' ? 'Torrent: ' : '') + d.label, d.status, d.detail ? 'dl:' + d.id : null));
+    $('magnet-error').textContent = extStatus;
+    $('magnet-error').hidden = !extStatus;
+    renderList($('downloadlist'), data.length ? data : [{label:'No downloads yet'}], null, d => {
+      const kind = d.kind === 'torrent' ? 'Torrent' : 'File';
+      const row = entry(d.label, d.status ? `${kind} · ${d.status}` : '', d.detail ? 'dl:' + d.id : null);
+      if (d.detail) row.title = 'Show in folder';
+      return row;
+    });
   } else if (panel === 'extensions') {
     $('extstatus').textContent = extStatus;
     renderList($('extensionlist'), data.length ? data : [{name:'No extensions installed'}], null, e =>
@@ -305,7 +387,7 @@ function updateSidebar(theme, iconsOnly, icons, spaces, tabs, panel, data, extSt
   } else {
     renderList($('tasklist'), data, null, t => {
       const row = entry(t.title || t.url, t.state + (t.live ? '' : ' (no renderer)') + (t.est ? ` · ${t.est} MiB` : ''));
-      if (t.state === 'Background' && t.live) {
+      if (t.discardable) {
         const b = button('Discard', 'discard:' + t.id);
         b.className = 'pill';
         row.append(b);
@@ -314,16 +396,24 @@ function updateSidebar(theme, iconsOnly, icons, spaces, tabs, panel, data, extSt
     });
   }
 }
+function searchSaveFailed(engine) {
+  $('search-provider').value = engine;
+  $('search-error').hidden = false;
+}
+
 if ($('sidebar')) {
+  resizeHandle('resizer', true, () => $('sidebar').offsetWidth, size => post('resize:' + size));
+  post('chrome_ready:sidebar');
+}
+if ($('panel')) {
+  $('search-provider').addEventListener('change', event => post('engine:' + event.target.value));
   for (const [form, field, prefix] of [['magnetform','magnet','magnet:'], ['extensionform','extid','extinstall:']]) {
     $(form).addEventListener('submit', e => {
       e.preventDefault();
       const input = $(field);
       const value = input.value.trim();
-      if (value) post(prefix + value);
-      if (field === 'magnet') input.value = '';
+      post(prefix + value);
     });
   }
-  resizeHandle('resizer', true, () => $('sidebar').offsetWidth, size => post('resize:' + size));
-  post('chrome_ready:sidebar');
+  post('chrome_ready:panel');
 }

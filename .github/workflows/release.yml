@@ -10,6 +10,9 @@ jobs:
   validate:
     name: Verify release tag
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Require a version tag as the workflow ref
         run: |
@@ -17,13 +20,21 @@ jobs:
             echo 'Run this workflow on an existing vX.Y.Z tag.' >&2
             exit 1
           fi
+      - name: Require successful CI for the same commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          test "$sha" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&per_page=1" \
+            --jq '.workflow_runs[0].conclusion' | grep -Fx success
 
   linux:
     name: release (linux deb + tarball)
     needs: validate
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@stable
       - name: Install WebKitGTK dev libraries
         run: |
@@ -39,7 +50,7 @@ jobs:
           VER="${GITHUB_REF_NAME#v}"
           ./packaging/build-deb.sh "$VER" target/release/ruzt-browser "ruzt-browser_${VER}_amd64.deb"
           tar czf "ruzt-browser-${VER}-linux-x86_64.tar.gz" README.md LICENSE target/release/ruzt-browser
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-linux
           path: |
@@ -51,7 +62,7 @@ jobs:
     runs-on: windows-latest
     needs: validate
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -65,7 +76,7 @@ jobs:
           $ver = $env:GITHUB_REF_NAME.TrimStart('v')
           Copy-Item target/x86_64-pc-windows-msvc/release/ruzt-browser.exe ruzt-browser.exe
           Compress-Archive -Path ruzt-browser.exe, README.md, LICENSE -DestinationPath "ruzt-browser-$ver-windows-x86_64.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-windows
           path: ruzt-browser-*.zip
@@ -75,7 +86,7 @@ jobs:
     needs: validate
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
         run: cargo build --locked --release -p ruzt-desktop
@@ -114,7 +125,7 @@ jobs:
           cp icon.iconset/icon_256x256.png icon.iconset/icon_128x128@2x.png
           iconutil -c icns icon.iconset -o "$APP/Contents/Resources/icon.icns"
           hdiutil create -volname "Ruzt Browser" -srcfolder staging -ov -format UDZO "ruzt-browser-${VER}-macos.dmg"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-macos
           path: ruzt-browser-*.dmg
@@ -124,8 +135,8 @@ jobs:
     needs: validate
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: 17
@@ -136,7 +147,7 @@ jobs:
       - name: Install Android command-line tools (pinned)
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
-          curl -sL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools-extract
           cp -r /tmp/cmdtools-extract/cmdline-tools/* "$ANDROID_HOME/cmdline-tools/latest/"
           echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
@@ -146,7 +157,7 @@ jobs:
           targets: aarch64-linux-android,x86_64-linux-android
       - name: Install SDK packages + NDK
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          yes | sdkmanager --licenses >/dev/null || test "${PIPESTATUS[1]}" = 0
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
       - name: Build Rust core (.so, both ABIs)
         run: |
@@ -162,7 +173,7 @@ jobs:
         working-directory: apps/android
         run: |
           ./gradlew :app:assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-android
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
@@ -174,7 +185,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
           merge-multiple: true

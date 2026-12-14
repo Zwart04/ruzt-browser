@@ -64,7 +64,8 @@ def main():
         bundle = info["CFBundleIdentifier"]
         try:
             subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], check=True, timeout=240)
-            subprocess.run(["xcrun", "simctl", "install", udid, str(app)], check=True, timeout=120)
+            print("Installing on booted simulator")
+            simctl("install", udid, str(app), timeout=240)
             pages = [(url + "/first", lambda events: assert_paint(events, "first")), (url + "/media", assert_media)]
             if args.youtube:
                 pages.append((YOUTUBE_URL, assert_youtube_report))
@@ -76,12 +77,13 @@ def main():
                 print(f"Launching Ruzt at {address}")
                 # LaunchServices can still be slow after first boot. Keep
                 # the actual page and playback deadlines separate.
-                subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, bundle],
-                               env=env, check=True, timeout=120)
+                print(simctl("launch", "--terminate-running-process", udid, bundle, env=env, timeout=180))
                 check(events)
         finally:
-            subprocess.run(["xcrun", "simctl", "shutdown", udid], check=False, timeout=30)
-            simctl("delete", udid, timeout=30)
+            try:
+                subprocess.run(["xcrun", "simctl", "shutdown", udid], check=False, timeout=60)
+            finally:
+                simctl("delete", udid, timeout=60)
 
 
 if __name__ == "__main__":

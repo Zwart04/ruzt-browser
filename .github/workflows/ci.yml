@@ -20,19 +20,19 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@stable
       - name: Test shared core crates
-        run: cargo test -p browser-core -p engine-api
+        run: cargo test --locked -p browser-core -p engine-api
       - name: Core demo (headless proof)
-        run: cargo run --release -p core-demo
+        run: cargo run --locked --release -p core-demo
 
   desktop-linux:
     name: desktop build (linux, WebKitGTK 4.1)
     # Pinned for glibc compatibility: binaries ship to older distros.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@stable
       - name: Install WebKitGTK dev libraries
         run: |
@@ -40,7 +40,11 @@ jobs:
           "${apt[@]}" update
           "${apt[@]}" install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev dbus-daemon xvfb xdotool gstreamer1.0-libav
       - name: Build (Rust 1.100+ needs explicit system lib path for lld)
-        run: cargo build --release -p ruzt-desktop
+        run: cargo build --locked --release -p ruzt-desktop
+        env:
+          RUSTFLAGS: "-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"
+      - name: Test desktop layout, downloads and browser logic
+        run: cargo test --locked --release -p ruzt-desktop
         env:
           RUSTFLAGS: "-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"
       - name: Test WebKitGTK startup, downloads and navigation
@@ -59,7 +63,7 @@ jobs:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '1'
         run: xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --youtube
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ruzt-linux-x86_64
           path: target/release/ruzt-browser
@@ -68,12 +72,12 @@ jobs:
     name: desktop build (windows, WebView2)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
       - name: Build
-        run: cargo build --release -p ruzt-desktop --target x86_64-pc-windows-msvc
+        run: cargo build --locked --release -p ruzt-desktop --target x86_64-pc-windows-msvc
       - name: Test WebView2 startup and redirect with a legacy adblock cache
         run: python -X utf8 -Bu tests/desktop_runtime.py target/x86_64-pc-windows-msvc/release/ruzt-browser.exe
       - name: Test H.264 playback in WebView2
@@ -81,7 +85,7 @@ jobs:
       - name: Test live YouTube in WebView2
         if: env.RUZT_LIVE_PLAYBACK == 'true'
         run: python -X utf8 -Bu tests/desktop_runtime.py target/x86_64-pc-windows-msvc/release/ruzt-browser.exe --youtube
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ruzt-windows-x86_64
           path: target/x86_64-pc-windows-msvc/release/ruzt-browser.exe
@@ -90,10 +94,10 @@ jobs:
     name: desktop build (macos, WKWebView)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
-        run: cargo build --release -p ruzt-desktop
+        run: cargo build --locked --release -p ruzt-desktop
       - name: Test WKWebView startup and redirect
         run: python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser
       - name: Test H.264 playback in macOS WKWebView
@@ -101,7 +105,7 @@ jobs:
       - name: Test live YouTube in macOS WKWebView
         if: env.RUZT_LIVE_PLAYBACK == 'true'
         run: python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --youtube
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ruzt-macos
           path: target/release/ruzt-browser
@@ -110,8 +114,8 @@ jobs:
     name: android APK (Kotlin shell + Rust JNI core)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: 17
@@ -122,7 +126,7 @@ jobs:
       - name: Install Android command-line tools (pinned, proven locally)
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
-          curl -sL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          curl -fsSL -o /tmp/cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools-extract
           cp -r /tmp/cmdtools-extract/cmdline-tools/* "$ANDROID_HOME/cmdline-tools/latest/"
           echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
@@ -132,15 +136,15 @@ jobs:
           targets: aarch64-linux-android,x86_64-linux-android
       - name: Install Android SDK packages + NDK
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          yes | sdkmanager --licenses >/dev/null || test "${PIPESTATUS[1]}" = 0
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
       - name: Build Rust core (.so, both ABIs)
         run: |
           NDK_BIN="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin"
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android26-clang" \
-            cargo build --release -p ruzt-core-ffi --target aarch64-linux-android
+            cargo build --locked --release -p ruzt-core-ffi --target aarch64-linux-android
           CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$NDK_BIN/x86_64-linux-android26-clang" \
-            cargo build --release -p ruzt-core-ffi --target x86_64-linux-android
+            cargo build --locked --release -p ruzt-core-ffi --target x86_64-linux-android
           mkdir -p apps/android/app/src/main/jniLibs/arm64-v8a apps/android/app/src/main/jniLibs/x86_64
           cp target/aarch64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/arm64-v8a/
           cp target/x86_64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/x86_64/
@@ -151,7 +155,7 @@ jobs:
       - name: Grant emulator access to KVM
         run: sudo chown "$(id -u)" /dev/kvm
       - name: Test APK in Android 15 emulator
-        uses: ReactiveCircus/android-emulator-runner@5d6e86df22ab11632167a1a6b0c9ab0dc3469586 # v2.36.0
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           arch: x86_64
@@ -161,7 +165,7 @@ jobs:
           disable-linux-hw-accel: false
           emulator-options: -no-window -gpu swiftshader -no-snapshot -no-audio -no-boot-anim
           script: python3 -Bu tests/android_runtime.py apps/android/app/build/outputs/apk/debug/app-debug.apk --serial "$ANDROID_SERIAL" ${{ env.RUZT_LIVE_PLAYBACK == 'true' && '--youtube' || '' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ruzt-android-debug-apk
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
@@ -169,12 +173,12 @@ jobs:
 
   ios:
     name: iOS simulator (WKWebView)
-    runs-on: macos-15-intel
-    timeout-minutes: 12
+    runs-on: macos-26
+    timeout-minutes: 18
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Build and test iOS shell
         run: python3 -Bu tests/ios_runtime.py ${{ env.RUZT_LIVE_PLAYBACK == 'true' && '--youtube' || '' }}
 
@@ -182,16 +186,18 @@ jobs:
     name: clippy (linux, deny warnings)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
+      - name: Verify Rust formatting
+        run: cargo fmt --all -- --check
       - name: Install WebKitGTK dev libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev
       - name: Clippy
-        run: cargo clippy -p browser-core -p engine-api -p ruzt-desktop -- -D warnings
+        run: cargo clippy --locked -p browser-core -p engine-api -p ruzt-desktop -p ruzt-core-ffi -- -D warnings
         env:
           RUSTFLAGS: "-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"
 
@@ -199,7 +205,7 @@ jobs:
     name: cargo audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit

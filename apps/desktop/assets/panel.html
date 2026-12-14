@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" class="__THEME__"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+<title>Browser tools</title><style>__CHROME_CSS__</style></head>
+<body><aside id="panel" aria-labelledby="paneltitle" hidden>
+  <div id="panelhead"><h1 id="paneltitle"></h1><button class="icon" id="panel-close" data-action="close_panel" title="Close panel (Esc)" aria-label="Close panel" data-icon="close"></button></div>
+  <div id="menu" hidden>
+    <button id="menu-settings" data-action="settings" data-icon="settings">Settings</button>
+    <button data-action="home" data-icon="home">Home</button>
+    <hr>
+    <button data-action="toggle_layout" data-icon="layout">Switch tab position</button>
+    <button data-action="split" data-icon="split">Split view</button>
+    <button id="menu-full" data-action="winfull" title="F11" data-icon="full"><span>Enter full screen</span></button>
+    <button data-action="task" data-icon="task">Task manager</button>
+  </div>
+  <div id="settings" hidden>
+    <label for="search-provider">Default search engine</label>
+    <select id="search-provider" aria-describedby="search-note">
+      <option value="google">Google</option><option value="duckduckgo">DuckDuckGo</option><option value="bing">Bing</option>
+    </select>
+    <p id="search-note" class="note">Used by address searches and Home.</p>
+    <p id="search-error" class="note" role="alert" hidden>Could not save. Check that your profile folder is writable.</p>
+    <button class="pill" data-action="setup">Run setup again</button>
+  </div>
+  <div id="adblock" hidden>
+    <strong id="filter-host"></strong><p id="filter-mode" class="note"></p>
+    <p class="note">Built-in rules, plus supported EasyList and EasyPrivacy rules when available.</p>
+  </div>
+  <div id="downloads" hidden>
+    <label for="magnet">Add a torrent</label>
+    <form id="magnetform"><input id="magnet" placeholder="Paste magnet link" spellcheck="false" autocomplete="off" maxlength="8192" required><button class="pill">Add</button></form>
+    <p id="magnet-error" class="note" role="alert" hidden></p>
+    <button class="pill" data-action="downloads_folder" data-icon="folder">Open folder</button>
+    <div id="downloadlist" aria-label="Files and torrents"></div>
+  </div>
+  <div id="extensions" hidden>
+    <div class="group"><button class="pill" data-action="extstore">Chrome Web Store</button><button class="pill" data-action="extdir">Extensions folder</button></div>
+    <form id="extensionform"><input id="extid" placeholder="Extension ID" aria-label="Extension ID from store URL" spellcheck="false" required><button class="pill">Install</button></form>
+    <p id="extstatus" class="note" role="status"></p>
+    <p class="note">Use an ID from the store URL or an unpacked folder. Add to Chrome is unavailable. Support varies by engine.</p>
+    <div id="extensionlist"></div>
+  </div>
+  <div id="tasks" hidden><div id="tasklist"></div></div>
+</aside><script>__CHROME_JS__</script></body></html>

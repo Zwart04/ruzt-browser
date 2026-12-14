@@ -4,20 +4,27 @@
 <title>New Tab</title><style>
 :root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: grid; align-items: center; justify-items: center; padding: 20px;
-  background: #fff; color: #202024; }
-main { width: min(100%, 400px); text-align: center; }
-svg { width: 56px; height: 40px; opacity: .7; }
-h1 { font-size: 18px; margin: 6px 0 20px; font-weight: 650; }
-nav { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; }
-a { color: inherit; border-radius: 6px; padding: 6px 8px; text-decoration: none; }
-a:hover { background: rgba(127,127,127,.14); }
-@media (prefers-color-scheme: dark) { body { background: #17171a; color: #eeeeef; } }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
+  background: #f7f7f8; color: #202024; }
+main { width: min(100%, 460px); text-align: center; }
+svg { width: 52px; height: 36px; }
+h1 { font-size: 23px; margin: 8px 0 6px; font-weight: 600; }
+p { margin: 0 0 22px; color: #5d5d66; }
+nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 10px; }
+a { color: inherit; border-radius: 6px; padding: 7px 8px; text-decoration: none; }
+a:hover { background: #ebebee; }
+a:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+@media (prefers-color-scheme: dark) {
+  body { background: #17171a; color: #eeeeef; }
+  p { color: #afafb8; }
+  a:hover { background: #2b2b30; }
+}
 </style></head><body><main>
 <svg viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
  <path d="M17 8 15 3m16 5 2-5M12 14C6 12 3 8 5 4c3 2 5 1 6 0 1 4 3 6 5 7m20 3c6-2 9-6 7-10-3 2-5 1-6 0-1 4-3 6-5 7M12 14c0-4 5-6 12-6s12 2 12 6-5 6-12 6-12-2-12-6Zm2 5-6 6-4-1m14-3-4 7H9m21-7 4 7h5m-5-9 6 6 4-1"/>
 </svg>
 <h1>New Tab</h1>
+<p>Search or enter an address above.</p>
 <nav aria-label="Site shortcuts">
  <a href="https://www.youtube.com/">YouTube</a><a href="https://www.google.com/">Google</a>
  <a href="https://mail.google.com/">Gmail</a><a href="https://github.com/">GitHub</a>

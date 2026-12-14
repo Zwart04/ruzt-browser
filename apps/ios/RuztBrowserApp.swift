@@ -1,96 +1,157 @@
 import SwiftUI
 import WebKit
 
-/// Ruzt Browser iOS shell: compact address row over the system WKWebView.
+private enum SearchProvider: String, CaseIterable {
+    case google = "Google", duck = "DuckDuckGo", bing = "Bing"
 
-struct Tab: Identifiable {
-    let id = UUID()
-    var url: URL
-    let webView: WKWebView
+    var home: URL {
+        switch self {
+        case .google: URL(string: "https://www.google.com/")!
+        case .duck: URL(string: "https://duckduckgo.com/")!
+        case .bing: URL(string: "https://www.bing.com/")!
+        }
+    }
+
+    func destination(_ input: String) -> URL? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return home }
+        if text.contains("://") || (text.contains(".") && !text.contains(where: { $0.isWhitespace })) {
+            guard let url = URL(string: text.contains("://") ? text : "https://" + text),
+                  let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                  let host = url.host, !host.isEmpty else { return nil }
+            return url
+        }
+        var query = URLComponents(url: home, resolvingAgainstBaseURL: false)
+        if self != .duck { query?.path = "/search" }
+        query?.queryItems = [URLQueryItem(name: "q", value: text)]
+        let encoded = query?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        query?.percentEncodedQuery = encoded
+        return query?.url
+    }
 }
 
 @MainActor
-final class BrowserModel: ObservableObject {
-    @Published var tabs: [Tab] = []
-    @Published var activeID: UUID?
-    @Published var addressText: String = ""
+private final class Tab: NSObject, ObservableObject, WKNavigationDelegate {
+    let webView: WKWebView
+    @Published var address: String
+    @Published var error: String?
+    @Published var back = false
+    @Published var forward = false
+    private var urlObservation: NSKeyValueObservation?
 
-    var activeTab: Tab? {
-        tabs.first { $0.id == activeID }
-    }
-
-    func openTab(url: URL) {
-        let tab = Tab(url: url, webView: makeWebView(for: url))
-        tabs.append(tab)
-        activeID = tab.id
-        addressText = url.absoluteString
-    }
-
-    func navigate(to text: String) {
-        guard let idx = tabs.firstIndex(where: { $0.id == activeID }) else { return }
-        let url = Self.normalize(text)
-        tabs[idx].url = url
-        tabs[idx].webView.load(URLRequest(url: url))
-        addressText = url.absoluteString
-    }
-
-    private func makeWebView(for url: URL) -> WKWebView {
+    init(url: URL) {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .audio
         #if RUZT_YOUTUBE_SMOKE
         installYouTubeProbe(config.userContentController)
         #endif
-        // Per-profile isolation hook: assign a WKWebsiteDataStore here
-        // once profiles land (default store for this skeleton).
-        let webView = WKWebView(frame: .zero, configuration: config)
+        webView = WKWebView(frame: .zero, configuration: config)
+        address = url.absoluteString
+        super.init()
+        webView.navigationDelegate = self
+        urlObservation = webView.observe(\.url) { [weak self] _, _ in
+            Task { @MainActor in self?.syncAddress() }
+        }
         webView.load(URLRequest(url: url))
-        return webView
     }
 
-    static func normalize(_ text: String) -> URL {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.contains("://"), let u = URL(string: t) { return u }
-        if !t.contains(" "), t.contains("."), let u = URL(string: "https://" + t) { return u }
-        let q = t.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? t
-        return URL(string: "https://duckduckgo.com/?q=\(q)")!
+    func syncAddress() {
+        if let url = webView.url { address = url.absoluteString }
+        back = webView.canGoBack
+        forward = webView.canGoForward
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        error = nil
+        syncAddress()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError failure: Error) {
+        if (failure as NSError).code != NSURLErrorCancelled { error = failure.localizedDescription }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        error = "Page stopped. Tap Reload to try again."
     }
 }
 
-struct WebViewContainer: UIViewRepresentable {
+private struct WebViewContainer: UIViewRepresentable {
     let webView: WKWebView
     func makeUIView(context: Context) -> WKWebView { webView }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-struct ContentView: View {
-    @StateObject private var model = BrowserModel()
+private struct BrowserPage: View {
+    @ObservedObject var tab: Tab
+    @Binding var provider: SearchProvider
+    @State private var input = ""
+    @FocusState private var editing: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button("‹") { model.activeTab?.webView.goBack() }
-                Button("›") { model.activeTab?.webView.goForward() }
-                Button("↻") { model.activeTab?.webView.reload() }
-                TextField("Search or enter address", text: $model.addressText,
-                          onCommit: { model.navigate(to: model.addressText) })
-                    .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("→") { model.navigate(to: model.addressText) }
-                Button("+") { model.openTab(url: URL(string: "https://duckduckgo.com/")!) }
-            }
-            .padding(8)
-            if let wv = model.activeTab?.webView {
-                WebViewContainer(webView: wv).id(model.activeID)
-            } else {
+            HStack(spacing: 0) {
+                Button("Back", systemImage: "chevron.left") { tab.webView.goBack() }.disabled(!tab.back)
+                Button("Forward", systemImage: "chevron.right") { tab.webView.goForward() }.disabled(!tab.forward)
+                TextField("Search or enter address", text: $input)
+                    .textFieldStyle(.roundedBorder).keyboardType(.webSearch).submitLabel(.go)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($editing)
+                    .onSubmit {
+                        guard let url = provider.destination(input) else {
+                            tab.error = "Enter a valid HTTP or HTTPS address."
+                            return
+                        }
+                        tab.error = nil
+                        tab.webView.load(URLRequest(url: url))
+                    }
+                    .onChange(of: tab.address, initial: true) { _, url in if !editing { input = url } }
+                    .onChange(of: editing) { _, focused in if !focused { input = tab.address } }
+                Button("Reload", systemImage: "arrow.clockwise") { tab.webView.reload() }
+                Menu("Settings", systemImage: "ellipsis.circle") {
+                    Picker("Default search engine", selection: $provider) {
+                        ForEach(SearchProvider.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                }
+            }.labelStyle(.iconOnly).padding(.horizontal, 8).frame(minHeight: 44)
+            if let error = tab.error { Text(error).font(.footnote).padding(6) }
+            WebViewContainer(webView: tab.webView)
+        }
+    }
+}
+
+private struct ContentView: View {
+    @AppStorage("provider") private var provider = SearchProvider.google
+    @State private var tabs: [Tab] = []
+    @State private var active = 0
+
+    private func open(_ url: URL) {
+        tabs.append(Tab(url: url))
+        active = tabs.count - 1
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Menu {
+                    ForEach(tabs.indices, id: \.self) { index in
+                        Button(tabs[index].webView.title ?? tabs[index].address) { active = index }
+                    }
+                } label: { Label("Tabs (\(tabs.count))", systemImage: "square.on.square") }
                 Spacer()
+                Button("New tab", systemImage: "plus") { open(provider.home) }
+                Button("Close tab", systemImage: "xmark") {
+                    tabs.remove(at: active).webView.stopLoading()
+                    if tabs.isEmpty { open(provider.home) } else { active = min(active, tabs.count - 1) }
+                }.disabled(tabs.isEmpty)
+            }.padding(.horizontal).frame(minHeight: 44)
+            if tabs.indices.contains(active) {
+                BrowserPage(tab: tabs[active], provider: $provider).id(ObjectIdentifier(tabs[active]))
             }
         }
         .onAppear {
-            if model.tabs.isEmpty {
-                let start = ProcessInfo.processInfo.environment["RUZT_START_URL"] ?? "https://duckduckgo.com/"
-                model.openTab(url: BrowserModel.normalize(start))
+            if tabs.isEmpty {
+                let start = ProcessInfo.processInfo.environment["RUZT_START_URL"] ?? ""
+                open(provider.destination(start) ?? provider.home)
             }
         }
     }
@@ -98,7 +159,5 @@ struct ContentView: View {
 
 @main
 struct RuztBrowserApp: App {
-    var body: some Scene {
-        WindowGroup { ContentView() }
-    }
+    var body: some Scene { WindowGroup { ContentView() } }
 }

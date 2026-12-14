@@ -11,8 +11,8 @@ android {
         applicationId = "com.ruzt.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 107
+        versionName = "0.1.7"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 

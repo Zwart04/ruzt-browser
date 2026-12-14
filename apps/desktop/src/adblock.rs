@@ -97,26 +97,8 @@ impl RuleSet {
 
     #[allow(dead_code)] // used by the Windows COM handler + tests
     pub fn should_block_url(&self, url: &str) -> bool {
-        match host_of_url(url) {
-            Some(host) => self.should_block_host(&host),
-            None => false,
-        }
-    }
-}
-
-pub fn host_of_url(url: &str) -> Option<String> {
-    let rest = url.split("://").nth(1)?;
-    let host = rest
-        .split('/')
-        .next()?
-        .split(':')
-        .next()?
-        .split('?')
-        .next()?;
-    if host.is_empty() {
-        None
-    } else {
-        Some(host.to_string())
+        crate::web_url(url)
+            .is_some_and(|url| url.host_str().is_some_and(|h| self.should_block_host(h)))
     }
 }
 
@@ -322,21 +304,32 @@ pub fn init() {
     }
 }
 
-/// Cosmetic hiding script for macOS/Linux injected runtime (initial URL host).
+/// Select at document completion, not at tab creation. Check hostname again
+/// inside the document in case another navigation won the race.
 #[cfg(not(target_os = "windows"))]
 pub fn cosmetic_script_for(url: &str, rules: &RuleSet) -> Option<String> {
-    let mut selectors: Vec<String> = rules.cosmetic_global.iter().take(400).cloned().collect();
-    if let Some(host) = host_of_url(url) {
-        if let Some(list) = rules.cosmetic_by_host.get(&host) {
-            selectors.extend(list.iter().take(200).cloned());
-        }
-    }
+    let url = crate::web_url(url)?;
+    let host = url.host_str()?;
+    let selectors: Vec<_> = rules
+        .cosmetic_global
+        .iter()
+        .take(400)
+        .chain(
+            rules
+                .cosmetic_by_host
+                .get(host)
+                .into_iter()
+                .flatten()
+                .take(200),
+        )
+        .collect();
     if selectors.is_empty() {
         return None;
     }
     let joined = serde_json::to_string(&selectors).ok()?;
+    let host = serde_json::to_string(host).ok()?;
     Some(format!(
-        "document.addEventListener('DOMContentLoaded',() => {{ for (const selector of {joined}) {{ try {{ document.querySelectorAll(selector).forEach(e => e.remove()); }} catch (_) {{}} }} }});"
+        "if (location.hostname === {host} && /^https?:$/.test(location.protocol)) {{ for (const selector of {joined}) {{ try {{ document.querySelectorAll(selector).forEach(e => e.remove()); }} catch (_) {{}} }} }}"
     ))
 }
 
@@ -358,14 +351,13 @@ pub fn apply_windows(webview: &wry::WebView) {
         return;
     }
     let env = webview.environment();
-    let rules = rules();
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
         let request = unsafe { args.Request()? };
         let mut uri = PWSTR::null();
         unsafe { request.Uri(&mut uri)? };
         let uri_str = take_pwstr(uri);
-        if rules.should_block_url(&uri_str) {
+        if rules().should_block_url(&uri_str) {
             // Block by answering with an empty 204 response ourselves.
             let Some(stream) = (unsafe { windows::Win32::UI::Shell::SHCreateMemStream(None) })
             else {
@@ -403,6 +395,8 @@ mod tests {
         assert!(rules.cosmetic_global.contains(&".global-ad".to_string()));
         assert!(rules.cosmetic_by_host.contains_key("news-site.com"));
         assert!(rules.should_block_url("https://sub.doubleclick.net/x.js"));
+        assert!(rules.should_block_url("https://user@doubleclick.net/"));
+        assert!(!rules.should_block_url("https://doubleclick.net:password@example.org/"));
         assert!(!rules.should_block_url("https://example.com/index.html"));
     }
 

@@ -7,31 +7,24 @@
   <div id="window" class="group" role="group" aria-label="Window controls">
     <button class="icon caption close" data-action="winclose" title="Close window" aria-label="Close window" data-icon="close"></button>
     <button class="icon caption min" data-action="winmin" title="Minimize window" aria-label="Minimize window" data-icon="minus"></button>
-    <button class="icon caption full" id="full" data-action="winfull" title="Enter full screen (F11)" aria-label="Enter full screen" data-icon="full"></button>
-    <button class="icon" id="max" data-action="winmax" title="Maximize window" aria-label="Maximize window" data-icon="max"></button>
+    <button class="icon caption max" id="max" data-action="winmax" title="Maximize window" aria-label="Maximize window" data-icon="max"></button>
   </div>
   <div class="group">
     <button class="icon" data-action="toggle_sidebar" title="Cycle sidebar (Ctrl+B)" aria-label="Cycle sidebar" data-icon="sidebar"></button>
-    <button class="icon" data-action="back" title="Back" aria-label="Back" data-icon="back"></button>
-    <button class="icon" data-action="forward" title="Forward" aria-label="Forward" data-icon="forward"></button>
+    <button class="icon" id="back" data-action="back" title="Back" aria-label="Back" data-icon="back" disabled></button>
+    <button class="icon" id="forward" data-action="forward" title="Forward" aria-label="Forward" data-icon="forward" disabled></button>
     <button class="icon" data-action="reload" title="Reload" aria-label="Reload" data-icon="reload"></button>
   </div>
   <form id="location" role="search">
-    <button type="button" class="icon" id="engine" data-action="cycle_engine" title="Search engine: DuckDuckGo" aria-label="Change search engine">D</button>
     <input id="addr" type="text" placeholder="Search or enter address" aria-label="Search or enter address" aria-controls="suggest" autocomplete="off" spellcheck="false">
   </form>
   <div class="group">
-    <button class="icon" id="crab" data-action="home" title="Home" aria-label="Home">
-      <svg viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M17 8 15 3m16 5 2-5M12 14C6 12 3 8 5 4c3 2 5 1 6 0 1 4 3 6 5 7m20 3c6-2 9-6 7-10-3 2-5 1-6 0-1 4-3 6-5 7M12 14c0-4 5-6 12-6s12 2 12 6-5 6-12 6-12-2-12-6Zm2 5-6 6-4-1m14-3-4 7H9m21-7 4 7h5m-5-9 6 6 4-1"/>
-      </svg>
-    </button>
-    <button class="icon" id="split" data-action="split" title="Split view" aria-label="Split view" data-icon="split"></button>
-    <button class="icon" id="extensions" data-action="ext_menu" title="Extensions" aria-label="Extensions" data-icon="extension"><span class="badge" hidden></span></button>
-    <button class="icon" id="downloads" data-action="show_downloads" title="Downloads" aria-label="Downloads" data-icon="download"><span class="badge" hidden></span></button>
     <button class="icon" id="update" type="button" data-action="update" data-icon="update" hidden><span></span></button>
-    <button class="icon" id="layout" data-action="toggle_layout" title="Switch tab position" aria-label="Switch tab position" data-icon="layout"></button>
     <button class="icon" data-action="newtab" title="New tab" aria-label="New tab" data-icon="plus"></button>
+    <button class="icon" id="adblock-button" data-action="adblock" title="Ad blocker" aria-label="Ad blocker" aria-expanded="false" data-icon="shield"></button>
+    <button class="icon" id="extensions-button" data-action="ext_menu" title="Extensions" aria-label="Extensions" aria-expanded="false" data-icon="extension"></button>
+    <button class="icon" id="downloads-button" data-action="show_downloads" title="Downloads" aria-label="Downloads" aria-expanded="false" data-icon="download"></button>
+    <button class="icon" id="menu-button" data-action="menu" title="Browser menu" aria-label="Browser menu" aria-expanded="false" data-icon="menu"></button>
   </div>
 </header>
 <div id="tabbar" hidden><div id="tabstrip" role="group" aria-label="Open tabs"></div><div id="tabgrip" role="separator" aria-orientation="horizontal" aria-label="Tab bar height" tabindex="0"></div></div>

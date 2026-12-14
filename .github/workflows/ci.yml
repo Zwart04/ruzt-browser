@@ -36,8 +36,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install WebKitGTK dev libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev dbus-daemon xvfb xdotool gstreamer1.0-libav
+          apt=(sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          "${apt[@]}" update
+          "${apt[@]}" install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev dbus-daemon xvfb xdotool gstreamer1.0-libav
       - name: Build (Rust 1.100+ needs explicit system lib path for lld)
         run: cargo build --release -p ruzt-desktop
         env:
@@ -168,8 +169,10 @@ jobs:
 
   ios:
     name: iOS simulator (WKWebView)
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 12
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Build and test iOS shell

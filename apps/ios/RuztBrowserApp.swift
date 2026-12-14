@@ -38,6 +38,9 @@ final class BrowserModel: ObservableObject {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .audio
+        #if RUZT_YOUTUBE_SMOKE
+        installYouTubeProbe(config.userContentController)
+        #endif
         // Per-profile isolation hook: assign a WKWebsiteDataStore here
         // once profiles land (default store for this skeleton).
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -79,7 +82,7 @@ struct ContentView: View {
             }
             .padding(8)
             if let wv = model.activeTab?.webView {
-                WebViewContainer(webView: wv)
+                WebViewContainer(webView: wv).id(model.activeID)
             } else {
                 Spacer()
             }

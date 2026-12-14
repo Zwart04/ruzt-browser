@@ -324,7 +324,7 @@ struct App {
     #[cfg(target_os = "windows")]
     resize_direction: Option<winit::window::ResizeDirection>,
     #[cfg(not(target_os = "linux"))]
-    last_eviction_check: Option<Instant>,
+    next_maintenance: Option<Instant>,
     budget: Option<MemoryBudget>,
     proxy: Option<EventLoopProxy<UserEvent>>,
     extensions_list: Vec<extensions::ExtensionInfo>,
@@ -2619,16 +2619,6 @@ impl App {
                 self.sync_chrome();
             }
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            if self
-                .last_eviction_check
-                .is_some_and(|t| t.elapsed().as_secs() < 5)
-            {
-                return;
-            }
-            self.last_eviction_check = Some(Instant::now());
-        }
         if self.active_tab.is_some() {
             self.memory_pass();
         }
@@ -2738,10 +2728,17 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.tick();
-        event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
-            Instant::now() + std::time::Duration::from_secs(5),
-        ));
+        let now = Instant::now();
+        // Unrelated events must not push back a pending session save.
+        let deadline = match self.next_maintenance {
+            Some(deadline) if deadline > now => deadline,
+            _ => {
+                self.tick();
+                now + std::time::Duration::from_secs(5)
+            }
+        };
+        self.next_maintenance = Some(deadline);
+        event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(deadline));
     }
 }
 

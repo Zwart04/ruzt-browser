@@ -7,7 +7,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-from desktop_runtime import assert_media, assert_paint, assert_youtube, web_fixture
+from desktop_runtime import YOUTUBE_URL, assert_media, assert_paint, assert_youtube_cdp, web_fixture
 
 PACKAGE = "com.ruzt.browser"
 
@@ -83,8 +83,12 @@ def main():
             navigate(url + "/media")
             assert_media(events)
             if args.youtube:
-                navigate(url + "/youtube")
-                assert_youtube(events)
+                port = adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{pid}")
+                try:
+                    navigate(YOUTUBE_URL)
+                    assert_youtube_cdp(int(port))
+                finally:
+                    adb("forward", "--remove", f"tcp:{port}")
             assert adb("shell", "pidof", PACKAGE) == pid, "browser restarted during playback"
         except Exception:
             print([(n.get("class"), n.get("text")) for n in nodes() if n.get("text")])

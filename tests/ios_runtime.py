@@ -7,10 +7,11 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import shutil
 import subprocess
 import tempfile
 
-from desktop_runtime import assert_media, assert_paint, assert_youtube, web_fixture
+from desktop_runtime import YOUTUBE_PROBE, YOUTUBE_URL, assert_media, assert_paint, assert_youtube_report, web_fixture
 
 
 def simctl(*args, **kwargs):
@@ -22,10 +23,12 @@ def main():
     parser.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1] / "apps" / "ios"
-    runtime = max(
-        (item for item in json.loads(simctl("list", "runtimes", "-j", timeout=30))["runtimes"]
-         if item["isAvailable"] and item["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")),
-        key=lambda item: tuple(map(int, item["version"].split("."))),
+    sdk = ["xcrun", "--sdk", "iphonesimulator"]
+    sdk_version = subprocess.check_output([*sdk, "--show-sdk-version"], text=True).strip()
+    runtime = next(
+        item for item in json.loads(simctl("list", "runtimes", "-j", timeout=30))["runtimes"]
+        if item["isAvailable"] and item["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")
+        and item["version"].split(".")[:2] == sdk_version.split(".")[:2]
     )
     device = next(item for item in runtime["supportedDeviceTypes"] if item["productFamily"] == "iPhone")
     arch = platform.machine()
@@ -42,23 +45,30 @@ def main():
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         })
         (app / "Info.plist").write_bytes(plistlib.dumps(info))
-        sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], text=True).strip()
+        sdk_path = subprocess.check_output([*sdk, "--show-sdk-path"], text=True).strip()
+        inputs = [str(source / "RuztBrowserApp.swift")]
+        if args.youtube:
+            shutil.copyfile(YOUTUBE_PROBE, app / YOUTUBE_PROBE.name)
+            inputs += ["-D", "RUZT_YOUTUBE_SMOKE", str(Path(__file__).with_name("ios_youtube_probe.swift"))]
         subprocess.run([
-            "xcrun", "--sdk", "iphonesimulator", "swiftc", "-sdk", sdk,
+            *sdk, "swiftc", "-sdk", sdk_path,
             "-target", f"{arch}-apple-ios17.0-simulator", "-parse-as-library",
-            str(source / "RuztBrowserApp.swift"), "-o", str(app / info["CFBundleExecutable"]),
+            *inputs, "-o", str(app / info["CFBundleExecutable"]),
         ], check=True, timeout=120)
         subprocess.run(["codesign", "--sign", "-", str(app)], check=True, timeout=30)
         udid = simctl("create", "Ruzt smoke", device["identifier"], runtime["identifier"], timeout=30)
         bundle = info["CFBundleIdentifier"]
         try:
-            simctl("bootstatus", udid, "-b", timeout=240)
-            simctl("install", udid, str(app), timeout=60)
-            pages = [("first", lambda events: assert_paint(events, "first")), ("media", assert_media)]
+            print(simctl("bootstatus", udid, "-b", timeout=240))
+            simctl("install", udid, str(app), timeout=120)
+            pages = [(url + "/first", lambda events: assert_paint(events, "first")), (url + "/media", assert_media)]
             if args.youtube:
-                pages.append(("youtube", assert_youtube))
-            for page, check in pages:
-                env = os.environ | {"SIMCTL_CHILD_RUZT_START_URL": f"{url}/{page}"}
+                pages.append((YOUTUBE_URL, assert_youtube_report))
+            for address, check in pages:
+                env = os.environ | {
+                    "SIMCTL_CHILD_RUZT_START_URL": address,
+                    "SIMCTL_CHILD_RUZT_SMOKE_REPORT_URL": url + "/probe/youtube",
+                }
                 print(simctl("launch", udid, bundle, env=env, timeout=30))
                 check(events)
                 simctl("terminate", udid, bundle, timeout=20)

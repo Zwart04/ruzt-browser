@@ -39,32 +39,8 @@ video.play().catch(error => report('error/' + error.name));
 </script>'''
 
 
-YOUTUBE_PAGE = b'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="strict-origin-when-cross-origin"><title>YouTube playback check</title>
-<div id="player"></div>
-<script>
-function report(event) { fetch('/probe/youtube/' + event); }
-function onYouTubeIframeAPIReady() {
-    new YT.Player('player', {
-        width: '100%', height: 260, videoId: 'M7lc1UVf-VE',
-        playerVars: {playsinline: 1, origin: location.origin},
-        events: {
-            onReady({target}) {
-                report('ready/player');
-                target.mute();
-                target.playVideo();
-                setInterval(() => {
-                    if (target.getPlayerState() === YT.PlayerState.PLAYING) {
-                        report('time/' + target.getCurrentTime());
-                    }
-                }, 400);
-            },
-            onError({data}) { report('error/' + data); },
-            onAutoplayBlocked() { report('error/autoplay-blocked'); }
-        }
-    });
-}
-</script><script src="https://www.youtube.com/iframe_api" onerror="report('error/api-load')"></script>'''
+YOUTUBE_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+YOUTUBE_PROBE = Path(__file__).with_name("youtube_probe.js")
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -76,11 +52,11 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if self.path in ("/media", "/youtube"):
+        if self.path == "/media":
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
-            self.wfile.write(MEDIA_PAGE if self.path == "/media" else YOUTUBE_PAGE)
+            self.wfile.write(MEDIA_PAGE)
             return
         if self.path == "/playback.mp4":
             self.send_video()
@@ -130,6 +106,15 @@ addEventListener('resize', report);
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(html)
+
+    def do_POST(self):
+        length = self.headers.get("Content-Length", "0")
+        if self.path != "/probe/youtube" or not length.isdecimal() or not 0 < int(length) <= 4096:
+            self.send_error(400)
+            return
+        self.server.events.put("youtube/" + self.rfile.read(int(length)).decode("utf-8", errors="replace"))
+        self.send_response(204)
+        self.end_headers()
 
     def do_HEAD(self):
         if self.path == "/playback.mp4":
@@ -242,29 +227,65 @@ def assert_media(events):
     raise AssertionError("Native H.264 never presented one second of video")
 
 
-def assert_youtube(events):
-    deadline = time.monotonic() + 30
-    first = last = None
-    ready = False
+def assert_youtube_report(events):
+    deadline = time.monotonic() + 35
+    last = None
     while (remaining := deadline - time.monotonic()) > 0:
         try:
             event = events.get(timeout=remaining)
         except queue.Empty:
             break
-        if not event.startswith("youtube/"):
-            continue
-        _, kind, value = event.split("/", 2)
-        assert kind != "error", f"YouTube IFrame API error: {value}"
-        if kind == "ready":
-            ready = True
-        if kind == "time":
-            last = float(value)
-            if first is None:
-                first = last
-            if last - first >= 1.0:
-                print(f"YouTube playing: {first:.2f}s to {last:.2f}s (muted, live embed)")
+        if event.startswith("youtube/"):
+            last = json.loads(event.removeprefix("youtube/"))
+            if last.get("passed"):
+                print(f"YouTube watch page: {last}")
                 return
-    raise AssertionError(f"YouTube playback did not advance 1s; player ready: {ready}, last position: {last}")
+    raise AssertionError(f"YouTube watch page did not present advancing frames; last sample: {last}")
+
+
+def install_youtube_probe(root):
+    extension = root / "extensions" / "youtube-playback"
+    extension.mkdir(parents=True)
+    (extension / "manifest.json").write_text(json.dumps({
+        "manifest_version": 3, "name": "YouTube playback probe", "version": "1.0.0",
+        "content_scripts": [{"matches": ["https://www.youtube.com/*"], "js": ["observe.js"]}],
+    }), encoding="utf-8")
+    (extension / "observe.js").write_text(YOUTUBE_PROBE.read_text(encoding="utf-8") +
+        "\nobserveYoutube(state => document.title = 'Ruzt playback: ' + JSON.stringify(state));\n", encoding="utf-8")
+
+
+def assert_youtube_session(browser, root):
+    path = (root / "home/Library/Application Support/Ruzt" if sys.platform == "darwin" else root / "config/ruzt") / "session.json"
+    prefix = "Ruzt playback: "
+    deadline = time.monotonic() + 35
+    last = None
+    while time.monotonic() < deadline:
+        assert browser.poll() is None, f"browser exited: {browser.returncode}"
+        if path.is_file():
+            title = json.loads(path.read_text(encoding="utf-8"))["tabs"][0]["title"]
+            if title.startswith(prefix):
+                last = json.loads(title.removeprefix(prefix))
+                if last.get("passed"):
+                    print(f"YouTube watch page: {last}")
+                    return
+        time.sleep(0.25)
+    raise AssertionError(f"YouTube watch page did not present advancing frames; last sample: {last}")
+
+
+def assert_youtube_cdp(port):
+    subprocess.run(["node", str(YOUTUBE_PROBE.with_name("youtube_cdp.mjs")), str(port)], check=True, timeout=40)
+
+
+def webview2_debug_port(profile):
+    # Each environment (trusted chrome and web tabs) gets its own loopback port.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        for marker in profile.rglob("DevToolsActivePort"):
+            lines = marker.read_text(encoding="utf-8").splitlines()
+            if lines:
+                return int(lines[0])
+        time.sleep(0.1)
+    raise AssertionError("WebView2 tab profile did not create a DevTools port")
 
 
 def assert_saved_address(root, address, *, failed=False):
@@ -331,9 +352,14 @@ def main():
     exe = args.browser.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="ruzt-desktop-smoke-") as folder, web_fixture() as (url, events):
         root = Path(folder)
-        start = "/media" if args.media else "/youtube" if args.youtube else "/redirect"
-        env = profile_env(root, url + start)
+        start = YOUTUBE_URL if args.youtube else url + ("/media" if args.media else "/redirect")
+        env = profile_env(root, start)
         launch = exe
+        if args.youtube:
+            if os.name == "nt":
+                env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=0"
+            else:
+                install_youtube_probe(root)
         if os.name == "nt":
             # An upgrade must discard the old global block of the fixture host.
             config = root / "config" / "Ruzt"
@@ -350,7 +376,10 @@ def main():
                 if args.media:
                     assert_media(events)
                 elif args.youtube:
-                    assert_youtube(events)
+                    if os.name == "nt":
+                        assert_youtube_cdp(webview2_debug_port(root / (exe.name + ".WebView2")))
+                    else:
+                        assert_youtube_session(browser, root)
                 else:
                     assert_paint(events, "first")
                     assert_saved_address(root, url + "/first")

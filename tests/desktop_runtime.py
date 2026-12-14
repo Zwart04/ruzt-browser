@@ -44,18 +44,26 @@ class Fixture(BaseHTTPRequestHandler):
             return
         page = "Second" if self.path == "/second" else "First"
         html = f'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{page} — Ruzt runtime</title><body><h1>{page} — Ruzt runtime</h1>
+<title>Waiting for JavaScript — Ruzt runtime</title><body><h1>{page} — Ruzt runtime</h1>
 <a href="/second">Same-tab link</a><br><a href="/second" target="_blank">New-tab link</a><br>
 <a href="/attachment">Download file</a>
+<canvas id="probe" width="1" height="1" aria-hidden="true"></canvas>
 <script>
-const canvas = document.createElement('canvas');
-const ctx = canvas.getContext('2d');
-ctx.fillStyle = '#369'; ctx.fillRect(0, 0, 1, 1);
-function report() {{
-    const pixel = ctx.getImageData(0, 0, 1, 1).data;
-    fetch(`/probe/${{location.pathname.slice(1)}}/${{innerWidth}}/${{innerHeight}}/${{pixel[3]}}`);
+async function report() {{
+    try {{
+        const ctx = document.getElementById('probe').getContext('2d');
+        ctx.fillStyle = '#369'; ctx.fillRect(0, 0, 1, 1);
+        const alpha = ctx.getImageData(0, 0, 1, 1).data[3];
+        document.title = `Reporting ${{innerWidth}}x${{innerHeight}}, alpha ${{alpha}} — Ruzt runtime`;
+        const response = await fetch(`/probe/${{location.pathname.slice(1)}}/${{innerWidth}}/${{innerHeight}}/${{alpha}}`);
+        if (!response.ok) throw new Error('probe returned HTTP ' + response.status);
+        document.title = '{page} — Ruzt runtime';
+    }} catch (error) {{
+        document.title = 'Render probe failed: ' + error.message;
+    }}
 }}
-addEventListener('pageshow', report);
+addEventListener('DOMContentLoaded', report, {{once: true}});
+addEventListener('pageshow', event => {{ if (event.persisted) report(); }});
 addEventListener('resize', report);
 </script>'''.encode()
         self.send_response(200)

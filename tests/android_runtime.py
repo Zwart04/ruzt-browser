@@ -7,7 +7,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-from desktop_runtime import assert_paint, web_fixture
+from desktop_runtime import assert_paint, assert_youtube, web_fixture
 
 PACKAGE = "com.ruzt.browser"
 
@@ -17,6 +17,7 @@ def main():
     parser.add_argument("apk")
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", required=True)
+    parser.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
 
     def adb(*parts):
@@ -79,6 +80,10 @@ def main():
             lines = adb("logcat", "-d", "--pid", pid, "-s", "Ruzt:I")
             assert "nativeLoaded=true" in lines, lines
             print("Android redirect, page link, Back/Forward, add/switch tab, renderer and JNI verified")
+            if args.youtube:
+                navigate(url + "/youtube")
+                assert_youtube(events)
+                assert adb("shell", "pidof", PACKAGE) == pid, "browser restarted during playback"
         except Exception:
             print([(n.get("class"), n.get("text")) for n in nodes() if n.get("text")])
             print(adb("logcat", "-d", "-s", "Ruzt:I"))

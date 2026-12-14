@@ -17,6 +17,34 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+YOUTUBE_PAGE = b'''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin"><title>YouTube playback check</title>
+<div id="player"></div>
+<script>
+function report(event) { fetch('/probe/youtube/' + event); }
+function onYouTubeIframeAPIReady() {
+    new YT.Player('player', {
+        width: '100%', height: 260, videoId: 'jNQXAC9IVRw',
+        playerVars: {playsinline: 1, origin: location.origin},
+        events: {
+            onReady({target}) {
+                report('ready/player');
+                target.mute();
+                target.playVideo();
+                setInterval(() => {
+                    if (target.getPlayerState() === YT.PlayerState.PLAYING) {
+                        report('time/' + target.getCurrentTime());
+                    }
+                }, 400);
+            },
+            onError({data}) { report('error/' + data); },
+            onAutoplayBlocked() { report('error/autoplay-blocked'); }
+        }
+    });
+}
+</script><script src="https://www.youtube.com/iframe_api" onerror="report('error/api-load')"></script>'''
+
+
 class Fixture(BaseHTTPRequestHandler):
     download = b"Ruzt download check\n"
 
@@ -25,6 +53,12 @@ class Fixture(BaseHTTPRequestHandler):
             self.server.events.put(self.path.removeprefix("/probe/"))
             self.send_response(204)
             self.end_headers()
+            return
+        if self.path == "/youtube":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(YOUTUBE_PAGE)
             return
         if self.path == "/redirect":
             self.send_response(302)
@@ -128,6 +162,31 @@ def assert_paint(events, page):
     raise AssertionError(f"page did not render: {page}")
 
 
+def assert_youtube(events):
+    deadline = time.monotonic() + 30
+    first = last = None
+    ready = False
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            event = events.get(timeout=remaining)
+        except queue.Empty:
+            break
+        if not event.startswith("youtube/"):
+            continue
+        _, kind, value = event.split("/", 2)
+        assert kind != "error", f"YouTube IFrame API error: {value}"
+        if kind == "ready":
+            ready = True
+        if kind == "time":
+            last = float(value)
+            if first is None:
+                first = last
+            if last - first >= 1.0:
+                print(f"YouTube playing: {first:.2f}s to {last:.2f}s (muted, live embed)")
+                return
+    raise AssertionError(f"YouTube playback did not advance 1s; player ready: {ready}, last position: {last}")
+
+
 def assert_saved_address(root, address, *, failed=False):
     for _ in range(65):
         paths = list(root.glob("**/session.json"))
@@ -184,12 +243,14 @@ def assert_x11_navigation(browser, root, url, events):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("browser", type=Path)
-    parser.add_argument("--x11-navigation", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--x11-navigation", action="store_true")
+    mode.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
     exe = args.browser.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="ruzt-desktop-smoke-") as folder, web_fixture() as (url, events):
         root = Path(folder)
-        env = profile_env(root, url + "/redirect")
+        env = profile_env(root, url + ("/youtube" if args.youtube else "/redirect"))
         launch = exe
         if os.name == "nt":
             # An upgrade must discard the old global block of the fixture host.
@@ -204,11 +265,14 @@ def main():
         with (root / "browser.log").open("w+") as log:
             browser = subprocess.Popen([launch], cwd=root, env=env, stdout=log, stderr=log)
             try:
-                assert_paint(events, "first")
+                if args.youtube:
+                    assert_youtube(events)
+                else:
+                    assert_paint(events, "first")
+                    assert_saved_address(root, url + "/first")
+                    if args.x11_navigation:
+                        assert_x11_navigation(browser, root, url, events)
                 assert browser.poll() is None, f"browser exited: {browser.returncode}"
-                assert_saved_address(root, url + "/first")
-                if args.x11_navigation:
-                    assert_x11_navigation(browser, root, url, events)
             except (AssertionError, subprocess.SubprocessError):
                 print(f"Browser exit status: {browser.poll()}")
                 log.seek(0)

@@ -83,12 +83,13 @@ def main():
             navigate(url + "/media")
             assert_media(events)
             if args.youtube:
-                port = adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{pid}")
+                navigate(YOUTUBE_URL)
+                find("Me at the zoo - YouTube", "android.webkit.WebView")
+                debug_port = adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{pid}")
                 try:
-                    navigate(YOUTUBE_URL)
-                    assert_youtube_cdp(int(port))
+                    assert_youtube_cdp(int(debug_port))
                 finally:
-                    adb("forward", "--remove", f"tcp:{port}")
+                    adb("forward", "--remove", f"tcp:{debug_port}")
             assert adb("shell", "pidof", PACKAGE) == pid, "browser restarted during playback"
         except Exception:
             print([(n.get("class"), n.get("text")) for n in nodes() if n.get("text")])

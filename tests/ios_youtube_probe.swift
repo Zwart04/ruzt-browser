@@ -36,7 +36,7 @@ func installYouTubeProbe(_ controller: WKUserContentController) {
     }
     """
     let world = WKContentWorld.world(name: "RuztPlaybackProbe")
-    controller.addScriptMessageHandler(YouTubeProbe(endpoint: endpoint), contentWorld: world, name: "playback")
+    controller.add(YouTubeProbe(endpoint: endpoint), contentWorld: world, name: "playback")
     controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd,
         forMainFrameOnly: true, in: world))
 }

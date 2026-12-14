@@ -52,11 +52,14 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if self.path == "/media":
+        if self.path in ("/media", "/youtube-probe"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(MEDIA_PAGE)
+            # WebView2 adds unpacked extensions asynchronously after the first navigation.
+            self.wfile.write(MEDIA_PAGE if self.path == "/media" else
+                             b'<!doctype html><meta http-equiv="refresh" content="1"><title>Waiting for playback observer</title>')
             return
         if self.path == "/playback.mp4":
             self.send_video()
@@ -237,25 +240,35 @@ def assert_youtube_report(events):
             break
         if event.startswith("youtube/"):
             last = json.loads(event.removeprefix("youtube/"))
+            assert not last.get("blocked"), "YouTube requires sign-in to confirm this client is not a bot"
             if last.get("passed"):
                 print(f"YouTube watch page: {last}")
                 return
     raise AssertionError(f"YouTube watch page did not present advancing frames; last sample: {last}")
 
 
-def install_youtube_probe(root):
+def install_youtube_probe(root, start):
     extension = root / "extensions" / "youtube-playback"
     extension.mkdir(parents=True)
+    matches = ["https://www.youtube.com/*"]
+    script = YOUTUBE_PROBE.read_text(encoding="utf-8")
+    script += "\nif (location.protocol === 'https:' && location.hostname === 'www.youtube.com' && location.pathname === '/watch') {\n"
+    script += "    observeYoutube(state => document.title = 'Ruzt playback: ' + JSON.stringify(state));\n}\n"
+    if os.name == "nt":
+        matches.append("http://127.0.0.1/*")
+        script += f"if (location.href === {json.dumps(start)}) location.replace({json.dumps(YOUTUBE_URL)});\n"
     (extension / "manifest.json").write_text(json.dumps({
         "manifest_version": 3, "name": "YouTube playback probe", "version": "1.0.0",
-        "content_scripts": [{"matches": ["https://www.youtube.com/*"], "js": ["observe.js"]}],
+        "content_scripts": [{"matches": matches, "js": ["observe.js"]}],
     }), encoding="utf-8")
-    (extension / "observe.js").write_text(YOUTUBE_PROBE.read_text(encoding="utf-8") +
-        "\nobserveYoutube(state => document.title = 'Ruzt playback: ' + JSON.stringify(state));\n", encoding="utf-8")
+    (extension / "observe.js").write_text(script, encoding="utf-8")
 
 
 def assert_youtube_session(browser, root):
-    path = (root / "home/Library/Application Support/Ruzt" if sys.platform == "darwin" else root / "config/ruzt") / "session.json"
+    config_dir = {
+        "darwin": "home/Library/Application Support/Ruzt", "win32": "config/Ruzt",
+    }.get(sys.platform, "config/ruzt")
+    path = root / config_dir / "session.json"
     prefix = "Ruzt playback: "
     deadline = time.monotonic() + 35
     last = None
@@ -265,6 +278,7 @@ def assert_youtube_session(browser, root):
             title = json.loads(path.read_text(encoding="utf-8"))["tabs"][0]["title"]
             if title.startswith(prefix):
                 last = json.loads(title.removeprefix(prefix))
+                assert not last.get("blocked"), "YouTube requires sign-in to confirm this client is not a bot"
                 if last.get("passed"):
                     print(f"YouTube watch page: {last}")
                     return
@@ -274,18 +288,6 @@ def assert_youtube_session(browser, root):
 
 def assert_youtube_cdp(port):
     subprocess.run(["node", str(YOUTUBE_PROBE.with_name("youtube_cdp.mjs")), str(port)], check=True, timeout=40)
-
-
-def webview2_debug_port(profile):
-    # Each environment (trusted chrome and web tabs) gets its own loopback port.
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        for marker in profile.rglob("DevToolsActivePort"):
-            lines = marker.read_text(encoding="utf-8").splitlines()
-            if lines:
-                return int(lines[0])
-        time.sleep(0.1)
-    raise AssertionError("WebView2 tab profile did not create a DevTools port")
 
 
 def assert_saved_address(root, address, *, failed=False):
@@ -352,14 +354,12 @@ def main():
     exe = args.browser.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="ruzt-desktop-smoke-") as folder, web_fixture() as (url, events):
         root = Path(folder)
-        start = YOUTUBE_URL if args.youtube else url + ("/media" if args.media else "/redirect")
+        start = url + ("/media" if args.media else "/redirect")
+        if args.youtube:
+            start = url + "/youtube-probe" if os.name == "nt" else YOUTUBE_URL
+            install_youtube_probe(root, start)
         env = profile_env(root, start)
         launch = exe
-        if args.youtube:
-            if os.name == "nt":
-                env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=0"
-            else:
-                install_youtube_probe(root)
         if os.name == "nt":
             # An upgrade must discard the old global block of the fixture host.
             config = root / "config" / "Ruzt"
@@ -376,10 +376,7 @@ def main():
                 if args.media:
                     assert_media(events)
                 elif args.youtube:
-                    if os.name == "nt":
-                        assert_youtube_cdp(webview2_debug_port(root / (exe.name + ".WebView2")))
-                    else:
-                        assert_youtube_session(browser, root)
+                    assert_youtube_session(browser, root)
                 else:
                     assert_paint(events, "first")
                     assert_saved_address(root, url + "/first")

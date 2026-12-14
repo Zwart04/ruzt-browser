@@ -26,7 +26,7 @@ try {
     const expression = `new Promise(resolve => {
         ${probe}
         let last = null;
-        observeYoutube(state => { last = state; if (state.passed) resolve(state); });
+        observeYoutube(state => { last = state; if (state.passed || state.blocked) resolve(state); });
         setTimeout(() => resolve(last), ${Math.max(0, deadline - Date.now())});
     })`;
     const state = await new Promise((resolve, reject) => {
@@ -44,6 +44,7 @@ try {
         ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate',
             params: { expression, awaitPromise: true, returnByValue: true } }));
     });
+    if (state?.blocked) throw new Error('YouTube requires sign-in to confirm this client is not a bot');
     if (!state?.passed) throw new Error(`YouTube frames did not advance: ${JSON.stringify(state)}`);
     console.log(`YouTube watch page: ${JSON.stringify(state)}`);
 } finally {

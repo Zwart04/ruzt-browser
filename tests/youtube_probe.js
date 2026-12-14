@@ -16,6 +16,12 @@ function observeYoutube(report) {
             }
             video?.requestVideoFrameCallback?.(frame);
         }
+        if ((!video || video.readyState === 0) &&
+            /sign in to confirm[^.!?]{0,50}not a bot/i.test(document.body?.innerText ?? '')) {
+            clearInterval(timer);
+            report({blocked: true});
+            return;
+        }
         if (!video || document.querySelector('.ad-showing')) {
             started = false;
             report({title: document.title, playerError: document.querySelector('.ytp-error-content-wrap')?.innerText});

@@ -196,9 +196,10 @@ beside every artifact.
 
 [Candidate CI run](https://github.com/Zwart04/ruzt-browser/actions/runs/49218282826)
 passed native smoke checks for WebKitGTK under Xvfb, WebView2, WKWebView,
-and the APK on an Android 15 emulator. These checks do not replace the
-hardware and installation tests in
-[`progres.md`](progres.md#6-gerbang-verifikasi-sebelum-rilis-berikutnya).
+and the APK on an Android 15 emulator. Google Earth rendered and zoomed on
+Debian 13 x86_64 with WebKitGTK 2.54.3 under Xvfb (2026-12-14); YouTube
+loaded but video did not start in that environment. See the remaining gates
+in [`progres.md`](progres.md#6-gerbang-verifikasi-sebelum-rilis-berikutnya).
 
 The Release workflow runs manually on an existing version tag and only
 creates a draft. Publish it only after the release checklist passes.

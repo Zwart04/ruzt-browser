@@ -198,7 +198,9 @@ Perubahan dari temuan itu:
 - [x] Tema gelap mengikuti preferensi sistem dan kepiting berubah antar-frame pada setup (Xvfb, Debian 13, 2026-12-12).
 - [ ] Resize dan interaksi ulang pada GNOME Wayland fisik, termasuk skala 125% dan 150%.
 - [ ] Uji perangkat fisik dan pemasangan paket pada Windows/macOS/Android; build dan uji iOS di simulator atau perangkat.
-- [ ] Pemutaran YouTube, render 3D Google Earth, dan soak lintas platform. Kedua situs sempat terbuka di Linux (Debian 13, 2026-12-12); itu bukan verifikasi media atau 3D.
+- [x] Google Earth menampilkan globe 3D dan merespons zoom di Debian 13 x86_64, WebKitGTK 2.54.3, Xvfb (2026-12-14). Akselerasi GPU fisik belum diuji.
+- [ ] YouTube terbuka tanpa crash, tetapi pemutar tetap di `0:00` pada Debian 13 x86_64, WebKitGTK 2.54.3, Xvfb (2026-12-14). Video lokal VP8/WebM dan H.264/MediaSource masing-masing mendekode 13 frame dalam sekitar satu detik. Kontrol WebKitGTK tanpa Ruzt juga belum membuktikan pemutaran YouTube; penyebab belum terkonfirmasi.
+- [ ] Uji durasi panjang lintas platform.
 - [ ] Verifikasi checksum paket rilis berikutnya dan tandatangani paket; tinjau peringatan audit sebelum publikasi.
 
 Audit CI lulus dengan pengecualian `RUSTSEC-2026-0293` dan lima peringatan, termasuk `glib` (`RUSTSEC-2024-0429`). Hasil smoke CI tidak menggantikan uji perangkat fisik.

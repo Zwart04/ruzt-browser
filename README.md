@@ -41,9 +41,9 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
 - **First-run welcome** — a multi-step setup wizard (walking-crab
   animation, sidebar vs tab-strip, letter vs site icons, window-control
   style, start page, shortcuts) shown only on first launch.
-- **Built-in adblock** — Windows filters requests through WebView2.
-  Linux and macOS apply cosmetic filters; Ruzt does not provide network
-  ad blocking on those platforms.
+- **Built-in adblock** — Windows blocks requests to domains from unconditional
+  filter rules through WebView2. Linux and macOS apply cosmetic filters;
+  Ruzt does not provide network ad blocking on those platforms.
 - **Downloads & torrents** — HTTP downloads are tracked in the sidebar
   (saved to `Downloads/Ruzt`); paste a `magnet:` link to torrent via the
   embedded librqbit engine.
@@ -57,9 +57,9 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
   last-write-wins), so the user chooses the transport (Syncthing,
   Dropbox, iCloud Drive, a USB folder). Unsupported capabilities return
   explicit errors instead of fake success.
-- **Update check** — once per launch Ruzt asks the GitHub Releases feed for
-  the newest tag and shows an **Update** pill in the toolbar when it is newer
-  than the running build; clicking it opens the release page. No identifier,
+- **Update check** — once per desktop launch Ruzt asks GitHub Releases for
+  the latest published version. When it is newer than the running build,
+  the **Update** button opens the release page. No account identifier,
   no cookie, no browsing data, no background updater. Turn it off with
   `"update_check": false` in `settings.json` or `RUZT_UPDATE_CHECK=0`
   (details in [SECURITY.md](SECURITY.md)). The published `v0.1.6` predates it.
@@ -183,7 +183,7 @@ beside every artifact.
 - **Linux — .deb**: [ruzt-browser_0.1.6_amd64.deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb)
   · `sudo apt install ./ruzt-browser_0.1.6_amd64.deb`
 - **Linux — tarball**: [ruzt-browser-0.1.6-linux-x86_64.tar.gz](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz)
-  · extract and run `./ruzt-browser` with WebKitGTK 4.1 present
+  · extract and run `./target/release/ruzt-browser` (WebKitGTK 4.1, glibc 2.39+)
 - **Windows — .zip**: [ruzt-browser-0.1.6-windows-x86_64.zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip)
   · unzip and run `ruzt-browser.exe`; unsigned (SmartScreen → More info → Run)
 - **macOS — .dmg**: [ruzt-browser-0.1.6-macos.dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg)

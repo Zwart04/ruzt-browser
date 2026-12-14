@@ -1478,11 +1478,9 @@ impl App {
         let builder = extensions::apply_extension_config(builder);
         let view = window.build_view(builder, page)?;
         #[cfg(target_os = "windows")]
-        {
-            connect_windows_shortcuts(&view, proxy.clone());
-            connect_windows_load_diagnostics(&view);
-            adblock::apply_windows(&view);
-        }
+        connect_windows_shortcuts(&view, proxy.clone());
+        #[cfg(target_os = "windows")]
+        adblock::apply_windows(&view);
         // WebKitGTK reports TLS and provisional load failures separately.
         #[cfg(target_os = "linux")]
         {
@@ -2744,35 +2742,6 @@ impl ApplicationHandler<UserEvent> for App {
         event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
             Instant::now() + std::time::Duration::from_secs(5),
         ));
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn connect_windows_load_diagnostics(view: &WebView) {
-    use webview2_com::{Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler};
-    use windows::core::BOOL;
-    use wry::WebViewExtWindows;
-
-    let handler = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
-        let Some(args) = args else {
-            return Ok(());
-        };
-        let mut success = BOOL::default();
-        let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
-        unsafe {
-            args.IsSuccess(&mut success)?;
-            if !success.as_bool() {
-                args.WebErrorStatus(&mut status)?;
-                if status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
-                    eprintln!("[ruzt] WebView2 navigation failed: {status:?}");
-                }
-            }
-        }
-        Ok(())
-    }));
-    let mut token = 0;
-    if let Err(err) = unsafe { view.webview().add_NavigationCompleted(&handler, &mut token) } {
-        eprintln!("[ruzt] WebView2 navigation diagnostics unavailable: {err}");
     }
 }
 

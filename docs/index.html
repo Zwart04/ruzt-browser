@@ -314,8 +314,8 @@
       <div class="card">
         <h3>Linux — tarball</h3>
         <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz">ruzt-browser-0.1.6-linux-x86_64.tar.gz</a></p>
-        <p class="mono">tar xzf ruzt-browser-0.1.6-linux-x86_64.tar.gz &amp;&amp; ./ruzt-browser</p>
-        <p>For any x86_64 distro with WebKitGTK 4.1 present. Glibc 2.39 or older is enough for the released build.</p>
+        <p class="mono">tar xzf ruzt-browser-0.1.6-linux-x86_64.tar.gz &amp;&amp; ./target/release/ruzt-browser</p>
+        <p>Requires x86_64 Linux, WebKitGTK 4.1, and glibc 2.39 or later.</p>
       </div>
       <div class="card">
         <h3>Windows — .zip</h3>
@@ -341,8 +341,8 @@
 
   <section class="block" id="updates">
     <span class="tag">Updates</span>
-    <h2>It asks once, and only the once.</h2>
-    <p class="sub">Ruzt checks the GitHub Releases feed for a newer tag as the app starts, and puts an <b>Update available</b> pill in the toolbar when there is one. That request is the only network call the browser makes on its own behalf — there is no telemetry, no account and no background updater. Turn it off in the settings file with <code>"update_check": false</code>, or for a single run with <code>RUZT_UPDATE_CHECK=0</code>.</p>
+    <h2>Know when a release is ready.</h2>
+    <p class="sub">Ruzt checks GitHub Releases once per desktop launch. If a newer version is available, the toolbar’s <b>Update</b> button opens its release page. No automatic installation. Disable the check with <code>"update_check": false</code> in <code>settings.json</code> or <code>RUZT_UPDATE_CHECK=0</code> for one run.</p>
     <p class="note">Unreleased change: it is in the development tree, not in the published v0.1.6 download.</p>
   </section>
 

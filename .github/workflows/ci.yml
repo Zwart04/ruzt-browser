@@ -59,7 +59,7 @@ jobs:
           targets: x86_64-pc-windows-msvc
       - name: Build
         run: cargo build --release -p ruzt-desktop --target x86_64-pc-windows-msvc
-      - name: Test WebView2 startup and redirect
+      - name: Test WebView2 startup and redirect with a legacy adblock cache
         run: python -X utf8 -Bu tests/desktop_runtime.py target/x86_64-pc-windows-msvc/release/ruzt-browser.exe
       - uses: actions/upload-artifact@v4
         with:

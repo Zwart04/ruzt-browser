@@ -2,15 +2,15 @@
 //!
 //! Rules: a compact bundled seed list plus downloadable EasyList /
 //! EasyPrivacy (cached on disk, refreshed weekly in a background thread).
-//! Only network domain rules (`||domain^`) and cosmetic rules are parsed;
-//! exceptions (`@@`) are counted but not applied in this version.
+//! Only unconditional network domain rules (`||domain^`) and cosmetic rules
+//! are parsed; network exceptions (`@@`) are not supported.
 //!
 //! Application per platform:
 //! Windows uses WebView2 request filtering. Linux and macOS use cosmetic
 //! filtering; network blocking is not provided by this adapter.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -128,16 +128,20 @@ pub fn parse_list(text: &str, into: &mut RuleSet) {
         if line.is_empty() || line.starts_with('!') || line.starts_with('[') {
             continue;
         }
-        if let Some(host) = line.strip_prefix("||") {
-            let host = host.split('^').next().unwrap_or(host).trim_matches('/');
-            if !host.is_empty() && !host.contains('*') && !host.contains('/') && !host.contains(' ')
-            {
-                into.hosts.insert(host.to_lowercase());
+        if let Some(rule) = line.strip_prefix("||") {
+            // ponytail: exact domain rules only until the matcher understands paths and options.
+            if let Some(host) = rule.strip_suffix('^').filter(|host| {
+                !host.is_empty()
+                    && host
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+            }) {
+                into.hosts.insert(host.to_ascii_lowercase());
             }
             continue;
         }
         if line.starts_with("@@") {
-            continue; // exceptions: counted by parser users, not applied in v1
+            continue;
         }
         if let Some((domains, selector)) = line.split_once("##") {
             let selector = selector.trim();
@@ -200,8 +204,12 @@ fn cache_path() -> PathBuf {
     crate::config_dir_path().join("adblock-cache.json")
 }
 
+// Unversioned caches may contain scoped rules misparsed as global blocks.
+const CACHE_VERSION: u32 = 1;
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CacheFile {
+    version: u32,
     fetched_at: u64,
     hosts: Vec<String>,
     cosmetic_global: Vec<String>,
@@ -215,9 +223,12 @@ fn now_epoch() -> u64 {
         .unwrap_or(0)
 }
 
-fn load_cache() -> Option<(RuleSet, u64)> {
-    let text = std::fs::read_to_string(cache_path()).ok()?;
+fn load_cache(path: &Path) -> Option<(RuleSet, u64)> {
+    let text = std::fs::read_to_string(path).ok()?;
     let cache: CacheFile = serde_json::from_str(&text).ok()?;
+    if cache.version != CACHE_VERSION {
+        return None;
+    }
     Some((
         RuleSet {
             hosts: cache.hosts.into_iter().collect(),
@@ -230,6 +241,7 @@ fn load_cache() -> Option<(RuleSet, u64)> {
 
 fn save_cache(rules: &RuleSet) {
     let cache = CacheFile {
+        version: CACHE_VERSION,
         fetched_at: now_epoch(),
         hosts: rules.hosts.iter().cloned().collect(),
         cosmetic_global: rules.cosmetic_global.clone(),
@@ -258,7 +270,7 @@ pub fn rules() -> Arc<RuleSet> {
 pub fn init() {
     let mut initial = RuleSet::seed();
     let mut stale = true;
-    if let Some((cached, fetched_at)) = load_cache() {
+    if let Some((cached, fetched_at)) = load_cache(&cache_path()) {
         initial = cached;
         stale = now_epoch().saturating_sub(fetched_at) > 7 * 24 * 3600;
         eprintln!(
@@ -383,15 +395,28 @@ mod tests {
     fn parses_domain_and_cosmetic_rules() {
         let mut rules = RuleSet::default();
         parse_list(
-            "||doubleclick.net^\n||ads.example.com^/banner\n##.global-ad\nnews-site.com##.sponsored\n@@||doubleclick.net^\n! comment\n",
+            "||doubleclick.net^\n||127.0.0.1^$third-party,domain=example.com\n||ads.example.com/banner\n##.global-ad\nnews-site.com##.sponsored\n",
             &mut rules,
         );
-        assert!(rules.hosts.contains("doubleclick.net"));
-        assert!(rules.hosts.contains("ads.example.com"));
+        assert!(!rules.should_block_url("http://127.0.0.1:8080/probe/first"));
+        assert!(!rules.should_block_url("https://ads.example.com/index.html"));
         assert!(rules.cosmetic_global.contains(&".global-ad".to_string()));
         assert!(rules.cosmetic_by_host.contains_key("news-site.com"));
         assert!(rules.should_block_url("https://sub.doubleclick.net/x.js"));
         assert!(!rules.should_block_url("https://example.com/index.html"));
+    }
+
+    #[test]
+    fn ignores_cache_written_by_the_old_matcher() {
+        let path = std::env::temp_dir().join(format!("ruzt-adblock-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"{"fetched_at":1,"hosts":["127.0.0.1"],"cosmetic_global":[],"cosmetic_by_host":{}}"#,
+        )
+        .unwrap();
+        let loaded = load_cache(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(loaded.is_none());
     }
 
     #[test]

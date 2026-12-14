@@ -190,10 +190,19 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ruzt-desktop-smoke-") as folder, web_fixture() as (url, events):
         root = Path(folder)
         env = profile_env(root, url + "/redirect")
-        # WebView2's default tab profile is stored beside the executable.
-        launch = [shutil.copyfile(exe, root / exe.name) if os.name == "nt" else exe]
+        launch = exe
+        if os.name == "nt":
+            # An upgrade must discard the old global block of the fixture host.
+            config = root / "config" / "Ruzt"
+            config.mkdir()
+            (config / "adblock-cache.json").write_text(json.dumps({
+                "fetched_at": int(time.time()), "hosts": ["127.0.0.1"],
+                "cosmetic_global": [], "cosmetic_by_host": {},
+            }), encoding="utf-8")
+            # WebView2's default tab profile is stored beside the executable.
+            launch = shutil.copyfile(exe, root / exe.name)
         with (root / "browser.log").open("w+") as log:
-            browser = subprocess.Popen(launch, cwd=root, env=env, stdout=log, stderr=log)
+            browser = subprocess.Popen([launch], cwd=root, env=env, stdout=log, stderr=log)
             try:
                 assert_paint(events, "first")
                 assert browser.poll() is None, f"browser exited: {browser.returncode}"

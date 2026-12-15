@@ -429,7 +429,11 @@ def assert_endurance(browser, root, url, events):
         assert_paint(events, 'first')
         time.sleep(5)
         assert sample('closed') <= baseline + 2, f"process accumulation at cycle {cycle+1}"
-    print('Completed one hour idle and 30 tab/video/reload cycles')
+    # Separate transient decode buffers from memory retained after the workload.
+    for _ in range(5):
+        time.sleep(60)
+        assert sample('recovery') <= baseline + 2, 'process accumulation after cooldown'
+    print('Completed one hour idle, 30 tab/video/reload cycles and five minutes recovery')
 
 
 def assert_x11_navigation(browser, root, url, events):
@@ -442,6 +446,18 @@ def assert_x11_navigation(browser, root, url, events):
 
     window = xdo("search", "--sync", "--onlyvisible", "--pid", str(browser.pid), "--name", "^Ruzt Browser$").splitlines()[0]
     xdo("windowfocus", "--sync", window)
+    def web_processes():
+        return {proc for proc, name in linux_processes(browser) if name.startswith("WebKitWebProces")}
+
+    # The page must stay separate from the toolbar. Opening Downloads should
+    # resize the page without allocating another privileged WebKit process.
+    initial = web_processes()
+    assert len(initial) >= 2, f"missing separate content renderer: {initial}"
+    xdo("key", "ctrl+j")
+    assert_paint(events, "first")
+    assert web_processes() == initial, "Downloads started a separate renderer"
+    xdo("key", "Escape")
+    assert_paint(events, "first")
     for filename in ("check.txt", "check (1).txt"):
         navigate(url + "/attachment")
         target = root / "downloads" / filename
@@ -518,9 +534,6 @@ def assert_x11_navigation(browser, root, url, events):
             reports.add(event)
     assert reports == {"page/isolated", "addon/alpha/alpha", "addon/beta/beta"}, reports
     print("Two content scripts have independent storage; page has no extension storage API")
-
-    def web_processes():
-        return {proc for proc, name in linux_processes(browser) if name.startswith("WebKitWebProces")}
 
     existing = web_processes()
     # Ctrl+L when the new tab already owns keyboard focus must not reselect

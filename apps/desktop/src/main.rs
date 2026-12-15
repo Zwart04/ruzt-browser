@@ -2523,8 +2523,13 @@ impl App {
         let Some(active) = self.active_tab else {
             return;
         };
-        // Records-only view for planning (handles live in TabView).
-        let records: Vec<TabRecord> = self.tabs.iter().map(|t| t.record.clone()).collect();
+        // Restored metadata cannot be evicted. Avoid copying URLs and titles
+        // on every maintenance tick when only the foreground view is live.
+        let live = self.tabs.iter().filter(|t| t.record.state.holds_renderer());
+        if !live.clone().any(|t| self.can_discard(t)) {
+            return;
+        }
+        let records: Vec<TabRecord> = live.map(|t| t.record.clone()).collect();
         let plan = plan_eviction(
             &records,
             now_s(),
@@ -3302,6 +3307,15 @@ impl App {
         let builder = WebViewBuilder::new_with_web_context(&mut context);
         #[cfg(not(target_os = "windows"))]
         let builder = WebViewBuilder::new();
+        // Only bundled UI shares the toolbar's ephemeral WebKit process.
+        // Tabs and previews must never join this privileged renderer.
+        #[cfg(target_os = "linux")]
+        let builder = if let Some(bar) = &self.topbar {
+            use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
+            builder.with_related_view(bar.webview())
+        } else {
+            builder
+        };
         let view = window.build_view(
             builder
                 .with_visible(visible)

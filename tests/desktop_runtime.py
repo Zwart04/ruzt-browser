@@ -49,6 +49,8 @@ class Fixture(BaseHTTPRequestHandler):
     download = b"Ruzt download check\n"
 
     def do_GET(self):
+        if self.path == '/first' and getattr(self.server, 'report_start', False):
+            self.server.events.put('first-request')
         if self.path.startswith("/probe/"):
             self.server.events.put(self.path.removeprefix("/probe/"))
             self.send_response(204)
@@ -249,9 +251,10 @@ addEventListener('resize', report);
 
 
 @contextlib.contextmanager
-def web_fixture():
+def web_fixture(*, report_start=False):
     with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
         server.events = queue.Queue()
+        server.report_start = report_start
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         host = "localhost" if sys.platform == "darwin" else "127.0.0.1"

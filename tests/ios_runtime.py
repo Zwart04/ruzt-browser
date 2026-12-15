@@ -35,7 +35,7 @@ def main():
     arch = platform.machine()
     print(f"macOS {platform.mac_ver()[0]} {arch}, {runtime['name']}, {device['name']}")
 
-    with tempfile.TemporaryDirectory(prefix="ruzt-ios-smoke-") as folder, web_fixture() as (url, events):
+    with tempfile.TemporaryDirectory(prefix="ruzt-ios-smoke-") as folder, web_fixture(report_start=True) as (url, events):
         app = Path(folder) / "RuztBrowser.app"
         app.mkdir()
         info = plistlib.loads((source / "Info.plist").read_bytes())
@@ -79,6 +79,9 @@ def main():
                 # LaunchServices can still be slow after first boot. Keep
                 # the actual page and playback deadlines separate.
                 print(simctl("launch", "--terminate-running-process", udid, bundle, env=env, timeout=180))
+                if address == url + '/first':
+                    # simctl returns before the cold WebContent process requests its first URL.
+                    assert events.get(timeout=60) == 'first-request'
                 check(events)
         finally:
             try:

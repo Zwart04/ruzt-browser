@@ -302,13 +302,6 @@ fn connect_downloads(
     use gtk::prelude::WidgetExt;
     use webkit2gtk::{DownloadExt, WebContextExt};
     context.connect_download_started(move |_, download| {
-        let Some(tab_id) = download
-            .web_view()
-            .and_then(|v| v.widget_name().parse::<u64>().ok())
-        else {
-            download.cancel();
-            return;
-        };
         let destination = Rc::new(RefCell::new(None));
         let failed = Rc::new(Cell::new(false));
         download.connect_failed({
@@ -320,11 +313,17 @@ fn connect_downloads(
             let proxy = proxy.clone();
             let destination = destination.clone();
             move |download, name| {
+                // WebKit can report a download without an originating view. Zero is
+                // reserved: protect all live views until that transfer finishes.
+                let tab_id = download
+                    .web_view()
+                    .and_then(|v| v.widget_name().parse::<u64>().ok())
+                    .unwrap_or(0);
                 let mut pending = pending.borrow_mut();
                 let path = unique_download_path(&downloads_dir(), name.as_ref(), &pending);
                 let text = path.display().to_string();
                 pending.0.push((tab_id, String::new(), path.clone()));
-                *destination.borrow_mut() = Some(path);
+                *destination.borrow_mut() = Some((tab_id, path));
                 drop(pending);
                 let _ = proxy.send_event(UserEvent::DownloadStarted {
                     tab_id,
@@ -337,7 +336,7 @@ fn connect_downloads(
         let pending = pending.clone();
         let proxy = proxy.clone();
         download.connect_finished(move |_| {
-            if let Some(path) = destination.borrow_mut().take() {
+            if let Some((tab_id, path)) = destination.borrow_mut().take() {
                 pending.borrow_mut().finish(tab_id, "", Some(&path));
                 let _ = proxy.send_event(UserEvent::DownloadFinished {
                     tab_id,
@@ -1544,6 +1543,12 @@ impl App {
             && tab.view.is_some()
             && tab.record.state == TabLifecycle::Background
             && tab.record.is_auto_evictable()
+            && !self
+                .pending_downloads
+                .borrow()
+                .0
+                .iter()
+                .any(|(id, _, _)| *id == 0)
     }
 
     fn tab_json(&self, t: &TabView, icons: bool) -> String {

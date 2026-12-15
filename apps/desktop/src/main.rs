@@ -1421,6 +1421,8 @@ impl App {
                 let shown = bounds.is_some() && self.panel != Some(Panel::Settings);
                 if tab.shown.replace(shown) != shown {
                     let _ = view.set_visible(shown);
+                    #[cfg(target_os = "windows")]
+                    set_windows_memory_target(view, shown);
                     #[cfg(target_os = "linux")]
                     if shown {
                         tab.visibility_epoch
@@ -3991,6 +3993,28 @@ impl ApplicationHandler<UserEvent> for App {
         };
         self.next_maintenance = Some(deadline);
         event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(deadline));
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn set_windows_memory_target(view: &WebView, visible: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use windows::core::Interface;
+    use wry::WebViewExtWindows;
+
+    // Older Evergreen runtimes only support the visibility hint. Never suspend
+    // the renderer: background media, forms and transfers must remain live.
+    let Ok(core) = view.webview().cast::<ICoreWebView2_19>() else {
+        return;
+    };
+    let level = if visible {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    };
+    // SAFETY: the view and its COM interface belong to this UI thread.
+    if let Err(err) = unsafe { core.SetMemoryUsageTargetLevel(level) } {
+        eprintln!("[ruzt] WebView2 memory hint unavailable: {err}");
     }
 }
 

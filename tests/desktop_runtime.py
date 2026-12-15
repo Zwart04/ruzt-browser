@@ -86,7 +86,9 @@ video.src ='''))
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.end_headers()
             self.wfile.write(b'''<!doctype html><title>Photo editor</title><body>
+<a id="next" style="display:block;height:80px">Next image</a>
 <script>
+document.getElementById('next').href = '/gallery-' + (Number(location.pathname.split('-')[1]) + 1);
 // A 48 MiB editable raster with four visible canvas layers and a long list.
 const pixels = new Uint8ClampedArray(4096 * 3072 * 4);
 pixels.fill(187);
@@ -496,8 +498,7 @@ def compare_history_cache(exe):
                     if step in (4, 5):
                         xdo('mousemove', '--window', window, '116' if step == 4 else '144', '27', 'click', '1')
                     elif step:
-                        xdo('key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + f'/gallery-{page}')
-                        xdo('key', 'Return')
+                        xdo('mousemove', '--window', window, '270', '80', 'click', '1')
                     event = events.get(timeout=20)
                     assert event.startswith(f'editor/gallery-{page}/'), event
                     if saver:

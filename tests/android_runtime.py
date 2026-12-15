@@ -20,15 +20,21 @@ def main():
     parser.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
 
-    def adb(*parts):
-        return subprocess.check_output([args.adb, "-s", args.serial, *parts], text=True, timeout=25).strip()
+    def adb(*parts, stderr=None):
+        return subprocess.check_output([args.adb, "-s", args.serial, *parts], text=True, timeout=25, stderr=stderr).strip()
 
     assert adb("shell", "getprop", "ro.kernel.qemu") == "1", "use a disposable emulator, not a phone"
     assert f"package:{PACKAGE}" not in adb("shell", "pm", "list", "packages", PACKAGE).splitlines(), "Ruzt already installed on this emulator"
 
     def nodes():
         path = "/data/local/tmp/ruzt-smoke.xml"
-        adb("shell", "uiautomator", "dump", path)
+        # During cold start uiautomator can exit 0 without producing a tree.
+        # Never read a stale dump while find() is waiting for the first frame.
+        status = adb("shell", "uiautomator", "dump", path, stderr=subprocess.STDOUT)
+        if "null root node" in status:
+            return []
+        if path not in status:
+            raise AssertionError(f"UI dump failed: {status}")
         return list(ET.fromstring(adb("shell", "cat", path)).iter("node"))
 
     def find(text=None, klass=None):

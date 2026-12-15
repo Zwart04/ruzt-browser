@@ -292,13 +292,48 @@ impl PendingDownloads {
     }
 }
 
+// Wry 0.57 unconditionally adds a default destination handler for every
+// WebView. Remove only that new handler, before the first page can load.
+#[cfg(target_os = "linux")]
+fn detach_wry_downloads(
+    context: &webkit2gtk::WebContext,
+    own: Option<&gtk::glib::SignalHandlerId>,
+) {
+    use gtk::glib::{gobject_ffi as ffi, prelude::*, subclass::SignalId, translate::IntoGlib};
+    let signal =
+        SignalId::lookup("download-started", context.type_()).expect("WebKit download signal");
+    if let Some(id) = own {
+        context.block_signal(id);
+    }
+    // SAFETY: this live, application-owned context is only accessed on the GTK
+    // thread. With our handler blocked, the only listener is Wry's new one.
+    unsafe {
+        let object = context.as_ptr().cast();
+        let id = ffi::g_signal_handler_find(
+            object,
+            ffi::G_SIGNAL_MATCH_ID | ffi::G_SIGNAL_MATCH_UNBLOCKED,
+            signal.into_glib(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        if id != 0 {
+            ffi::g_signal_handler_disconnect(object, id);
+        }
+    }
+    if let Some(id) = own {
+        context.unblock_signal(id);
+    }
+}
+
 // Wry registers downloads on the whole GTK context, not on the originating tab.
 #[cfg(target_os = "linux")]
 fn connect_downloads(
     context: &webkit2gtk::WebContext,
     pending: Rc<RefCell<PendingDownloads>>,
     proxy: EventLoopProxy<UserEvent>,
-) {
+) -> gtk::glib::SignalHandlerId {
     use gtk::prelude::WidgetExt;
     use webkit2gtk::{DownloadExt, WebContextExt};
     context.connect_download_started(move |_, download| {
@@ -345,7 +380,7 @@ fn connect_downloads(
                 });
             }
         });
-    });
+    })
 }
 
 /// Downloads land in ~/Downloads/Ruzt (created on first use).
@@ -449,6 +484,8 @@ struct App {
     // Normal tabs share profile storage, never the privileged chrome context.
     #[cfg(target_os = "linux")]
     tab_context: Option<wry::WebContext>,
+    #[cfg(target_os = "linux")]
+    download_handler: Option<gtk::glib::SignalHandlerId>,
     sidebar: Option<WebView>,
     sidebar_shown: Cell<bool>,
     topbar: Option<WebView>,
@@ -2098,11 +2135,16 @@ impl App {
             }
             raw.set_is_muted(self.tabs[idx].record.muted);
             raw.set_widget_name(&tab_id.to_string());
+            let context = raw.context().ok_or(wry::Error::InitScriptError)?;
+            detach_wry_downloads(&context, self.download_handler.as_ref());
             if let Some(profile) = new_context {
                 self.tab_context = Some(profile);
                 use webkit2gtk::WebContextExt;
-                let context = raw.context().ok_or(wry::Error::InitScriptError)?;
-                connect_downloads(&context, self.pending_downloads.clone(), proxy.clone());
+                self.download_handler = Some(connect_downloads(
+                    &context,
+                    self.pending_downloads.clone(),
+                    proxy.clone(),
+                ));
                 let cache = gtk::glib::user_cache_dir().join("ruzt/favicons");
                 if let Some(path) = cache.to_str() {
                     context.set_favicon_database_directory(Some(path));

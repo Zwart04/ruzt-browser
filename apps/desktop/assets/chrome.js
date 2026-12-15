@@ -474,6 +474,7 @@ function applySettings(next) {
   if (prefs?.active !== next.active) resetSpaceForm();
   prefs = next;
   $('folder-path').textContent = next.folder;
+  $('memory-controls').hidden = next.memorySaver == null;
   $('version').textContent = `Ruzt Browser ${next.version}`;
   for (const field of document.querySelectorAll('[data-pref]')) {
     const value = next[field.dataset.pref];

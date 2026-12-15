@@ -397,6 +397,8 @@ struct App {
     theme_dark: bool,
     #[cfg(target_os = "linux")]
     last_theme_check: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    history_cache: bool,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     last_tab_drop: Option<Instant>,
     sidebar_mode: SidebarMode,
@@ -462,27 +464,21 @@ fn trim_heap() {
     unsafe { malloc_trim(0) };
 }
 
-fn total_ram_mib() -> u64 {
-    // Linux path; other platforms fall back to an 8 GiB assumption used
-    // only to pick a starting budget tier (documented approximation).
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
-            for line in meminfo.lines() {
-                if let Some(rest) = line.strip_prefix("MemTotal:") {
-                    let kib: u64 = rest
-                        .split_whitespace()
-                        .next()
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0);
-                    if kib > 0 {
-                        return kib / 1024;
-                    }
-                }
-            }
-        }
-    }
-    8 * 1024
+#[cfg(target_os = "linux")]
+fn linux_memory() -> Option<(u64, u64)> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let mib = |key: &str| {
+        info.lines()
+            .find_map(|line| line.strip_prefix(key))?
+            .split_whitespace()
+            .next()?
+            .parse::<u64>()
+            .ok()
+            .map(|kib| kib / 1024)
+    };
+    let total = mib("MemTotal:")?;
+    let available = mib("MemAvailable:")?;
+    (total > 0 && available <= total).then_some((total, available))
 }
 
 /// Well-known bare words that mean "take me to that site", so typing
@@ -976,6 +972,7 @@ struct Settings {
     language: String,
     zoom: u16,
     update_check: bool,
+    memory_saver: bool,
 }
 
 impl Default for Settings {
@@ -990,6 +987,7 @@ impl Default for Settings {
             startup: "restore".into(),
             language: "id".into(),
             zoom: 100,
+            memory_saver: false,
         }
     }
 }
@@ -1504,7 +1502,8 @@ impl App {
                 "layout": self.settings.layout, "controls": self.settings.controls,
                 "updates": self.settings.update_check, "active":self.active_space, "spaces":self.spaces,
                 "startup":self.settings.startup, "language":self.settings.language, "zoom":self.settings.zoom,
-                "version":current_version(), "folder":downloads_dir().display().to_string()
+                "version":current_version(), "folder":downloads_dir().display().to_string(),
+                "memorySaver":cfg!(target_os="linux").then_some(self.settings.memory_saver)
             }).to_string()),
             Some(Panel::Adblock) => {
                 let rules = adblock::rules();
@@ -1967,6 +1966,9 @@ impl App {
             use webkit2gtk::{UserContentManagerExt, WebViewExt as _};
             use wry::WebViewExtUnix;
             let raw = view.webview();
+            if !self.history_cache {
+                set_history_cache(&view, false);
+            }
             let manager = raw
                 .user_content_manager()
                 .ok_or(wry::Error::InitScriptError)?;
@@ -2453,6 +2455,8 @@ impl App {
         #[cfg(target_os = "windows")]
         let peek_builder = extensions::apply_extension_config(peek_builder);
         let view = window.build_view(peek_builder, self.regions(window.content_size()).2)?;
+        #[cfg(target_os = "linux")]
+        set_history_cache(&view, false);
         #[cfg(target_os = "linux")]
         if let Some(filter) = &self.network_filter {
             use webkit2gtk::WebViewExt;
@@ -3289,6 +3293,8 @@ impl App {
                     ("controls", "windows" | "macos") => settings.controls = value,
                     ("layout", "sidebar" | "tabstrip") => settings.layout = value,
                     ("updates", "true" | "false") => settings.update_check = value == "true",
+                    #[cfg(target_os = "linux")]
+                    ("memorySaver", "true" | "false") => settings.memory_saver = value == "true",
                     ("startup", "restore" | "newtab" | "home") => settings.startup = value,
                     (
                         "language",
@@ -3324,6 +3330,8 @@ impl App {
                     app.last_update_check = None;
                 }
                 app.settings = settings;
+                #[cfg(target_os = "linux")]
+                app.refresh_history_cache();
                 app.check_for_updates();
                 app.layout_all();
                 app.sync_chrome();
@@ -3612,11 +3620,29 @@ impl App {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn set_history_cache(view: &WebView, enabled: bool) {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    use wry::WebViewExtUnix;
+    if let Some(settings) = view.webview().settings() {
+        settings.set_enable_page_cache(enabled);
+    }
+}
+
 impl App {
     fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
         adblock::init();
         let settings = load_settings();
+        #[cfg(target_os = "linux")]
+        let memory = linux_memory();
+        #[cfg(target_os = "linux")]
+        let total = memory.map_or(8192, |(total, _)| total);
+        #[cfg(not(target_os = "linux"))]
+        let total = 8192;
         let mut app = Self {
+            #[cfg(target_os = "linux")]
+            history_cache: !settings.memory_saver
+                && memory.is_none_or(|(total, free)| keep_history_cache(total, free, true)),
             proxy: Some(proxy),
             settings,
             #[cfg(target_os = "linux")]
@@ -3626,15 +3652,25 @@ impl App {
             active_space: 1,
             next_tab_id: 1,
             next_handle: 1,
-            budget: Some(MemoryBudget::for_system(
-                total_ram_mib(),
-                PerformanceMode::Balanced,
-            )),
+            budget: Some(MemoryBudget::for_system(total, PerformanceMode::Balanced)),
             extensions_list: extensions::init_extensions(),
             ..Self::default()
         };
         app.check_for_updates();
         app
+    }
+
+    #[cfg(target_os = "linux")]
+    fn refresh_history_cache(&mut self) {
+        let enabled = !self.settings.memory_saver
+            && linux_memory()
+                .is_none_or(|(total, free)| keep_history_cache(total, free, self.history_cache));
+        if self.history_cache != enabled {
+            self.history_cache = enabled;
+            for view in self.tabs.iter().filter_map(|tab| tab.view.as_ref()) {
+                set_history_cache(view, enabled);
+            }
+        }
     }
 
     fn check_for_updates(&mut self) {
@@ -3830,6 +3866,7 @@ impl App {
             .is_none_or(|t| t.elapsed().as_secs() >= 10)
         {
             self.last_theme_check = Some(Instant::now());
+            self.refresh_history_cache();
             if let Some(proxy) = &self.proxy {
                 refresh_system_theme(proxy.clone());
             }

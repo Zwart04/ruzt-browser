@@ -62,6 +62,11 @@ jobs:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '1'
         run: xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --media
+      - name: Check heavy-page navigation and compare history memory
+        env:
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+        run: xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --history-memory
       - name: Test live YouTube in WebKitGTK
         if: env.RUZT_LIVE_PLAYBACK == 'true'
         env:

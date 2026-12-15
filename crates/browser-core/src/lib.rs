@@ -299,6 +299,16 @@ pub struct MemoryBudget {
     pub discard_after_s: u64,
 }
 
+/// Separate watermarks prevent a cache release from immediately re-enabling it.
+pub fn keep_history_cache(total_mib: u64, available_mib: u64, enabled: bool) -> bool {
+    let low = (total_mib / 8).clamp(512, 2048);
+    if enabled {
+        available_mib > low
+    } else {
+        available_mib >= low + low / 2
+    }
+}
+
 impl MemoryBudget {
     /// Initial tiers from MASTER_PROMPT §10, refined by mode.
     /// RAM alone never kills workloads: this only *permits* eviction
@@ -543,6 +553,16 @@ mod tests {
         let needs = restore_session(&mut tabs, TabId(0), &[]);
         assert_eq!(needs, vec![TabId(0)]);
         assert!(tabs.iter().all(|t| t.renderer.is_none()));
+    }
+
+    #[test]
+    fn history_cache_recovers_only_after_pressure_subsides() {
+        assert!(!keep_history_cache(8192, 1024, true));
+        assert!(!keep_history_cache(8192, 1200, false));
+        assert!(keep_history_cache(8192, 1200, true));
+        assert!(keep_history_cache(8192, 1536, false));
+        assert!(keep_history_cache(65536, 4096, true));
+        assert!(!keep_history_cache(4096, 500, true));
     }
 
     #[test]

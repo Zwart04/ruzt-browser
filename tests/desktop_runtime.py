@@ -81,6 +81,32 @@ video.src ='''))
             self.end_headers()
             self.wfile.write(b'(window.loaded ||= []).push(new URL(document.currentScript.src).hostname);')
             return
+        if self.path.startswith('/gallery-'):
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><title>Photo editor</title><body>
+<script>
+// A 48 MiB editable raster with four visible canvas layers and a long list.
+const pixels = new Uint8ClampedArray(4096 * 3072 * 4);
+pixels.fill(187);
+for (let i = 0; i < 4; i++) {
+    const layer = document.createElement('canvas');
+    layer.width = 2048; layer.height = 1536; layer.style.width = '40%';
+    layer.getContext('2d').putImageData(new ImageData(pixels.subarray(i * 12582912, (i+1) * 12582912), 2048), 0, 0);
+    document.body.append(layer);
+}
+for (let i = 0; i < 3000; i++) {
+    const item = document.createElement('p'); item.textContent = `Photo ${i}`; document.body.append(item);
+}
+addEventListener('pageshow', event => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const canvas = document.querySelector('canvas');
+    const value = canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3];
+    if (value === pixels[pixels.length - 1] && value === 187 && document.querySelectorAll('p').length === 3000)
+        fetch('/probe/editor' + location.pathname + '/' + event.persisted);
+})));
+</script>''')
+            return
         if self.path == '/long-page':
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
@@ -447,6 +473,55 @@ def report_native_memory(browser):
                        check=True, timeout=30)
 
 
+def compare_history_cache(exe):
+    def xdo(*args):
+        return subprocess.check_output(['xdotool', *args], text=True, timeout=10).strip()
+
+    for saver in (False, True):
+        with smoke_profile() as folder, web_fixture() as (url, events):
+            root = Path(folder)
+            env = profile_env(root, url + '/gallery-1')
+            config = root / 'config/ruzt'
+            config.mkdir()
+            (config / 'settings.json').write_text(json.dumps({'memory_saver': saver}))
+            (config / 'adblock-cache.json').write_text(json.dumps({
+                'version': 2, 'fetched_at': int(time.time()), 'hosts': [],
+                'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
+            }))
+            browser = subprocess.Popen([exe], cwd=root, env=env)
+            try:
+                window = xdo('search', '--sync', '--onlyvisible', '--pid', str(browser.pid), '--name', '^Ruzt Browser$').splitlines()[0]
+                xdo('windowfocus', '--sync', window)
+                for step, page in enumerate((1, 2, 3, 4, 3, 4)):
+                    if step in (4, 5):
+                        xdo('mousemove', '--window', window, '116' if step == 4 else '144', '27', 'click', '1')
+                    elif step:
+                        xdo('key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + f'/gallery-{page}')
+                        xdo('key', 'Return')
+                    event = events.get(timeout=20)
+                    assert event.startswith(f'editor/gallery-{page}/'), event
+                    if saver:
+                        assert event.endswith('/false'), event
+                    assert_saved_address(root, url + f'/gallery-{page}')
+                    time.sleep(2)
+                    pss = swap = 0
+                    for proc, _ in linux_processes(browser):
+                        try:
+                            lines = (proc / 'smaps_rollup').read_text().splitlines()
+                        except (FileNotFoundError, ProcessLookupError):
+                            continue
+                        for line in lines:
+                            if line.startswith('Pss:'):
+                                pss += int(line.split()[1])
+                            elif line.startswith('SwapPss:'):
+                                swap += int(line.split()[1])
+                    assert browser.poll() is None and pss > 0
+                    print(f'Editor saver={saver} step={step} {event} PSS={pss/1024:.1f} MiB SwapPSS={swap/1024:.1f} MiB')
+            finally:
+                browser.terminate()
+                browser.wait(timeout=10)
+
+
 def assert_endurance(browser, root, url, events, hours):
     started = time.monotonic()
 
@@ -731,6 +806,7 @@ def main():
     parser.add_argument("browser", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--x11-navigation", action="store_true")
+    mode.add_argument("--history-memory", action="store_true")
     mode.add_argument("--endurance", nargs="?", type=int, const=1, choices=(1, 24, 72),
                       help="Linux/X11 soak hours including initial idle, followed by five minutes recovery")
     mode.add_argument("--media", action="store_true")
@@ -738,6 +814,8 @@ def main():
     mode.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
     exe = args.browser.resolve(strict=True)
+    if args.history_memory:
+        return compare_history_cache(exe)
     with smoke_profile() as folder, web_fixture() as (url, events):
         root = Path(folder)
         start = url + ("/media" if args.media else "/redirect")

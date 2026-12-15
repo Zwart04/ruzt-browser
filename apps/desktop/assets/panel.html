@@ -60,6 +60,10 @@
     <label for="controls">Window buttons</label>
     <select id="controls" data-pref="controls"><option value="macos">Left</option><option value="windows">Right</option></select>
     <label for="zoom">Page zoom</label><select id="zoom" data-pref="zoom"></select>
+    <div id="memory-controls" hidden>
+      <label><input type="checkbox" data-pref="memorySaver" aria-describedby="memory-note"> Always use Memory Saver</label>
+      <p class="note" id="memory-note">Automatic when RAM is low. Back and Forward may reload pages instead of keeping them in memory. Save edits before leaving a page.</p>
+    </div>
     </section>
     <section id="languages"><h2>Languages</h2>
     <label for="language">Translate pages into</label>

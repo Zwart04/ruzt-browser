@@ -35,15 +35,15 @@ jobs:
           if [[ $RUNNER_OS == Windows ]]; then py=python; fi
           "$py" -c 'import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()!=sys.argv[2])' "$file" '${{ matrix.sha }}'
           mkdir input out
-          if [[ $file == *.zip ]]; then unzip "$file" -d input; else tar xzf "$file" -C input; fi
+          if [[ $file == *.zip ]]; then "$py" -m zipfile -e "$file" input; else tar xzf "$file" -C input; fi
       - name: Install, run and remove DEB
         if: runner.os == 'Linux'
         env:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '1'
         run: |
-          deb="out/ruzt-browser_${VERSION/-/~}_amd64.deb"
-          packaging/build-deb.sh "${VERSION/-/~}" input/ruzt-browser "$deb"
+          deb="out/ruzt-browser_${VERSION}_amd64.deb"
+          packaging/build-deb.sh "${VERSION/-/\~}" input/ruzt-browser "$deb"
           apt=(sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           "${apt[@]}" update
           "${apt[@]}" install -y "./$deb" dbus-daemon xvfb

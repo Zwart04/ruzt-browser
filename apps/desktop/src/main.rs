@@ -222,7 +222,7 @@ struct TabView {
     load_failed: bool,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct SpaceDef {
     id: u64,
     name: String,
@@ -398,7 +398,7 @@ struct App {
     split: Option<[TabId; 2]>,
     peek_view: Option<WebView>,
     peek_tab: Option<TabId>,
-    last_session_json: String,
+    saved_session: Option<session::SessionData>,
     torrent_tx: Option<tokio::sync::mpsc::UnboundedSender<torrent::TorrentCmd>>,
     tabs: Vec<TabView>,
     active_tab: Option<TabId>,
@@ -1982,6 +1982,7 @@ impl App {
         };
         if let Some(prev) = previous.and_then(|id| self.tabs.iter_mut().find(|t| t.record.id == id))
         {
+            prev.record.last_activity_s = now_s();
             let _ = prev.record.transition_to(TabLifecycle::Background);
         }
         self.active_tab = Some(id);
@@ -2027,6 +2028,7 @@ impl App {
             .active_tab
             .and_then(|id| self.tabs.iter_mut().find(|t| t.record.id == id))
         {
+            prev.record.last_activity_s = now_s();
             let _ = prev.record.transition_to(TabLifecycle::Background);
         }
         if self.split.is_some_and(|pair| !pair.contains(&id)) {
@@ -2335,19 +2337,33 @@ impl App {
         }
     }
 
-    fn save_session_if_changed(&mut self) {
-        let data = self.session_data();
-        if data.tabs.is_empty() {
-            return; // never overwrite a good session with an empty startup state
-        }
-        let Ok(text) = serde_json::to_string(&data) else {
-            return;
+    fn session_changed(&self) -> bool {
+        let Some(saved) = &self.saved_session else {
+            return true;
         };
-        if text != self.last_session_json {
-            match session::save(&data) {
-                Ok(()) => self.last_session_json = text,
-                Err(err) => eprintln!("[ruzt] could not save session: {err}"),
-            }
+        saved.active_space != self.active_space
+            || saved.active_tab != self.active_tab.map(|id| id.0)
+            || saved.spaces != self.spaces
+            || saved.tabs.len() != self.tabs.len()
+            || saved.tabs.iter().zip(&self.tabs).any(|(old, tab)| {
+                let t = &tab.record;
+                old.id != t.id.0
+                    || old.url != t.url
+                    || old.title != t.title
+                    || old.pinned != t.pinned
+                    || old.space_id != t.space_id.0
+            })
+    }
+
+    fn save_session_if_changed(&mut self) {
+        // Compare borrowed metadata before cloning or serializing hundreds of idle tabs.
+        if self.tabs.is_empty() || !self.session_changed() {
+            return;
+        }
+        let data = self.session_data();
+        match session::save(&data) {
+            Ok(()) => self.saved_session = Some(data),
+            Err(err) => eprintln!("[ruzt] could not save session: {err}"),
         }
     }
 
@@ -2526,13 +2542,18 @@ impl App {
         // Restored metadata cannot be evicted. Avoid copying URLs and titles
         // on every maintenance tick when only the foreground view is live.
         let live = self.tabs.iter().filter(|t| t.record.state.holds_renderer());
-        if !live.clone().any(|t| self.can_discard(t)) {
+        let now = now_s();
+        if !live.clone().any(|t| {
+            !t.record.pinned
+                && now.saturating_sub(t.record.last_activity_s) >= budget.discard_after_s
+                && self.can_discard(t)
+        }) {
             return;
         }
         let records: Vec<TabRecord> = live.map(|t| t.record.clone()).collect();
         let plan = plan_eviction(
             &records,
-            now_s(),
+            now,
             active,
             self.split.as_ref().map_or(&[], |pair| pair.as_slice()),
             budget,
@@ -3316,13 +3337,14 @@ impl App {
         } else {
             builder
         };
+        #[cfg(not(target_os = "linux"))]
+        let builder = builder.with_html(html);
         let view = window.build_view(
             builder
                 .with_visible(visible)
                 .with_incognito(true)
                 .with_background_color(chrome_background(self.theme_dark))
                 .with_focused(false)
-                .with_html(html)
                 .with_navigation_handler(|url| url == "about:blank")
                 .with_ipc_handler(move |req: wry::http::Request<String>| {
                     if let Some(event) = chrome_ipc_event(req.body()) {
@@ -3331,6 +3353,28 @@ impl App {
                 }),
             bounds,
         )?;
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::{
+                CacheModel, HardwareAccelerationPolicy, SettingsExt, WebContextExt, WebViewExt,
+            };
+            use wry::WebViewExtUnix;
+            // Bundled controls have no browsing history, media or 3D content.
+            // Configure them before first paint; never apply this to site views.
+            let raw = view.webview();
+            if self.topbar.is_none() {
+                if let Some(context) = raw.context() {
+                    context.set_cache_model(CacheModel::DocumentViewer);
+                }
+            }
+            if let Some(settings) = raw.settings() {
+                settings.set_enable_page_cache(false);
+                settings.set_enable_webgl(false);
+                settings.set_enable_webaudio(false);
+                settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+            }
+            view.load_html(&html)?;
+        }
         #[cfg(target_os = "windows")]
         connect_windows_shortcuts(&view, self.proxy.as_ref().unwrap().clone());
         Ok(view)
@@ -3802,6 +3846,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_session_detects_pin_title_and_workspace_edits() {
+        let mut app = App {
+            spaces: default_spaces(),
+            ..App::default()
+        };
+        app.tabs.push(TabView {
+            record: TabRecord::new_saved(TabId(1), ProfileId(1), SpaceId(1), NEW_TAB_URL, 0),
+            view: None,
+            icon: None,
+            shown: Cell::new(false),
+            #[cfg(target_os = "linux")]
+            load_failed: false,
+        });
+        app.saved_session = Some(app.session_data());
+        assert!(!app.session_changed());
+        app.tabs[0].record.pinned = true;
+        assert!(app.session_changed());
+        app.saved_session = Some(app.session_data());
+        app.tabs[0].record.title = "Changed".into();
+        assert!(app.session_changed());
+        app.saved_session = Some(app.session_data());
+        app.spaces[0].name = "Renamed".into();
+        assert!(app.session_changed());
+    }
 
     #[test]
     fn chrome_keeps_the_page_inside_a_shrinking_window() {

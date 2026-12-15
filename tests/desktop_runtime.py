@@ -383,18 +383,43 @@ def linux_processes(browser):
             continue
 
 
-def assert_endurance(browser, root, url, events):
+def report_native_memory(browser):
+    # WKWebView helpers are launched by the OS, not necessarily descendants.
+    if sys.platform == 'darwin':
+        rss = int(subprocess.check_output(['ps', '-o', 'rss=', '-p', str(browser.pid)]))
+        assert rss > 0
+        print(f'RAM macOS app only: RSS {rss / 1024:.1f} MiB (excludes WebKit helpers)')
+    elif os.name == 'nt':
+        command = f'''
+        $ErrorActionPreference = 'Stop'
+        $all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,PrivatePageCount
+        $ids = @({browser.pid})
+        do {{
+            $more = @($all | Where-Object {{ $_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids }})
+            $ids += @($more | ForEach-Object {{ $_.ProcessId }})
+        }} while ($more.Count)
+        $tree = @($all | Where-Object {{ $_.ProcessId -in $ids }})
+        $total = ($tree | Measure-Object -Property PrivatePageCount -Sum).Sum
+        if ($total -le 0) {{ throw 'No private memory sample' }}
+        Write-Output ('RAM Windows tree: private bytes {{0:F1}} MiB, {{1}} processes' -f ($total / 1MB), $tree.Count)
+        '''
+        subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
+                       check=True, timeout=30)
+
+
+def assert_endurance(browser, root, url, events, hours):
     started = time.monotonic()
 
     def sample(phase):
         ram = swap = processes = 0
-        for proc, _ in linux_processes(browser):
+        for proc, name in linux_processes(browser):
             try:
                 lines = (proc / "smaps_rollup").read_text().splitlines()
             except (FileNotFoundError, ProcessLookupError):
                 continue
             fields = {line.split(':')[0]: int(line.split()[1]) for line in lines
                       if line.startswith(("Pss:", "SwapPss:"))}
+            print(f"PSS {phase} {name} pid={proc.name} KiB={fields['Pss']}")
             ram += fields['Pss']
             swap += fields['SwapPss']
             processes += 1
@@ -412,7 +437,8 @@ def assert_endurance(browser, root, url, events):
     for _ in range(60):
         time.sleep(60)
         sample('idle')
-    for cycle in range(30):
+    cycle = 0
+    while cycle < 30 or time.monotonic() - started < hours * 3600:
         for tab in range(3):
             page = f"tab-{cycle}-{tab}"
             xdo("key", "ctrl+t", "sleep", "0.5", "key", "ctrl+l", "sleep", "0.2", "key", "ctrl+a", "type", url + '/' + page)
@@ -422,6 +448,7 @@ def assert_endurance(browser, root, url, events):
         xdo("key", "ctrl+l", "sleep", "0.2", "key", "ctrl+a", "type", url + '/media')
         xdo("key", "Return")
         assert_media(events)
+        sample('video')
         for _ in range(3):
             xdo("key", "ctrl+w", "sleep", "0.4")
         assert_saved_address(root, url + '/first')
@@ -429,11 +456,12 @@ def assert_endurance(browser, root, url, events):
         assert_paint(events, 'first')
         time.sleep(5)
         assert sample('closed') <= baseline + 2, f"process accumulation at cycle {cycle+1}"
+        cycle += 1
     # Separate transient decode buffers from memory retained after the workload.
     for _ in range(5):
         time.sleep(60)
         assert sample('recovery') <= baseline + 2, 'process accumulation after cooldown'
-    print('Completed one hour idle, 30 tab/video/reload cycles and five minutes recovery')
+    print(f'Completed one hour idle, {cycle} tab/video/reload cycles and five minutes recovery')
 
 
 def assert_x11_navigation(browser, root, url, events):
@@ -583,7 +611,8 @@ def main():
     parser.add_argument("browser", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--x11-navigation", action="store_true")
-    mode.add_argument("--endurance", action="store_true")
+    mode.add_argument("--endurance", nargs="?", type=int, const=1, choices=(1, 24, 72),
+                      help="Linux/X11 soak hours including initial idle, followed by five minutes recovery")
     mode.add_argument("--media", action="store_true")
     mode.add_argument("--restore", action="store_true")
     mode.add_argument("--youtube", action="store_true")
@@ -640,7 +669,9 @@ def main():
                     if args.x11_navigation:
                         assert_x11_navigation(browser, root, url, events)
                     elif args.endurance:
-                        assert_endurance(browser, root, url, events)
+                        assert_endurance(browser, root, url, events, args.endurance)
+                if not args.youtube:
+                    report_native_memory(browser)
                 assert browser.poll() is None, f"browser exited: {browser.returncode}"
             except (AssertionError, subprocess.SubprocessError):
                 print(f"Browser exit status: {browser.poll()}")

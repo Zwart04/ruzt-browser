@@ -132,17 +132,17 @@ pub fn parse_list(text: &str, into: &mut RuleSet) {
             }
             cosmetic_total += 1;
             if domains.is_empty() {
-                if into.cosmetic_global.len() < 3000 {
+                if into.cosmetic_global.len() < 400 {
                     into.cosmetic_global.push(selector.to_string());
                 }
             } else {
                 for d in domains.split(',') {
                     let d = d.trim().to_lowercase();
                     if !d.is_empty() && d != "*" {
-                        into.cosmetic_by_host
-                            .entry(d)
-                            .or_default()
-                            .push(selector.to_string());
+                        let rules = into.cosmetic_by_host.entry(d).or_default();
+                        if rules.len() < 200 {
+                            rules.push(selector.to_string());
+                        }
                     }
                 }
             }
@@ -190,12 +190,12 @@ fn cache_path() -> PathBuf {
 const CACHE_VERSION: u32 = 1;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct CacheFile {
+struct CacheFile<H = HashSet<String>, G = Vec<String>, S = HashMap<String, Vec<String>>> {
     version: u32,
     fetched_at: u64,
-    hosts: Vec<String>,
-    cosmetic_global: Vec<String>,
-    cosmetic_by_host: HashMap<String, Vec<String>>,
+    hosts: H,
+    cosmetic_global: G,
+    cosmetic_by_host: S,
 }
 
 fn now_epoch() -> u64 {
@@ -207,13 +207,17 @@ fn now_epoch() -> u64 {
 
 fn load_cache(path: &Path) -> Option<(RuleSet, u64)> {
     let text = std::fs::read_to_string(path).ok()?;
-    let cache: CacheFile = serde_json::from_str(&text).ok()?;
+    let mut cache: CacheFile = serde_json::from_str(&text).ok()?;
     if cache.version != CACHE_VERSION {
         return None;
     }
+    cache.cosmetic_global.truncate(400);
+    for selectors in cache.cosmetic_by_host.values_mut() {
+        selectors.truncate(200);
+    }
     Some((
         RuleSet {
-            hosts: cache.hosts.into_iter().collect(),
+            hosts: cache.hosts,
             cosmetic_global: cache.cosmetic_global,
             cosmetic_by_host: cache.cosmetic_by_host,
         },
@@ -225,9 +229,9 @@ fn save_cache(rules: &RuleSet) {
     let cache = CacheFile {
         version: CACHE_VERSION,
         fetched_at: now_epoch(),
-        hosts: rules.hosts.iter().cloned().collect(),
-        cosmetic_global: rules.cosmetic_global.clone(),
-        cosmetic_by_host: rules.cosmetic_by_host.clone(),
+        hosts: &rules.hosts,
+        cosmetic_global: &rules.cosmetic_global,
+        cosmetic_by_host: &rules.cosmetic_by_host,
     };
     if let Ok(text) = serde_json::to_string(&cache) {
         let path = cache_path();
@@ -285,7 +289,10 @@ pub fn init() {
                         use std::io::Read;
                         let mut text = String::new();
                         let mut reader = resp.into_body().into_reader();
-                        if reader.read_to_string(&mut text).is_ok() {
+                        // Bound decompressed input; never cache a truncated list.
+                        const LIMIT: u64 = 16 * 1024 * 1024;
+                        if matches!(reader.by_ref().take(LIMIT + 1).read_to_string(&mut text), Ok(n) if n as u64 <= LIMIT)
+                        {
                             parse_list(&text, &mut merged);
                             any_ok = true;
                         }
@@ -398,6 +405,20 @@ mod tests {
         assert!(rules.should_block_url("https://user@doubleclick.net/"));
         assert!(!rules.should_block_url("https://doubleclick.net:password@example.org/"));
         assert!(!rules.should_block_url("https://example.com/index.html"));
+    }
+
+    #[test]
+    fn cached_filters_keep_the_first_applicable_rules() {
+        let mut rules = RuleSet::default();
+        let list: String = (0..405)
+            .map(|i| format!("##.global{i}\nexample.com##.local{i}\n"))
+            .collect();
+        parse_list(&list, &mut rules);
+        assert_eq!(rules.cosmetic_global.last().unwrap(), ".global399");
+        assert_eq!(
+            rules.cosmetic_by_host["example.com"].last().unwrap(),
+            ".local199"
+        );
     }
 
     #[test]

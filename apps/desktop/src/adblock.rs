@@ -65,18 +65,22 @@ const SEED_COSMETIC: &[&str] = &[
     ".sponsored-content",
 ];
 
-#[derive(Default)]
 pub struct RuleSet {
     engine: brave_adblock::Engine,
-    pub hosts: HashSet<String>,
+    pub host_count: usize,
     pub cosmetic_global: Vec<String>,
-    pub cosmetic_by_host: HashMap<String, Vec<String>>,
 }
 
-impl RuleSet {
-    pub fn seed() -> Self {
-        let mut rules = RuleSet {
-            engine: brave_adblock::Engine::default(),
+#[derive(Default)]
+struct RuleSource {
+    hosts: HashSet<String>,
+    cosmetic_global: Vec<String>,
+    cosmetic_by_host: HashMap<String, Vec<String>>,
+}
+
+impl RuleSource {
+    fn seed() -> Self {
+        Self {
             hosts: if cfg!(any(target_os = "windows", test)) {
                 SEED_HOSTS.iter().map(|s| s.to_string()).collect()
             } else {
@@ -84,28 +88,32 @@ impl RuleSet {
             },
             cosmetic_global: SEED_COSMETIC.iter().map(|s| s.to_string()).collect(),
             cosmetic_by_host: HashMap::new(),
-        };
-        rules.compile();
-        rules
+        }
     }
 
-    fn compile(&mut self) {
+    fn compile(self) -> RuleSet {
         use std::fmt::Write;
+        let host_count = self.hosts.len();
         let mut text = String::new();
-        for host in &self.hosts {
+        for host in self.hosts {
             let _ = writeln!(text, "||{host}^");
         }
-        for (host, selectors) in &self.cosmetic_by_host {
+        for (host, selectors) in self.cosmetic_by_host {
             for selector in selectors {
                 let _ = writeln!(text, "{host}##{selector}");
             }
         }
         let mut set = brave_adblock::FilterSet::new(false);
         set.add_filter_list(text, Default::default());
-        self.engine = brave_adblock::Engine::new_with_filter_set(set);
-        self.cosmetic_by_host = HashMap::new();
+        RuleSet {
+            engine: brave_adblock::Engine::new_with_filter_set(set),
+            host_count,
+            cosmetic_global: self.cosmetic_global,
+        }
     }
+}
 
+impl RuleSet {
     #[cfg(any(target_os = "windows", test))]
     pub fn should_block_url(&self, url: &str) -> bool {
         brave_adblock::request::Request::new(url, "", "other", "get")
@@ -119,7 +127,7 @@ impl RuleSet {
 }
 
 /// Parse only rules supported by this engine, without retaining the source list.
-fn parse_list(reader: impl Read, into: &mut RuleSet, network: bool) -> std::io::Result<()> {
+fn parse_list(reader: impl Read, into: &mut RuleSource, network: bool) -> std::io::Result<()> {
     const LIMIT: u64 = 16 * 1024 * 1024;
     let mut reader = BufReader::new(reader.take(LIMIT + 1));
     let mut raw = String::new();
@@ -236,7 +244,7 @@ fn now_epoch() -> u64 {
         .unwrap_or(0)
 }
 
-fn load_cache(path: &Path) -> Option<(RuleSet, u64)> {
+fn load_cache(path: &Path) -> Option<(RuleSource, u64)> {
     let file = std::fs::File::open(path).ok()?;
     let mut cache: CacheFile = serde_json::from_reader(BufReader::new(file)).ok()?;
     if cache.version != CACHE_VERSION && cache.version != 1 {
@@ -250,8 +258,7 @@ fn load_cache(path: &Path) -> Option<(RuleSet, u64)> {
         selectors.truncate(200);
     }
     Some((
-        RuleSet {
-            engine: brave_adblock::Engine::default(),
+        RuleSource {
             hosts: cache.hosts,
             cosmetic_global: cache.cosmetic_global,
             cosmetic_by_host: cache.cosmetic_by_host,
@@ -260,7 +267,7 @@ fn load_cache(path: &Path) -> Option<(RuleSet, u64)> {
     ))
 }
 
-fn save_cache(rules: &RuleSet) {
+fn save_cache(rules: &RuleSource) {
     let cache = CacheFile {
         version: CACHE_VERSION,
         fetched_at: now_epoch(),
@@ -281,32 +288,25 @@ static RULES: OnceLock<RwLock<Arc<RuleSet>>> = OnceLock::new();
 
 pub fn rules() -> Arc<RuleSet> {
     RULES
-        .get_or_init(|| RwLock::new(Arc::new(RuleSet::seed())))
+        .get_or_init(|| RwLock::new(Arc::new(RuleSource::seed().compile())))
         .read()
-        .map(|g| g.clone())
-        .unwrap_or_else(|_| Arc::new(RuleSet::seed()))
+        .unwrap_or_else(|err| err.into_inner())
+        .clone()
 }
 
 /// Init at startup: load cache (or seed), spawn refresh if stale (>7d).
 pub fn init() {
-    let mut initial = RuleSet::seed();
-    let mut stale = true;
-    if let Some((cached, fetched_at)) = load_cache(&cache_path()) {
-        initial = cached;
-        initial.compile();
-        stale = now_epoch().saturating_sub(fetched_at) > 7 * 24 * 3600;
-        eprintln!(
-            "[ruzt] adblock: loaded {} cached hosts (stale={stale})",
-            initial.hosts.len()
-        );
-    }
-    let cell = RULES.get_or_init(|| RwLock::new(Arc::new(RuleSet::seed())));
-    if let Ok(mut guard) = cell.write() {
-        *guard = Arc::new(initial);
-    }
+    let (source, fetched_at) = load_cache(&cache_path()).unwrap_or_else(|| (RuleSource::seed(), 0));
+    let stale = now_epoch().saturating_sub(fetched_at) > 7 * 24 * 3600;
+    let initial = source.compile();
+    eprintln!(
+        "[ruzt] adblock: {} domain rules (stale={stale})",
+        initial.host_count
+    );
+    RULES.get_or_init(|| RwLock::new(Arc::new(initial)));
     if stale {
         std::thread::spawn(|| {
-            let mut merged = RuleSet::seed();
+            let mut merged = RuleSource::seed();
             let agent = ureq::Agent::config_builder()
                 .timeout_global(Some(std::time::Duration::from_secs(25)))
                 .build()
@@ -337,7 +337,7 @@ pub fn init() {
                 }
             }
             save_cache(&merged);
-            merged.compile();
+            let merged = merged.compile();
             if let Ok(mut guard) = RULES.get().unwrap().write() {
                 *guard = Arc::new(merged);
             }
@@ -514,13 +514,14 @@ mod tests {
 
     #[test]
     fn parses_domain_and_cosmetic_rules() {
-        let mut rules = RuleSet::default();
+        let mut rules = RuleSource::default();
         parse_list(
             "||doubleclick.net^\n||127.0.0.1^$third-party,domain=example.com\n||ads.example.com/banner\n##.global-ad\nnews-site.com##.sponsored\n".as_bytes(),
             &mut rules, true,
         ).unwrap();
         assert!(rules.cosmetic_by_host.contains_key("news-site.com"));
-        rules.compile();
+        let rules = rules.compile();
+        assert_eq!(rules.host_count, 1);
         #[cfg(not(target_os = "windows"))]
         assert!(rules
             .site_selectors("https://www.news-site.com/story")
@@ -537,7 +538,7 @@ mod tests {
 
     #[test]
     fn cached_filters_keep_the_first_applicable_rules() {
-        let mut rules = RuleSet::default();
+        let mut rules = RuleSource::default();
         let list: String = (0..405)
             .map(|i| format!("##.global{i}\nexample.com##.local{i}\n"))
             .collect();
@@ -553,7 +554,7 @@ mod tests {
 
     #[test]
     fn incomplete_filter_input_fails_refresh() {
-        let mut rules = RuleSet::default();
+        let mut rules = RuleSource::default();
         assert!(parse_list(&b"##.ad\n\xff"[..], &mut rules, false).is_err());
         let oversized = std::io::repeat(b'!').take(16 * 1024 * 1024 + 1);
         assert!(parse_list(oversized, &mut rules, true).is_err());
@@ -574,8 +575,8 @@ mod tests {
 
     #[test]
     fn seed_is_nonempty_and_blocks_wellknown() {
-        let rules = RuleSet::seed();
-        assert!(rules.hosts.len() >= 20);
+        let rules = RuleSource::seed().compile();
+        assert!(rules.host_count >= 20);
         assert!(rules.should_block_url("https://google-analytics.com/track"));
     }
 }

@@ -1461,7 +1461,7 @@ impl App {
                     .and_then(|t| web_url(&t.record.url))
                     .and_then(|url| url.host_str().map(str::to_owned));
                 #[cfg(target_os = "windows")]
-                let mode = format!("Brave adblock-rust · {} domain rules via WebView2.", rules.hosts.len());
+                let mode = format!("Brave adblock-rust · {} domain rules via WebView2.", rules.host_count);
                 #[cfg(not(target_os = "windows"))]
                 let mode = {
                     let site = active.map_or(0, |t| rules.site_selectors(&t.record.url).len().min(200));
@@ -1932,6 +1932,9 @@ impl App {
             // WebKit can display cross-origin icons that a page canvas cannot read.
             if let Some(context) = raw.context() {
                 use webkit2gtk::WebContextExt;
+                // Wry creates a separate context per tab. Keep a moderate resource
+                // cache rather than a full browser-sized cache for every tab.
+                context.set_cache_model(webkit2gtk::CacheModel::DocumentBrowser);
                 let cache = gtk::glib::user_cache_dir().join("ruzt/favicons");
                 if let Some(path) = cache.to_str() {
                     context.set_favicon_database_directory(Some(path));

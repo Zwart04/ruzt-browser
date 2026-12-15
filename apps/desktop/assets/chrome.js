@@ -3,6 +3,8 @@
 const $ = id => document.getElementById(id);
 const post = action => window.ipc.postMessage(action);
 const paths = {
+  camera: 'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  print: 'M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1',
   close: 'M6 6l12 12M18 6 6 18', minus: 'M5 12h14', plus: 'M12 5v14M5 12h14',
   max: 'M5 5h14v14H5z', restore: 'M8 5h11v11M5 8h11v11H5z',
   full: 'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5',
@@ -52,7 +54,7 @@ function avatar(tab, icons) {
   el.className = 'avatar';
   const text = tab.title || tab.url || '?';
   const letter = String.fromCodePoint(text.codePointAt(0)).toUpperCase();
-  if (icons && (tab.url === 'ruzt://newtab' || tab.url === 'ruzt://welcome')) {
+  if (tab.url === 'ruzt://newtab' || tab.url === 'ruzt://welcome') {
     el.innerHTML = icon(tab.url === 'ruzt://newtab' ? 'plus' : 'home');
     return el;
   }
@@ -408,7 +410,12 @@ function updatePanel(theme, panel, data, extStatus, full) {
     $('paneltitle').textContent = titles[panel];
     $(panel).hidden = false;
     $('panel').scrollTop = 0;
-    const targets = {menu:'menu-settings', settings:'search-provider', downloads:'magnet'};
+    if (panel === 'settings') {
+      $('settings-search').value = '';
+      selectCategory('start');
+    }
+    if (panel === 'menu') $('translate').open = false;
+    const targets = {menu:'menu-settings', settings:'settings-search', downloads:'magnet'};
     $(targets[panel] || 'panel-close').focus({preventScroll:true});
   }
   if (!panel) return;
@@ -416,7 +423,14 @@ function updatePanel(theme, panel, data, extStatus, full) {
     $('filter-host').textContent = data[0];
     $('filter-mode').textContent = data[1];
   } else if (panel === 'menu') {
-    $('menu-full').querySelector('span').textContent = full ? 'Exit full screen' : 'Enter full screen';
+    const state = data[0];
+    $('menu-full').setAttribute('aria-label', full ? 'Exit full screen' : 'Enter full screen');
+    $('zoom-value').textContent = `${state.zoom}%`;
+    $('capture').hidden = !state.capture;
+    $('tool-status').textContent = state.status;
+    const language = [...$('language').options].find(o => o.value === state.language)?.text;
+    $('translate-note').textContent = state.host ? `Send the URL of ${state.host}, including its query, to Google for translation into ${language}? Avoid private pages.` : 'Open a public web page first.';
+    $('translate').querySelector('button').disabled = !state.host;
   } else if (panel === 'settings') {
     applySettings(data[0]);
   } else if (panel === 'downloads') {
@@ -445,9 +459,22 @@ function updatePanel(theme, panel, data, extStatus, full) {
   }
 }
 let prefs, renaming = false;
+function selectCategory(id) {
+  const term = $('settings-search').value.trim().toLowerCase();
+  let count = 0;
+  for (const section of $('settings-content').querySelectorAll('section')) {
+    section.hidden = term ? !section.textContent.toLowerCase().includes(term) : section.id !== id;
+    if (!section.hidden) ++count;
+    pressed($('category-' + section.id), !term && section.id === id);
+  }
+  $('no-results').hidden = count !== 0;
+  $('settings-content').scrollTop = 0;
+}
 function applySettings(next) {
   if (prefs?.active !== next.active) resetSpaceForm();
   prefs = next;
+  $('folder-path').textContent = next.folder;
+  $('version').textContent = `Ruzt Browser ${next.version}`;
   for (const field of document.querySelectorAll('[data-pref]')) {
     const value = next[field.dataset.pref];
     if (field.type === 'checkbox') field.checked = value;
@@ -478,6 +505,16 @@ if ($('sidebar')) {
   post('chrome_ready:sidebar');
 }
 if ($('panel')) {
+  for (const section of $('settings-content').querySelectorAll('section')) {
+    const item = document.createElement('button');
+    item.id = 'category-' + section.id;
+    item.textContent = section.querySelector('h2').textContent;
+    item.onclick = () => { $('settings-search').value = ''; selectCategory(section.id); };
+    $('categories').append(item);
+  }
+  $('settings-search').oninput = () => selectCategory('start');
+  for (let n = 50; n <= 200; n += 10) $('zoom').add(new Option(`${n}%`, n));
+  if (navigator.platform.includes('Mac')) for (const key of document.querySelectorAll('kbd')) key.textContent = key.textContent.replace('Ctrl+', '⌘');
   for (const field of document.querySelectorAll('[data-pref]')) {
     field.addEventListener('change', () => post('pref:' + field.dataset.pref + ':' + (field.type === 'checkbox' ? field.checked : field.value)));
   }

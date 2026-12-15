@@ -5,21 +5,44 @@
 <body><aside id="panel" aria-labelledby="paneltitle" hidden>
   <div id="panelhead"><h1 id="paneltitle"></h1><button class="icon" id="panel-close" data-action="close_panel" title="Close panel (Esc)" aria-label="Close panel" data-icon="close"></button></div>
   <div id="menu" hidden>
-    <button id="menu-settings" data-action="settings" data-icon="settings">Settings</button>
+    <button data-action="newtab" data-icon="plus">New tab <kbd>Ctrl+T</kbd></button>
     <button data-action="home" data-icon="home">Home</button>
-    <hr>
-    <button data-action="toggle_layout" data-icon="layout">Switch tab position</button>
+    <button data-action="toggle_sidebar" data-icon="sidebar">Cycle sidebar <kbd>Ctrl+B</kbd></button>
     <button data-action="split" data-icon="split">Split view</button>
-    <button id="menu-full" data-action="winfull" title="F11" data-icon="full"><span>Enter full screen</span></button>
+    <hr>
+    <button data-action="show_downloads" data-icon="download">Downloads <kbd>Ctrl+J</kbd></button>
+    <button data-action="ext_menu" data-icon="extension">Extensions</button>
+    <button data-action="adblock" data-icon="shield">Ad blocker</button>
+    <hr>
+    <div id="zoom-bar" role="group" aria-label="Page zoom"><span>Zoom</span><button data-action="zoom-out" aria-label="Zoom out">−</button><button data-action="zoom-reset" title="Reset zoom" id="zoom-value">100%</button><button data-action="zoom-in" aria-label="Zoom in">+</button><button id="menu-full" data-action="winfull" title="Full screen (F11)" aria-label="Full screen" data-icon="full"></button></div>
+    <button data-action="print" data-icon="print">Print…</button>
+    <button id="capture" data-action="capture" data-icon="camera" hidden>Full-page PNG <kbd>Ctrl+M</kbd></button>
+    <details id="translate"><summary>Translate page…</summary><p class="note" id="translate-note"></p><button class="pill" data-action="translate">Open Google Translate</button></details>
+    <p id="tool-status" role="status" class="note"></p>
+    <hr>
     <button data-action="task" data-icon="task">Task manager</button>
+    <button id="menu-settings" data-action="settings" data-icon="settings">Settings</button>
+    <button data-action="winclose" data-icon="close">Exit</button>
   </div>
   <div id="settings" hidden>
+    <input id="settings-search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off">
+    <nav aria-label="Settings categories" id="categories"></nav>
+    <div id="settings-content">
+    <p id="search-error" class="note" role="alert" hidden>Could not save. Check that your profile folder is writable.</p>
+    <p id="no-results" role="status" hidden>No matching settings.</p>
+    <section id="start"><h2>On startup</h2>
+    <label for="startup">When Ruzt opens</label>
+    <select id="startup" data-pref="startup"><option value="restore">Continue where you left off</option><option value="newtab">Open New Tab</option><option value="home">Open search homepage</option></select>
+    <p class="note">Your other saved tabs stay in their workspaces.</p>
+    <button class="pill" data-action="setup">Run setup again</button></section>
+    <section id="search"><h2>Search engine</h2>
     <label for="search-provider">Default search engine</label>
     <select id="search-provider" data-pref="engine" aria-describedby="search-note">
       <option value="google">Google</option><option value="duckduckgo">DuckDuckGo</option><option value="bing">Bing</option>
     </select>
     <p id="search-note" class="note">Used by New Tab, the address bar and Home.</p>
-    <h2>Workspaces</h2>
+    </section>
+    <section id="spaces"><h2>Workspaces</h2>
     <label for="workspace">Switch workspace</label>
     <select id="workspace"></select>
     <form id="space-form">
@@ -28,16 +51,29 @@
     </form>
     <button class="pill" type="button" id="space-rename">Rename current</button>
     <p class="note" id="space-status" role="status"></p>
-    <h2>Appearance</h2>
+    </section>
+    <section id="appearance"><h2>Appearance</h2>
     <label for="layout">Tab position</label>
     <select id="layout" data-pref="layout"><option value="sidebar">Left sidebar</option><option value="tabstrip">Top strip</option></select>
     <label for="icons">Tab icons</label>
     <select id="icons" data-pref="icons"><option value="site">Site icons</option><option value="letters">Letters</option></select>
     <label for="controls">Window buttons</label>
     <select id="controls" data-pref="controls"><option value="macos">Left</option><option value="windows">Right</option></select>
-    <label><input id="updates" data-pref="updates" type="checkbox"> Check for updates at startup and daily</label>
-    <p id="search-error" class="note" role="alert" hidden>Could not save. Check that your profile folder is writable.</p>
-    <button class="pill" data-action="setup">Run setup again</button>
+    <label for="zoom">Page zoom</label><select id="zoom" data-pref="zoom"></select>
+    </section>
+    <section id="languages"><h2>Languages</h2>
+    <label for="language">Translate pages into</label>
+    <select id="language" data-pref="language"><option value="id">Bahasa Indonesia</option><option value="en">English</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="zh-CN">简体中文</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="ar">العربية</option></select>
+    <p class="note">Menu → Translate page sends the page URL to Google only after you confirm.</p></section>
+    <section id="privacy"><h2>Privacy and security</h2>
+    <button class="pill" data-action="adblock" data-icon="shield">Ad blocker</button>
+    <button class="pill" data-action="ext_menu" data-icon="extension">Extensions</button>
+    <p class="note">Workspaces share cookies. Only install extensions you trust.</p></section>
+    <section id="files"><h2>Downloads</h2><p id="folder-path" class="note"></p>
+    <button class="pill" data-action="downloads_folder" data-icon="folder">Open folder</button></section>
+    <section id="about"><h2>About Ruzt</h2><p id="version"></p>
+    <label><input id="updates" data-pref="updates" type="checkbox"> Check for updates at startup and daily</label></section>
+    </div>
   </div>
   <div id="adblock" hidden>
     <strong id="filter-host"></strong><p id="filter-mode" class="note"></p>

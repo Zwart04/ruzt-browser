@@ -65,8 +65,9 @@ const SEED_COSMETIC: &[&str] = &[
     ".sponsored-content",
 ];
 
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub struct RuleSet {
+    engine: brave_adblock::Engine,
     pub hosts: HashSet<String>,
     pub cosmetic_global: Vec<String>,
     pub cosmetic_by_host: HashMap<String, Vec<String>>,
@@ -74,7 +75,8 @@ pub struct RuleSet {
 
 impl RuleSet {
     pub fn seed() -> Self {
-        RuleSet {
+        let mut rules = RuleSet {
+            engine: brave_adblock::Engine::default(),
             hosts: if cfg!(any(target_os = "windows", test)) {
                 SEED_HOSTS.iter().map(|s| s.to_string()).collect()
             } else {
@@ -82,28 +84,37 @@ impl RuleSet {
             },
             cosmetic_global: SEED_COSMETIC.iter().map(|s| s.to_string()).collect(),
             cosmetic_by_host: HashMap::new(),
-        }
+        };
+        rules.compile();
+        rules
     }
 
-    #[allow(dead_code)] // used by the Windows COM handler + tests
-    pub fn should_block_host(&self, host: &str) -> bool {
-        let host = host.to_lowercase();
-        let mut candidate = host.as_str();
-        loop {
-            if self.hosts.contains(candidate) {
-                return true;
-            }
-            match candidate.split_once('.') {
-                Some((_, rest)) if rest.contains('.') => candidate = rest,
-                _ => return false,
+    fn compile(&mut self) {
+        use std::fmt::Write;
+        let mut text = String::new();
+        for host in &self.hosts {
+            let _ = writeln!(text, "||{host}^");
+        }
+        for (host, selectors) in &self.cosmetic_by_host {
+            for selector in selectors {
+                let _ = writeln!(text, "{host}##{selector}");
             }
         }
+        let mut set = brave_adblock::FilterSet::new(false);
+        set.add_filter_list(text, Default::default());
+        self.engine = brave_adblock::Engine::new_with_filter_set(set);
+        self.cosmetic_by_host = HashMap::new();
     }
 
-    #[allow(dead_code)] // used by the Windows COM handler + tests
+    #[cfg(any(target_os = "windows", test))]
     pub fn should_block_url(&self, url: &str) -> bool {
-        crate::web_url(url)
-            .is_some_and(|url| url.host_str().is_some_and(|h| self.should_block_host(h)))
+        brave_adblock::request::Request::new(url, "", "other", "get")
+            .is_ok_and(|req| self.engine.check_network_request(&req).matched)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn site_selectors(&self, url: &str) -> HashSet<String> {
+        self.engine.url_cosmetic_resources(url).hide_selectors
     }
 }
 
@@ -240,6 +251,7 @@ fn load_cache(path: &Path) -> Option<(RuleSet, u64)> {
     }
     Some((
         RuleSet {
+            engine: brave_adblock::Engine::default(),
             hosts: cache.hosts,
             cosmetic_global: cache.cosmetic_global,
             cosmetic_by_host: cache.cosmetic_by_host,
@@ -281,6 +293,7 @@ pub fn init() {
     let mut stale = true;
     if let Some((cached, fetched_at)) = load_cache(&cache_path()) {
         initial = cached;
+        initial.compile();
         stale = now_epoch().saturating_sub(fetched_at) > 7 * 24 * 3600;
         eprintln!(
             "[ruzt] adblock: loaded {} cached hosts (stale={stale})",
@@ -324,6 +337,7 @@ pub fn init() {
                 }
             }
             save_cache(&merged);
+            merged.compile();
             if let Ok(mut guard) = RULES.get().unwrap().write() {
                 *guard = Arc::new(merged);
             }
@@ -338,18 +352,11 @@ pub fn init() {
 pub fn cosmetic_script_for(url: &str, rules: &RuleSet) -> Option<String> {
     let url = crate::web_url(url)?;
     let host = url.host_str()?;
+    let site = rules.site_selectors(url.as_str());
     let selectors: Vec<_> = rules
         .cosmetic_global
         .iter()
-        .take(400)
-        .chain(
-            rules
-                .cosmetic_by_host
-                .get(host)
-                .into_iter()
-                .flatten()
-                .take(200),
-        )
+        .chain(site.iter().take(200))
         .collect();
     if selectors.is_empty() {
         return None;
@@ -409,18 +416,28 @@ pub(crate) mod linux {
     }
 
     pub fn compile() -> ResultFilter {
-        let mut patterns = super::SEED_HOSTS
-            .iter()
-            .map(|host| {
-                let domain = host.replace('.', r"\.");
-                format!(r"^https?://([^/.:]+\.)*{domain}[:/]")
-            })
-            .collect::<Vec<_>>();
-        patterns.push(r"^https?://[^/]+/pagead/js/adsbygoogle\.js".into());
-        let rules: Vec<_> = patterns.into_iter().map(|pattern| serde_json::json!({
-            "trigger": {"url-filter":pattern,"load-type":["third-party"],"resource-type":["script","image","style-sheet","font","raw","media"]},
-            "action": {"type":"block"}
-        })).collect();
+        // Brave translates ABP syntax; WebKit enforces the compiled rules before dispatch.
+        use brave_adblock::content_blocking::{CbResourceType, CbType};
+        use std::fmt::Write;
+        let mut list = String::from("/pagead/js/adsbygoogle.js$script,third-party\n");
+        for host in super::SEED_HOSTS {
+            let _ = writeln!(list, "||{host}^$third-party");
+        }
+        let mut set = brave_adblock::FilterSet::new(true);
+        set.add_filter_list(list, Default::default());
+        let (mut rules, _) = set.into_content_blocking().expect("debug filter set");
+        for rule in &mut rules {
+            if rule.action.typ == CbType::Block && rule.trigger.resource_type.is_none() {
+                // Preserve hostname boundaries and never block a main document.
+                rule.trigger.url_filter.push_str("[:/]");
+                use CbResourceType::*;
+                rule.trigger.resource_type = Some(
+                    [Script, Image, StyleSheet, Font, Raw, Media]
+                        .into_iter()
+                        .collect(),
+                );
+            }
+        }
         let source = glib::Bytes::from_owned(serde_json::to_vec(&rules).expect("static rules"));
         let folder = glib::user_cache_dir().join("ruzt/content-filters");
         // Run once before Tao enters its event loop, not inside a navigation callback.
@@ -502,11 +519,17 @@ mod tests {
             "||doubleclick.net^\n||127.0.0.1^$third-party,domain=example.com\n||ads.example.com/banner\n##.global-ad\nnews-site.com##.sponsored\n".as_bytes(),
             &mut rules, true,
         ).unwrap();
+        assert!(rules.cosmetic_by_host.contains_key("news-site.com"));
+        rules.compile();
+        #[cfg(not(target_os = "windows"))]
+        assert!(rules
+            .site_selectors("https://www.news-site.com/story")
+            .contains(".sponsored"));
         assert!(!rules.should_block_url("http://127.0.0.1:8080/probe/first"));
         assert!(!rules.should_block_url("https://ads.example.com/index.html"));
         assert!(rules.cosmetic_global.contains(&".global-ad".to_string()));
-        assert!(rules.cosmetic_by_host.contains_key("news-site.com"));
         assert!(rules.should_block_url("https://sub.doubleclick.net/x.js"));
+        assert!(!rules.should_block_url("https://doubleclick.net.example.org/x.js"));
         assert!(rules.should_block_url("https://user@doubleclick.net/"));
         assert!(!rules.should_block_url("https://doubleclick.net:password@example.org/"));
         assert!(!rules.should_block_url("https://example.com/index.html"));
@@ -553,6 +576,6 @@ mod tests {
     fn seed_is_nonempty_and_blocks_wellknown() {
         let rules = RuleSet::seed();
         assert!(rules.hosts.len() >= 20);
-        assert!(rules.should_block_host("google-analytics.com"));
+        assert!(rules.should_block_url("https://google-analytics.com/track"));
     }
 }

@@ -81,6 +81,14 @@ video.src ='''))
             self.end_headers()
             self.wfile.write(b'(window.loaded ||= []).push(new URL(document.currentScript.src).hostname);')
             return
+        if self.path == '/long-page':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><title>Full document</title>
+                <body style="margin:0;height:2400px;background:#789"><footer style="position:absolute;top:2300px">Bottom</footer>
+                <script>onload=()=>fetch('/probe/long-page/'+innerWidth+'/'+innerHeight+'/255')</script>''')
+            return
         if self.path == '/filters':
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
@@ -640,6 +648,24 @@ def assert_x11_navigation(browser, root, url, events):
         assert time.monotonic() < deadline, f"closed tab kept WebKit renderer alive: {opened}"
         time.sleep(0.2)
     print("New tab kept the complete address during immediate typing")
+
+    navigate(url + '/long-page')
+    assert_paint(events, 'long-page')
+    xdo('key', 'ctrl+m')
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        images = list((root / 'downloads').glob('Ruzt-*.png'))
+        if images:
+            png = images[0].read_bytes()
+            if png.endswith(b'IEND\xaeB`\x82'):
+                assert png.startswith(b'\x89PNG\r\n\x1a\n')
+                assert int.from_bytes(png[20:24], 'big') == 2400
+                assert images[0].stat().st_mode & 0o077 == 0
+                print('Full-page PNG includes the bottom of a 2400px document')
+                break
+        time.sleep(0.1)
+    else:
+        raise AssertionError('No complete full-page PNG')
 
 
 @contextlib.contextmanager

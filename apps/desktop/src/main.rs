@@ -25,6 +25,8 @@ use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, WebView, WebViewBuilder};
 
 mod adblock;
+#[cfg(target_os = "linux")]
+mod capture;
 mod extensions;
 mod platform_window;
 mod security;
@@ -179,6 +181,13 @@ enum UserEvent {
     /// A newer GitHub release than this build (release tag name).
     UpdateAvailable(String),
     OpenUpdate,
+    Translate,
+    Print,
+    Zoom(i16),
+    #[cfg(target_os = "linux")]
+    Capture,
+    #[cfg(target_os = "linux")]
+    CaptureDone(Result<String, String>),
     SetPreference(String, String),
     EditSpace {
         id: u64,
@@ -390,6 +399,9 @@ struct App {
     panel: Option<Panel>,
     panel_view: Option<WebView>,
     panel_ready: bool,
+    tool_status: String,
+    #[cfg(target_os = "linux")]
+    capturing: bool,
     ext_status: String,
     /// Newer release tag reported by the update check, if any.
     update_version: Option<String>,
@@ -772,6 +784,7 @@ const PANEL_HTML: &str = include_str!("../assets/panel.html");
 const TOPBAR_HTML: &str = include_str!("../assets/topbar.html");
 const CHROME_JS: &str = include_str!("../assets/chrome.js");
 const CHROME_CSS: &str = include_str!("../assets/chrome.css");
+const CRAB: &str = include_str!("../assets/crab.svg");
 const WELCOME_HTML: &str = include_str!("../assets/welcome.html");
 const NEW_TAB_HTML: &str = include_str!("../assets/newtab.html");
 /// Internal sentinel URL for the first-run welcome tab (never navigated to).
@@ -821,6 +834,7 @@ fn tab_builder(search_key: String) -> WebViewBuilder<'static> {
             .body(if page {
                 Cow::Owned(
                     NEW_TAB_HTML
+                        .replace("__CRAB__", CRAB)
                         .replace("__SEARCH_KEY__", &search_key)
                         .into_bytes(),
                 )
@@ -944,7 +958,9 @@ struct Settings {
     search_engine: String,
     /// Tab-strip row height in tabstrip layout (draggable, clamped).
     tabstrip_h: f64,
-    /// Check GitHub Releases for a newer version once per launch.
+    startup: String,
+    language: String,
+    zoom: u16,
     update_check: bool,
 }
 
@@ -957,6 +973,9 @@ impl Default for Settings {
             search_engine: "google".to_string(),
             tabstrip_h: 40.0,
             update_check: true,
+            startup: "restore".into(),
+            language: "id".into(),
+            zoom: 100,
         }
     }
 }
@@ -987,6 +1006,33 @@ fn start_url_for(engine: &str) -> String {
         _ => "https://www.google.com/",
     }
     .to_string()
+}
+
+fn translation_url(address: &str, language: &str) -> Option<String> {
+    let mut page = web_url(address)?;
+    let domain = page.domain()?.trim_end_matches('.');
+    if !domain.contains('.')
+        || ["localhost", "local", "internal", "home.arpa"]
+            .iter()
+            .any(|suffix| domain == *suffix || domain.ends_with(&format!(".{suffix}")))
+        || !page.username().is_empty()
+        || page.password().is_some()
+        || page.port().is_some()
+        || !matches!(
+            language,
+            "id" | "en" | "ja" | "ko" | "zh-CN" | "de" | "fr" | "es" | "ar"
+        )
+    {
+        return None;
+    }
+    page.set_fragment(None);
+    let mut target = url::Url::parse("https://translate.google.com/translate").ok()?;
+    target
+        .query_pairs_mut()
+        .append_pair("sl", "auto")
+        .append_pair("tl", language)
+        .append_pair("u", page.as_str());
+    Some(target.into())
 }
 
 fn known_engine(engine: &str) -> bool {
@@ -1107,6 +1153,25 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::ToggleSidebar)
     } else if body == "toggle_layout" {
         Some(UserEvent::ToggleLayout)
+    } else if body == "translate" {
+        Some(UserEvent::Translate)
+    } else if body == "print" {
+        Some(UserEvent::Print)
+    } else if body == "capture" {
+        #[cfg(target_os = "linux")]
+        {
+            Some(UserEvent::Capture)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    } else if body == "zoom-in" {
+        Some(UserEvent::Zoom(10))
+    } else if body == "zoom-out" {
+        Some(UserEvent::Zoom(-10))
+    } else if body == "zoom-reset" {
+        Some(UserEvent::Zoom(0))
     } else if body == "menu" {
         Some(UserEvent::ShowMenu)
     } else if body == "adblock" {
@@ -1253,7 +1318,9 @@ impl App {
         // The left rail never moves when opening tools. Reserve a separate
         // slice of the page so native child views never overlap or steal clicks.
         let available = size.width - sidebar_width;
-        let tools = if self.panel.is_some() {
+        let tools = if self.panel == Some(Panel::Settings) {
+            available - 1
+        } else if self.panel.is_some() {
             (available - 300)
                 .clamp(184, 272)
                 .min((available - 1).max(0))
@@ -1376,26 +1443,33 @@ impl App {
         #[cfg(not(target_os = "linux"))]
         let (back, forward) = (active.is_some(), active.is_some());
         let (panel, panel_data) = match self.panel {
-            Some(Panel::Menu) => ("menu", String::new()),
+            Some(Panel::Menu) => ("menu", serde_json::json!({
+                "zoom":self.settings.zoom, "language":self.settings.language,
+                "capture":cfg!(target_os="linux"), "status":self.tool_status,
+                "host":active.and_then(|t| web_url(&t.record.url)).and_then(|u|u.host_str().map(str::to_owned)),
+            }).to_string()),
             Some(Panel::Settings) => ("settings", serde_json::json!({
                 "engine": self.settings.search_engine, "icons": self.settings.tab_icons,
                 "layout": self.settings.layout, "controls": self.settings.controls,
-                "updates": self.settings.update_check, "active":self.active_space, "spaces":self.spaces
+                "updates": self.settings.update_check, "active":self.active_space, "spaces":self.spaces,
+                "startup":self.settings.startup, "language":self.settings.language, "zoom":self.settings.zoom,
+                "version":current_version(), "folder":downloads_dir().display().to_string()
             }).to_string()),
             Some(Panel::Adblock) => {
                 let rules = adblock::rules();
                 let host = active
                     .and_then(|t| web_url(&t.record.url))
                     .and_then(|url| url.host_str().map(str::to_owned));
-                let mode = if cfg!(target_os = "windows") {
-                    format!("{} domain rules loaded. WebView2 filters network requests.", rules.hosts.len())
-                } else {
-                    let site = host.as_ref().and_then(|h| rules.cosmetic_by_host.get(h));
+                #[cfg(target_os = "windows")]
+                let mode = format!("Brave adblock-rust · {} domain rules via WebView2.", rules.hosts.len());
+                #[cfg(not(target_os = "windows"))]
+                let mode = {
+                    let site = active.map_or(0, |t| rules.site_selectors(&t.record.url).len().min(200));
                     #[cfg(target_os = "linux")]
                     let network = if self.network_filter.is_some() { "WebKit blocks selected third-party ad and tracking requests." } else { "Network filter unavailable." };
                     #[cfg(not(target_os = "linux"))]
                     let network = "Network requests are not blocked.";
-                    format!("{network} Cosmetic rules available: {}.", rules.cosmetic_global.len().min(400) + site.map_or(0, |s| s.len().min(200)))
+                    format!("Brave adblock-rust · {network} Cosmetic selectors: {}.", rules.cosmetic_global.len() + site)
                 };
                 ("adblock", format!("{},{}", js_str(host.as_deref().unwrap_or("Internal page")), js_str(&mode)))
             }
@@ -1748,7 +1822,11 @@ impl App {
                 "controls": self.settings.controls,
             });
             let state = state.to_string().replace('<', "\\u003c");
-            builder = builder.with_html(WELCOME_HTML.replace("__WELCOME_STATE__", &state));
+            builder = builder.with_html(
+                WELCOME_HTML
+                    .replace("__CRAB__", CRAB)
+                    .replace("__WELCOME_STATE__", &state),
+            );
             Some(key)
         } else {
             #[cfg(not(target_os = "linux"))]
@@ -1814,6 +1892,9 @@ impl App {
         #[cfg(target_os = "windows")]
         let builder = extensions::apply_extension_config(builder);
         let view = window.build_view(builder, page)?;
+        if self.settings.zoom != 100 {
+            view.zoom(self.settings.zoom.clamp(50, 200) as f64 / 100.0)?;
+        }
         #[cfg(target_os = "windows")]
         connect_windows_shortcuts(&view, proxy.clone());
         #[cfg(target_os = "windows")]
@@ -2645,6 +2726,9 @@ fn browser_shortcut(key: &str, command: bool) -> Option<UserEvent> {
     Some(match key {
         "l" | "L" => UserEvent::FocusAddress,
         "j" | "J" => UserEvent::ShowDownloads,
+        "p" | "P" => UserEvent::Print,
+        #[cfg(target_os = "linux")]
+        "m" | "M" => UserEvent::Capture,
         "t" | "T" => UserEvent::NewTab(None),
         "w" | "W" => UserEvent::CloseActiveTab,
         "b" | "B" => UserEvent::ToggleSidebar,
@@ -2684,6 +2768,78 @@ impl App {
             app.toggle_panel(None);
         }
         match ev {
+            UserEvent::Translate => {
+                let target = app
+                    .active_view()
+                    .and_then(|view| view.url().ok())
+                    .filter(|address| {
+                        app.active_record()
+                            .is_some_and(|tab| tab.record.url == *address)
+                    })
+                    .and_then(|address| translation_url(&address, &app.settings.language));
+                if let Some(url) = target {
+                    app.handle(UserEvent::NewTab(Some(url)));
+                } else {
+                    app.tool_status =
+                        "Only public web pages without credentials can be translated.".into();
+                    app.sync_chrome();
+                }
+            }
+            UserEvent::Print => {
+                app.toggle_panel(None);
+                if let Some(view) = app.active_view() {
+                    if let Err(err) = view.print() {
+                        app.tool_status = format!("Print failed: {err}");
+                        app.toggle_panel(Some(Panel::Menu));
+                    }
+                }
+            }
+            UserEvent::Zoom(step) => {
+                let zoom = if step == 0 {
+                    100
+                } else {
+                    (app.settings.zoom.clamp(50, 200) as i16 + step).clamp(50, 200)
+                };
+                app.handle(UserEvent::SetPreference("zoom".into(), zoom.to_string()));
+            }
+            #[cfg(target_os = "linux")]
+            UserEvent::Capture => {
+                if app.panel.is_some() {
+                    app.toggle_panel(None);
+                }
+                if !app.capturing {
+                    if let (Some(view), Some(proxy)) = (app.active_view(), app.proxy.clone()) {
+                        capture::start(view, proxy);
+                        app.capturing = true;
+                        app.tool_status = "Capturing full page…".into();
+                        app.sync_chrome();
+                    }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            UserEvent::CaptureDone(result) => {
+                app.capturing = false;
+                app.tool_status = match result {
+                    Ok(path) => {
+                        let id = app.next_download_id;
+                        app.next_download_id += 1;
+                        app.add_download(DownloadItem {
+                            id,
+                            label: "Full-page screenshot".into(),
+                            status: "Completed".into(),
+                            detail: path.clone(),
+                            kind: "http",
+                        });
+                        format!("Saved: {path}")
+                    }
+                    Err(err) => format!("Capture failed: {err}"),
+                };
+                if app.panel.is_none() {
+                    app.toggle_panel(Some(Panel::Menu));
+                } else {
+                    app.sync_chrome();
+                }
+            }
             UserEvent::NewTabSearch(id, input) => {
                 let Some(tab) = app
                     .active_record()
@@ -3019,6 +3175,17 @@ impl App {
                     ("controls", "windows" | "macos") => settings.controls = value,
                     ("layout", "sidebar" | "tabstrip") => settings.layout = value,
                     ("updates", "true" | "false") => settings.update_check = value == "true",
+                    ("startup", "restore" | "newtab" | "home") => settings.startup = value,
+                    (
+                        "language",
+                        "id" | "en" | "ja" | "ko" | "zh-CN" | "de" | "fr" | "es" | "ar",
+                    ) => settings.language = value,
+                    ("zoom", _) => {
+                        let Ok(zoom @ 50..=200) = value.parse::<u16>() else {
+                            return;
+                        };
+                        settings.zoom = zoom;
+                    }
                     _ => return,
                 }
                 if let Err(err) = save_settings(&settings) {
@@ -3027,6 +3194,13 @@ impl App {
                         let _ = view.evaluate_script("preferenceFailed()");
                     }
                     return;
+                }
+                if settings.zoom != app.settings.zoom {
+                    for view in app.tabs.iter().filter_map(|t| t.view.as_ref()) {
+                        if let Err(err) = view.zoom(settings.zoom as f64 / 100.0) {
+                            app.tool_status = format!("Zoom failed: {err}");
+                        }
+                    }
                 }
                 if settings.layout != app.settings.layout {
                     app.sidebar_mode = SidebarMode::Full;
@@ -3495,6 +3669,22 @@ impl App {
             }
         } else if !welcome_marker_path().is_file() {
             self.open_setup()?;
+        } else if matches!(self.settings.startup.as_str(), "newtab" | "home") {
+            let target = if self.settings.startup == "newtab" {
+                NEW_TAB_URL.to_string()
+            } else {
+                start_url_for(&self.settings.search_engine)
+            };
+            if let Some(id) = self
+                .tabs
+                .iter()
+                .find(|t| t.record.space_id.0 == self.active_space && t.record.url == target)
+                .map(|t| t.record.id)
+            {
+                self.switch_tab(id)?;
+            } else {
+                self.add_tab(Some(target))?;
+            }
         } else if let Some(id) = saved {
             self.switch_tab(id)?;
             startup_log("session restored");
@@ -4175,6 +4365,32 @@ mod tests {
             );
         }
         assert_eq!(stable_update("0.1.7", "{}"), None);
+    }
+
+    #[test]
+    fn translation_encodes_public_urls_and_rejects_private_targets() {
+        for address in [
+            "ruzt://newtab",
+            "file:///tmp/a",
+            "http://localhost/",
+            "https://x.local/",
+            "http://127.0.0.1/",
+            "http://[::1]/",
+            "https://user:pass@example.org/",
+        ] {
+            assert!(translation_url(address, "id").is_none());
+        }
+        let target = translation_url("https://example.org/news?a=1&b=2#private", "id").unwrap();
+        assert_eq!(
+            url::Url::parse(&target)
+                .unwrap()
+                .query_pairs()
+                .last()
+                .unwrap()
+                .1,
+            "https://example.org/news?a=1&b=2"
+        );
+        assert!(translation_url("https://example.org", "bad").is_none());
     }
 
     #[test]

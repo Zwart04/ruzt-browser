@@ -7,7 +7,7 @@
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
   background: #f7f7f8; color: #202024; }
 main { width: min(100%, 540px); min-width: 0; text-align: center; margin-bottom: 8vh; }
-main > svg { width: 58px; height: 40px; margin-bottom: 22px; }
+.crab { width: 90px; height: auto; margin-bottom: 16px; }
 form { background: #fff; border: 1px solid #dcdce2; border-radius: 15px; display: flex;
   padding: 6px 8px 6px 16px; align-items: center; gap: 11px; }
 form svg { width: 19px; height: 19px; flex: none; }
@@ -15,41 +15,29 @@ form:focus-within { border-color: #5780bd; }
 input, button { color: inherit; background: transparent; border: 0; font: inherit; }
 input { flex: 1; min-width: 0; height: 36px; padding: 0; font-size: 16px; outline: none; }
 button { display: grid; place-items: center; width: 36px; height: 36px; cursor: pointer; border-radius: 10px; }
-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 444px; gap: 4px; margin: 17px auto 0; }
-@media (max-width: 430px) { nav { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 210px) { nav { grid-template-columns: 1fr; } }
-a { color: inherit; font-size: 13px; border-radius: 8px; padding: 7px 9px; text-decoration: none; }
-a:hover, button:hover { background: #e8e8ee; }
+button:hover { background: #e8e8ee; }
 :focus-visible:not(input) { outline: 2px solid currentColor; outline-offset: 2px; }
 #error { font-size: 13px; }
 @media (prefers-color-scheme: dark) {
   body { background: #17171a; color: #eeeeef; }
   form { background: #252529; border-color: #393940; }
   input::placeholder { color: #b9b9c1; }
-  a:hover, button:hover { background: #303036; }
+  button:hover { background: #303036; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  form, button, a { transition: background-color .14s, border-color .14s; }
+  form, button { transition: background-color .14s, border-color .14s; }
   main { animation: enter .18s ease-out; }
   @keyframes enter { from { opacity: .3; transform: translateY(4px); } }
 }
 @media (max-width: 280px) { body { padding: 8px; } form { padding: 4px; gap: 0; } form > svg { display: none; } }
 </style></head><body><main>
-<svg viewBox="0 0 48 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
- <path d="M17 8 15 3m16 5 2-5M12 14C6 12 3 8 5 4c3 2 5 1 6 0 1 4 3 6 5 7m20 3c6-2 9-6 7-10-3 2-5 1-6 0-1 4-3 6-5 7M12 14c0-4 5-6 12-6s12 2 12 6-5 6-12 6-12-2-12-6Zm2 5-6 6-4-1m14-3-4 7H9m21-7 4 7h5m-5-9 6 6 4-1"/>
-</svg>
+__CRAB__
 <form role="search">
   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
   <input id="query" aria-label="Search or enter address" placeholder="Search or enter address" autocomplete="off" spellcheck="false" maxlength="2048" required>
   <button aria-label="Go" title="Go"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
 </form>
 <p id="error" role="alert" hidden>Enter a search or a valid HTTP or HTTPS address.</p>
-<nav aria-label="Site shortcuts">
- <a href="https://www.youtube.com/">YouTube</a><a href="https://www.google.com/">Google</a>
- <a href="https://mail.google.com/">Gmail</a><a href="https://github.com/">GitHub</a>
- <a href="https://www.wikipedia.org/">Wikipedia</a><a href="https://duckduckgo.com/">DuckDuckGo</a>
- <a href="https://www.bing.com/">Bing</a><a href="https://www.detik.com/">detik</a>
-</nav>
 </main><script>
 const query = document.getElementById('query');
 query.form.addEventListener('click', event => {

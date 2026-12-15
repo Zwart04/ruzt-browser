@@ -14,20 +14,16 @@
   .step { display:none; }
   .step.on { display:block; animation: rise .35s ease; }
   @keyframes rise { from { opacity:0; transform: translateY(6px); } to { opacity:1; transform:none; } }
-  /* Walking crab: quiet line-art echoing the Ruzt swirl mark. */
-  .crabstage { display:flex; justify-content:center; padding:10px 0 2px; }
-  .crab { animation: scuttle 3.4s ease-in-out infinite alternate; }
-  .crab .bob { animation: bob .85s ease-in-out infinite alternate; }
-  .crab .leg { transform-origin: 50% 0%; animation: step .85s ease-in-out infinite alternate; }
-  .crab .leg.l2 { animation-delay:.28s } .crab .leg.l3 { animation-delay:.56s }
-  .crab .leg.r1 { animation-delay:.14s } .crab .leg.r2 { animation-delay:.42s } .crab .leg.r3 { animation-delay:.7s }
-  @keyframes scuttle { from { transform: translateX(-14px); } to { transform: translateX(14px); } }
-  @keyframes bob { from { transform: translateY(0); } to { transform: translateY(-2.5px); } }
-  @keyframes step { from { transform: rotate(-7deg); } to { transform: rotate(7deg); } }
-  .mark { width:64px; height:40px; margin:16px auto 14px; background:#111114; color:#fff;
-    border-radius:999px; display:flex; align-items:center; justify-content:center;
-    font-size:22px; font-weight:650; }
-  h1 { font-size:30px; font-weight:600; text-align:center; margin:0 0 10px; letter-spacing:-.01em; }
+  .crabstage { display:flex; justify-content:center; padding:8px 0 20px; }
+  .crab { animation: scuttle 3.6s ease-in-out infinite alternate; }
+  .crab .bob { animation: bob .84s ease-in-out infinite alternate; }
+  .crab .leg { animation: step .42s ease-in-out infinite alternate; }
+  .crab .r1 { animation-delay:-.42s; }
+  @keyframes scuttle { from { transform:translateX(-22px); } to { transform:translateX(22px); } }
+  @keyframes bob { to { transform:translateY(-3px); } }
+  @keyframes step { to { transform:translateY(-4px); } }
+  .step.on[data-step="0"] { padding-block:clamp(0px,calc(24vh - 78px),138px); }
+  h1 { font-size:34px; font-weight:650; text-align:center; margin:0 0 10px; letter-spacing:-.035em; }
   h2 { font-size:24px; font-weight:600; margin:26px 0 8px; letter-spacing:-.01em; }
   .sub { color:#55565c; text-align:center; max-width:480px; margin:0 auto; }
   .sub.left { text-align:left; margin:0 0 16px; }
@@ -64,7 +60,6 @@
   @media (max-height:360px) {
     .crabstage { padding:0; }
     .crab { width:125px; height:68px; }
-    .mark { height:30px; margin:4px auto; }
     h1 { font-size:22px; margin-bottom:3px; }
     .sub { font-size:14px; }
     .wrap { padding:10px 12px; }
@@ -96,7 +91,6 @@
   @media (prefers-color-scheme: dark) {
     body { background:#0a0a0c; color:#ececf0; }
     .sub,.choice small,.seglabel,.keys-card .kh { color:#b8b8c1; }
-    .mark { background:#ececf0; color:#0a0a0c; }
     .choice { background:#141417; border-color:#26262b; }
     .choice:hover { border-color:#4a4a54; }
     .choice.on { border-color:#ececf0; }
@@ -119,8 +113,6 @@
     #defaultbtn:hover { background:#26262c; }
     #defaultresult { color:#7ee2a0; }
     .dots i { background:#3a3a42; } .dots i.on { background:#ececf0; }
-    .crab path, .crab circle { stroke:#d9d9de; }
-    .crab circle[fill] { fill:#d9d9de; }
   }
   @media (prefers-reduced-motion: reduce) {
     .crab, .crab .bob, .crab .leg, .step.on { animation: none; }
@@ -130,29 +122,8 @@
 
   <!-- Step 0: welcome -->
   <section class="step on" data-step="0">
-    <div class="crabstage" aria-hidden="true">
-      <svg class="crab" width="170" height="92" viewBox="0 0 220 104" fill="none"
-           stroke="#2c2c32" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-        <g class="bob">
-          <path d="M100 22 L96 8"/><path d="M120 22 L124 8"/>
-          <circle cx="96" cy="7" r="2.6" fill="#2c2c32" stroke="none"/>
-          <circle cx="124" cy="7" r="2.6" fill="#2c2c32" stroke="none"/>
-          <path d="M76 30 C58 22 50 12 52 2 C60 6 66 4 68 2 C70 10 76 16 84 18"/>
-          <path d="M144 30 C162 22 170 12 168 2 C160 6 154 4 152 2 C150 10 144 16 136 18"/>
-          <path d="M62 44 C62 30 84 22 110 22 C136 22 158 30 158 44 C158 58 136 66 110 66 C84 66 62 58 62 44 Z"/>
-          <path d="M78 44 C92 38 128 38 142 44" stroke-width="1.8" opacity=".65"/>
-          <path d="M100 56 C106 60 114 60 120 56" stroke-width="1.8" opacity=".8"/>
-        </g>
-        <g class="leg l1"><path d="M70 60 L52 74 L40 72"/></g>
-        <g class="leg l2"><path d="M76 64 L62 82 L50 82"/></g>
-        <g class="leg l3"><path d="M86 66 L78 86 L66 88"/></g>
-        <g class="leg r1"><path d="M150 60 L168 74 L180 72"/></g>
-        <g class="leg r2"><path d="M144 64 L158 82 L170 82"/></g>
-        <g class="leg r3"><path d="M134 66 L142 86 L154 88"/></g>
-      </svg>
-    </div>
-    <div class="mark">R</div>
-    <h1>Ruzt</h1>
+    <div class="crabstage" aria-hidden="true">__CRAB__</div>
+    <h1>Welcome to Ruzt</h1>
     <p class="sub">Set up your tabs, window controls, and search engine.</p>
   </section>
 

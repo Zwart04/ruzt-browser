@@ -374,6 +374,8 @@ fn view_rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
 
 #[derive(Default)]
 struct App {
+    #[cfg(target_os = "linux")]
+    network_filter: Option<adblock::linux::Filter>,
     sidebar: Option<WebView>,
     sidebar_shown: Cell<bool>,
     topbar: Option<WebView>,
@@ -1389,7 +1391,11 @@ impl App {
                     format!("{} domain rules loaded. WebView2 filters network requests.", rules.hosts.len())
                 } else {
                     let site = host.as_ref().and_then(|h| rules.cosmetic_by_host.get(h));
-                    format!("Cosmetic rules available: {}. Matching elements are hidden on the page. Network requests are not blocked.", rules.cosmetic_global.len().min(400) + site.map_or(0, |s| s.len().min(200)))
+                    #[cfg(target_os = "linux")]
+                    let network = if self.network_filter.is_some() { "WebKit blocks selected third-party ad and tracking requests." } else { "Network filter unavailable." };
+                    #[cfg(not(target_os = "linux"))]
+                    let network = "Network requests are not blocked.";
+                    format!("{network} Cosmetic rules available: {}.", rules.cosmetic_global.len().min(400) + site.map_or(0, |s| s.len().min(200)))
                 };
                 ("adblock", format!("{},{}", js_str(host.as_deref().unwrap_or("Internal page")), js_str(&mode)))
             }
@@ -1822,6 +1828,9 @@ impl App {
             let manager = raw
                 .user_content_manager()
                 .ok_or(wry::Error::InitScriptError)?;
+            if let Some(filter) = &self.network_filter {
+                filter.install(&manager);
+            }
             manager.connect_script_message_received(Some("ipc"), move |_, message| {
                 if let Some(value) = message.js_value() {
                     handle_message(&value.to_string());
@@ -2296,10 +2305,23 @@ impl App {
             return Ok(());
         }
         let window = self.window.as_ref().expect("window before peek");
-        let peek_builder = WebViewBuilder::new().with_url(url);
+        let peek_builder = WebViewBuilder::new();
         #[cfg(target_os = "windows")]
         let peek_builder = extensions::apply_extension_config(peek_builder);
         let view = window.build_view(peek_builder, self.regions(window.content_size()).2)?;
+        #[cfg(target_os = "linux")]
+        if let Some(filter) = &self.network_filter {
+            use webkit2gtk::WebViewExt;
+            use wry::WebViewExtUnix;
+            let manager = view
+                .webview()
+                .user_content_manager()
+                .ok_or(wry::Error::InitScriptError)?;
+            filter.install(&manager);
+        }
+        #[cfg(target_os = "windows")]
+        adblock::apply_windows(&view);
+        view.load_url(url)?;
         #[cfg(target_os = "windows")]
         if let Some(proxy) = &self.proxy {
             connect_windows_shortcuts(&view, proxy.clone());
@@ -3829,6 +3851,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ));
     }
     startup_log("starting (linux, gtk)");
+    let network_filter = adblock::linux::compile()
+        .map_err(|err| eprintln!("[ruzt] network filter unavailable: {err}"))
+        .ok();
     if let Some(display) = gtk::gdk::Display::default() {
         eprintln!("[ruzt] GTK backend: {:?}", display.backend());
     }
@@ -3838,6 +3863,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let proxy = event_loop.create_proxy();
     let mut app = App::new(proxy.clone());
+    app.network_filter = network_filter;
     apply_gtk_dark_preference(app.theme_dark);
     refresh_system_theme(proxy.clone());
     app.last_theme_check = Some(Instant::now());

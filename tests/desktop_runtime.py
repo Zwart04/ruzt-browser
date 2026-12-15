@@ -74,6 +74,30 @@ video.src ='''))
         if self.path == "/playback.mp4":
             self.send_video()
             return
+        if self.path in ('/pagead/js/adsbygoogle.js', '/normal.js'):
+            self.server.events.put('request/' + self.path + '/' + self.headers['Host'].split(':')[0])
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/javascript')
+            self.end_headers()
+            self.wfile.write(b'window.loaded = (window.loaded || 0) + 1;')
+            return
+        if self.path == '/filters':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><title>Filter fixture</title>
+                <script src="/pagead/js/adsbygoogle.js"></script>
+                <script src="http://localhost:PORT/normal.js"></script>
+                <script src="http://localhost:PORT/pagead/js/adsbygoogle.js"></script>
+                <main>Article</main><script>
+                addEventListener('load', () => setTimeout(() => {
+                    const ad = document.createElement('div');
+                    ad.className = 'ad-banner'; ad.textContent = 'Ad'; document.body.append(ad);
+                    const hidden = getComputedStyle(ad).display === 'none';
+                    const article = document.querySelector('main').offsetHeight > 0;
+                    fetch(`/probe/filter/${window.loaded}/${hidden}/${article}`);
+                }, 800));</script>'''.replace(b'PORT', str(self.server.server_port).encode()))
+            return
         if self.path == "/extensions":
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -576,6 +600,21 @@ def assert_x11_navigation(browser, root, url, events):
     assert reports == {"page/isolated", "addon/alpha/alpha", "addon/beta/beta"}, reports
     print("Two content scripts have independent storage; page has no extension storage API")
 
+    navigate(url + '/filters')
+    requests = []
+    deadline = time.monotonic() + 15
+    while (remaining := deadline - time.monotonic()) > 0:
+        event = events.get(timeout=remaining)
+        if event.startswith('request/'):
+            requests.append(event)
+        if event.startswith('filter/'):
+            assert event == 'filter/2/true/true', (event, requests)
+            break
+    else:
+        raise AssertionError('no filter result')
+    assert sorted(requests) == ['request//normal.js/localhost', 'request//pagead/js/adsbygoogle.js/127.0.0.1'], requests
+    print('Third-party ad blocked before network; first-party and normal scripts loaded; late ad hidden')
+
     existing = web_processes()
     # Ctrl+L when the new tab already owns keyboard focus must not reselect
     # a prefix in the middle of subsequent keystrokes.
@@ -593,7 +632,7 @@ def assert_x11_navigation(browser, root, url, events):
     opened = web_processes() - existing
     assert opened, "new tab renderer not found"
     xdo("key", "ctrl+w")
-    assert_saved_address(root, url + "/extensions")
+    assert_saved_address(root, url + "/filters")
     deadline = time.monotonic() + 10
     while opened & web_processes():
         assert time.monotonic() < deadline, f"closed tab kept WebKit renderer alive: {opened}"
@@ -639,6 +678,12 @@ def main():
             install_youtube_probe(root, start)
         env = profile_env(root, start)
         if args.x11_navigation:
+            config = root / 'config' / 'ruzt'
+            config.mkdir()
+            (config / 'adblock-cache.json').write_text(json.dumps({
+                'version': 2, 'fetched_at': int(time.time()), 'hosts': [],
+                'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
+            }))
             for name in ("alpha", "beta"):
                 directory = root / "extensions" / name
                 directory.mkdir(parents=True)

@@ -6,8 +6,8 @@
 //! are parsed; network exceptions (`@@`) are not supported.
 //!
 //! Application per platform:
-//! Windows uses WebView2 request filtering. Linux and macOS use cosmetic
-//! filtering; network blocking is not provided by this adapter.
+//! Windows uses WebView2. Linux compiles bundled third-party network rules
+//! with WebKitGTK. Linux and macOS also apply cosmetic selectors.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
@@ -354,11 +354,95 @@ pub fn cosmetic_script_for(url: &str, rules: &RuleSet) -> Option<String> {
     if selectors.is_empty() {
         return None;
     }
+    // A stylesheet also covers content inserted after load, without a DOM observer.
     let joined = serde_json::to_string(&selectors).ok()?;
     let host = serde_json::to_string(host).ok()?;
     Some(format!(
-        "if (location.hostname === {host} && /^https?:$/.test(location.protocol)) {{ for (const selector of {joined}) {{ try {{ document.querySelectorAll(selector).forEach(e => e.remove()); }} catch (_) {{}} }} }}"
+        "if (location.hostname === {host} && /^https?:$/.test(location.protocol)) {{ const style = document.createElement('style'); (document.head || document.documentElement).append(style); if (style.sheet) for (const selector of {joined}) {{ try {{ style.sheet.insertRule(selector + '{{display:none!important}}'); }} catch (_) {{}} }} }}"
     ))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) mod linux {
+    use glib::translate::{from_glib_full, ToGlibPtr};
+    use gtk::{gio, glib};
+    use webkit2gtk::{ffi, UserContentManager};
+
+    // webkit2gtk 2.0.2 exposes this API in ffi but omits its safe wrapper.
+    glib::wrapper! {
+        pub struct Filter(Shared<ffi::WebKitUserContentFilter>);
+        match fn {
+            ref => |ptr| ffi::webkit_user_content_filter_ref(ptr),
+            unref => |ptr| ffi::webkit_user_content_filter_unref(ptr),
+            type_ => || ffi::webkit_user_content_filter_get_type(),
+        }
+    }
+
+    type ResultFilter = Result<Filter, glib::Error>;
+    unsafe extern "C" fn saved(
+        store: *mut glib::gobject_ffi::GObject,
+        result: *mut gio::ffi::GAsyncResult,
+        data: glib::ffi::gpointer,
+    ) {
+        // GIO calls once on the initiating context with the same source object.
+        let sender = Box::from_raw(data.cast::<gio::GioFutureResult<ResultFilter>>());
+        let mut error = std::ptr::null_mut();
+        let filter =
+            ffi::webkit_user_content_filter_store_save_finish(store.cast(), result, &mut error);
+        sender.resolve(if error.is_null() {
+            Ok(from_glib_full(filter))
+        } else {
+            Err(from_glib_full(error))
+        });
+    }
+
+    impl Filter {
+        pub fn install(&self, manager: &UserContentManager) {
+            // The manager takes its own reference; both wrappers remain live here.
+            unsafe {
+                ffi::webkit_user_content_manager_add_filter(
+                    manager.to_glib_none().0,
+                    self.to_glib_none().0,
+                )
+            };
+        }
+    }
+
+    pub fn compile() -> ResultFilter {
+        let mut patterns = super::SEED_HOSTS
+            .iter()
+            .map(|host| {
+                let domain = host.replace('.', r"\.");
+                format!(r"^https?://([^/.:]+\.)*{domain}[:/]")
+            })
+            .collect::<Vec<_>>();
+        patterns.push(r"^https?://[^/]+/pagead/js/adsbygoogle\.js".into());
+        let rules: Vec<_> = patterns.into_iter().map(|pattern| serde_json::json!({
+            "trigger": {"url-filter":pattern,"load-type":["third-party"],"resource-type":["script","image","style-sheet","font","raw","media"]},
+            "action": {"type":"block"}
+        })).collect();
+        let source = glib::Bytes::from_owned(serde_json::to_vec(&rules).expect("static rules"));
+        let folder = glib::user_cache_dir().join("ruzt/content-filters");
+        // Run once before Tao enters its event loop, not inside a navigation callback.
+        glib::MainContext::default().block_on(gio::GioFuture::new(
+            &source,
+            move |bytes, cancel, sender: gio::GioFutureResult<ResultFilter>| {
+                // save retains the source and GBytes for the duration of the operation.
+                unsafe {
+                    let store = ffi::webkit_user_content_filter_store_new(folder.to_glib_none().0);
+                    ffi::webkit_user_content_filter_store_save(
+                        store,
+                        c"ruzt-third-party".as_ptr(),
+                        bytes.to_glib_none().0,
+                        cancel.to_glib_none().0,
+                        Some(saved),
+                        Box::into_raw(Box::new(sender)).cast(),
+                    );
+                    glib::gobject_ffi::g_object_unref(store.cast());
+                }
+            },
+        ))
+    }
 }
 
 // ------------------------------------------------------------------ Windows

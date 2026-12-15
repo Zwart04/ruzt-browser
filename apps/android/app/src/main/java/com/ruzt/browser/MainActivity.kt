@@ -3,7 +3,7 @@ package com.ruzt.browser
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
-import android.graphics.Color
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -70,6 +70,7 @@ class MainActivity : Activity() {
     private lateinit var container: FrameLayout
     private lateinit var addressInput: EditText
     private lateinit var progress: ProgressBar
+    private var nightMode = 0
 
     private var maxBackgroundRenderers: Int = 4
     private val handler = Handler(Looper.getMainLooper())
@@ -90,9 +91,39 @@ class MainActivity : Activity() {
             "Rust memory budget: maxBackground=${maxBackgroundRenderers} " +
                 "sleepAfter=${Native.sleepAfterOrDefault(ramMiB)}s nativeLoaded=${Native.available}"
         )
+        nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         buildUi()
         openTab(homeUrl)
         handler.postDelayed(memoryPass, 30_000)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val mode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (nightMode == mode) return
+        nightMode = mode
+        val editing = addressInput.hasFocus()
+        val text = addressInput.text.toString()
+        val start = addressInput.selectionStart
+        val end = addressInput.selectionEnd
+        // Rebuild only the themed controls. Keep WebViews, page state and history.
+        (container.parent as ViewGroup).removeView(container)
+        theme.applyStyle(R.style.RuztTheme, true)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            window.insetsController?.setSystemBarsAppearance(
+                if (mode == Configuration.UI_MODE_NIGHT_YES) 0 else light, light
+            )
+        }
+        buildUi()
+        refreshTabStrip()
+        addressInput.setText(text)
+        if (editing) {
+            addressInput.requestFocus()
+            if (start >= 0 && end >= 0) addressInput.setSelection(start, end)
+        } else {
+            activeTab()?.webView?.requestFocus()
+        }
     }
 
     override fun onDestroy() {
@@ -114,6 +145,7 @@ class MainActivity : Activity() {
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(getColor(R.color.browser_surface))
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
@@ -153,6 +185,7 @@ class MainActivity : Activity() {
         }
         addressInput = EditText(this).apply {
             hint = "Search or enter address"
+            setTextColor(getColor(R.color.browser_text))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             textSize = 15f
             isSingleLine = true
@@ -176,10 +209,12 @@ class MainActivity : Activity() {
         }
         root.addView(progress)
 
-        container = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
+        if (!::container.isInitialized) {
+            container = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                )
+            }
         }
         root.addView(container)
 
@@ -203,7 +238,7 @@ class MainActivity : Activity() {
             text = label
             textSize = 20f
             gravity = Gravity.CENTER
-            setTextColor(Color.BLACK)
+            setTextColor(getColor(R.color.browser_text))
             contentDescription = description
             minWidth = dp(48)
             minHeight = dp(48)
@@ -219,10 +254,11 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(10), 0, 0, 0)
                 background = if (tab.id == activeId)
-                    android.graphics.drawable.ColorDrawable(Color.rgb(220, 230, 255))
+                    android.graphics.drawable.ColorDrawable(getColor(R.color.active_tab))
                 else null
             }
             val titleView = TextView(this).apply {
+                setTextColor(getColor(R.color.browser_text))
                 text = tab.title.ifBlank { tab.url }
                 isSingleLine = true
                 maxWidth = dp(140)

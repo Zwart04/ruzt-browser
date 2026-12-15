@@ -51,6 +51,21 @@ def main():
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
         adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
+    def check_theme(mode, address):
+        adb('shell', 'cmd', 'uimode', 'night', mode)
+        node = find(address, 'android.widget.EditText')
+        # Sample a blank strip of the Back control rather than site content.
+        back = find('Back')
+        left, top, right, bottom = map(int, re.findall(r'\d+', back.get('bounds')))
+        x, y = left + (right-left)//6, top + (bottom-top)//4
+        pixels = subprocess.check_output([args.adb, '-s', args.serial, 'exec-out', 'screencap'], timeout=15)
+        width, height, fmt = (int.from_bytes(pixels[i:i+4], 'little') for i in (0, 4, 8))
+        assert fmt in (1, 2) and len(pixels) == 16 + width * height * 4, (width, height, fmt, len(pixels))
+        offset = 16 + (y*width+x)*4
+        rgb = tuple(pixels[offset:offset+3])
+        assert (max(rgb) < 80 if mode == 'yes' else min(rgb) > 190), (mode, rgb, node.get('bounds'))
+        print('Android night mode', mode, 'toolbar RGB', rgb)
+
     def navigate(address):
         tap(find(klass="android.widget.EditText"))
         adb("shell", "input", "keycombination", "113", "29")  # Ctrl+A
@@ -70,6 +85,8 @@ def main():
             tap(find("Same-tab link"))
             assert_paint(events, "second")
             find(url + "/second", "android.widget.EditText")
+            check_theme('yes', url + '/second')
+            check_theme('no', url + '/second')
             tap(find("‹"))
             assert_paint(events, "first")
             find(first, "android.widget.EditText")

@@ -1,0 +1,10 @@
+<resources>
+    <color name="browser_surface">#17171A</color>
+    <color name="browser_text">#EEEEEF</color>
+    <color name="active_tab">#35415A</color>
+    <style name="RuztTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/browser_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@color/browser_surface</item>
+    </style>
+</resources>

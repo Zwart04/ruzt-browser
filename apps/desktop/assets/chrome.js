@@ -415,7 +415,7 @@ function updatePanel(theme, panel, data, extStatus, full) {
       selectCategory('start');
     }
     if (panel === 'menu') $('translate').open = false;
-    const targets = {menu:'menu-settings', settings:'settings-search', downloads:'magnet'};
+    const targets = {menu:'panel-close', settings:'settings-search', downloads:'magnet'};
     $(targets[panel] || 'panel-close').focus({preventScroll:true});
   }
   if (!panel) return;

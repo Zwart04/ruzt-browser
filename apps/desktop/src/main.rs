@@ -1319,7 +1319,7 @@ impl App {
         // slice of the page so native child views never overlap or steal clicks.
         let available = size.width - sidebar_width;
         let tools = if self.panel == Some(Panel::Settings) {
-            available - 1
+            (available - 1).max(0)
         } else if self.panel.is_some() {
             (available - 300)
                 .clamp(184, 272)
@@ -1376,12 +1376,12 @@ impl App {
                     _ if Some(id) == self.active_tab => Some(page),
                     _ => None,
                 };
-                if let Some(bounds) = bounds {
-                    window.set_view_bounds(view, bounds);
-                }
-                let shown = bounds.is_some();
+                let shown = bounds.is_some() && self.panel != Some(Panel::Settings);
                 if tab.shown.replace(shown) != shown {
                     let _ = view.set_visible(shown);
+                }
+                if let Some(bounds) = bounds.filter(|_| shown) {
+                    window.set_view_bounds(view, bounds);
                 }
             }
         }
@@ -1671,6 +1671,10 @@ impl App {
     }
     fn toggle_panel(&mut self, panel: Option<Panel>) {
         let Some(window) = &self.window else { return };
+        if panel == Some(Panel::Settings) {
+            self.peek_view = None;
+            self.peek_tab = None;
+        }
         self.panel = if self.panel == panel { None } else { panel };
         // WebKitGTK can retain a context after its widget is dropped. Reuse
         // one lazy tools view instead of creating another after every idle.
@@ -1688,10 +1692,14 @@ impl App {
                 }
             }
         }
+        // GTK ignores size allocations on hidden widgets. Show the reused
+        // settings view before shrinking it back to the narrow tools panel.
+        if let Some(view) = &self.panel_view {
+            let _ = view.set_visible(self.panel.is_some());
+        }
         self.layout_all();
         self.sync_chrome();
         if let Some(view) = &self.panel_view {
-            let _ = view.set_visible(self.panel.is_some());
             if self.panel.is_some() && self.panel_ready {
                 window.focus_view(view);
             }
@@ -2750,6 +2758,17 @@ impl App {
 
     fn handle(&mut self, ev: UserEvent) {
         let app = self;
+        if app.panel == Some(Panel::Settings)
+            && matches!(
+                ev,
+                UserEvent::SwitchTab(_)
+                    | UserEvent::SwitchTabIndex(_)
+                    | UserEvent::FocusAddress
+                    | UserEvent::PeekTab(_)
+            )
+        {
+            app.toggle_panel(None);
+        }
         if app.panel.is_some()
             && matches!(
                 ev,
@@ -3377,7 +3396,6 @@ impl App {
             UserEvent::ToggleMute(id) => app.toggle_mute(id),
             UserEvent::DiscardTab(id) => app.discard_tab(id),
             UserEvent::TaskToggle => app.toggle_panel(Some(Panel::Tasks)),
-            UserEvent::ShowMenu if app.panel == Some(Panel::Settings) => app.toggle_panel(None),
             UserEvent::ShowMenu => app.toggle_panel(Some(Panel::Menu)),
             UserEvent::ShowAdblock => app.toggle_panel(Some(Panel::Adblock)),
             UserEvent::ShowSettings => app.toggle_panel(Some(Panel::Settings)),

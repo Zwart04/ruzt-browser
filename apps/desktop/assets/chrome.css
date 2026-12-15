@@ -184,6 +184,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 #menu svg { flex: 0 0 15px; width: 15px; height: 15px; color: var(--muted); }
 #menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 6px; }
 #menu kbd { margin-left:auto; font:inherit; color:var(--muted); font-size:12px; }
+@media (max-width:220px) { #menu kbd, #zoom-bar span { display:none; } }
 #menu #zoom-bar { display:flex; align-items:center; gap:3px; padding-left:6px; }
 #zoom-bar span { margin-right:auto; }
 #menu #zoom-bar button { width:auto; min-width:28px; justify-content:center; }

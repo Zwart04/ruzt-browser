@@ -426,13 +426,13 @@ def assert_youtube_cdp(port):
     subprocess.run(["node", str(YOUTUBE_PROBE.with_name("youtube_cdp.mjs")), str(port)], check=True, timeout=40)
 
 
-def assert_saved_address(root, address, *, failed=False, title=None):
+def assert_saved_address(root, address, *, failed=False, title=None, tab_count=1):
     for _ in range(65):
         paths = list(root.glob("**/session.json"))
         if len(paths) == 1:
             data = json.loads(paths[0].read_text(encoding="utf-8"))
-            if len(data["tabs"]) == 1:
-                tab = data["tabs"][0]
+            if len(data["tabs"]) == tab_count:
+                tab = next(t for t in data["tabs"] if t['id'] == data['active_tab'])
                 if (tab["url"] == address and tab["title"].endswith(" — connection error") == failed
                         and (title is None or tab["title"] == title)):
                     return
@@ -523,7 +523,7 @@ def measure_tabs(exe):
                     sample_memory(browser, f'Gallery tabs={page}')
             for page in (3, 2, 1):
                 xdo('key', 'ctrl+w')
-                assert_saved_address(root, url + f'/gallery-{page}')
+                assert_saved_address(root, url + f'/gallery-{page}', tab_count=page)
             sample_memory(browser, 'Gallery recovered')
         finally:
             browser.terminate()
@@ -765,7 +765,7 @@ def assert_x11_navigation(browser, root, url, events):
     assert opened, "new tab renderer not found"
     assert networks() == initial_networks and initial_networks, 'unexpected network process per tab'
     download('check (2).txt')
-    assert_saved_address(root, url + '/second')
+    assert_saved_address(root, url + '/second', tab_count=2)
     assert len(list((root / 'downloads').iterdir())) == 3, 'duplicate download callbacks'
     xdo("key", "ctrl+w")
     assert_saved_address(root, url + "/filters")

@@ -3,7 +3,7 @@
 <p align="center">A Rust browser with vertical tabs, workspaces and on-demand session restore.<br>Uses your operating system’s web engine. No bundled Chromium, Electron or required account.</p>
 <p align="center">
   <a href="https://zwart04.github.io/ruzt-browser/">Website</a> ·
-  <a href="https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6">Downloads</a> ·
+  <a href="https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.7">Downloads</a> ·
   <a href="https://zwart04.github.io/ruzt-browser/#benchmarks">Benchmarks</a> ·
   <a href="#build">Build</a> ·
   <a href="https://tako.id/Zwart04/gift">Buy me a coffee</a>
@@ -11,18 +11,18 @@
 
 [![Ruzt on Linux: vertical tabs beside the new tab search field](docs/images/new-tab.png)](https://zwart04.github.io/ruzt-browser/#preview)
 
-<p align="center"><sub>Desktop preview · Linux · <a href="https://github.com/Zwart04/ruzt-browser/commit/e416a1cb98a82aa85993408912ee26544e7bb60c">e416a1c</a> · Screenshots show development features, not the v0.1.6 download.</sub></p>
+<p align="center"><sub>Ruzt Browser Beta 8 · Linux desktop</sub></p>
 
 ## Download
 
-**v0.1.6** is the latest public build. Check the [release notes and SHA256SUMS.txt](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6) before installing. Checksums verify file integrity, not publisher identity.
+**Beta 8 · v0.1.7** is for testing, not a stable release. Use a separate OS account and back up your profile. [Release notes and SHA-256 checksums](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.7). Checksums verify integrity, not publisher identity. Do not disable OS security protections.
 
-| Platform | Package | Before installing |
+| Platform | Installer | Requirements |
 | --- | --- | --- |
-| Linux x86_64 | [Debian / Ubuntu](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb) · [Tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz) | WebKitGTK 4.1 and glibc 2.39+ |
-| Windows x86_64 | [ZIP](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip) | WebView2 Evergreen · unsigned |
-| macOS | [DMG](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg) | Unsigned |
-| Android | [APK](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk) | Debug signing only |
+| Linux x86_64 | [Debian / Ubuntu (.deb)](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.7/ruzt-browser_0.1.7_amd64.deb) | WebKitGTK 4.1 and glibc 2.39+ · replaces an existing Ruzt package |
+| Windows x86_64 | [Setup.exe](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.7/ruzt-browser-0.1.7-windows-x86_64-Setup.exe) | WebView2 Evergreen · unsigned |
+| macOS Apple Silicon | [DMG](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.7/ruzt-browser-0.1.7-macos-arm64.dmg) | Drag to Applications · not notarized |
+| Android | [APK](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.7/ruzt-browser-0.1.7-android-debug.apk) | Debug signing only · signing keys may differ between builds |
 
 The iOS shell is experimental and available for simulator testing only.
 
@@ -41,9 +41,11 @@ These controls are in the [desktop preview](https://github.com/Zwart04/ruzt-brow
 - **Translate a public page.** Choose **Translate page → Open Google Translate**. The page URL (including query parameters) is sent to Google after confirmation. Choose the target language in Settings → Languages. Avoid sensitive links.
 - **Full-page PNG (Linux).** Use **Ctrl+M** or the browser menu. Images go to Ruzt’s downloads folder. Pages over 16 million scaled pixels or 32,767 pixels per side are rejected before capture. Print is available separately.
 - **Manage downloads.** Ctrl+J opens files and torrents. Public magnets use peer discovery. For a private tracker, choose **Add private .torrent** and select a trusted private v1 file up to 4 MiB. Only the first tracker is used. BitTorrent shares your IP and can upload data.
-- **Check for updates.** A dismissible desktop notice opens GitHub Releases for a newer stable version. Checks run at startup and every 24 hours while open. Disable them in Settings or with `RUZT_UPDATE_CHECK=0`. No automatic installation.
+- **Check for updates.** Beta 8 caches successful GitHub checks for 24 hours, even across restarts. A dismissible notice opens the newer release. No automatic installation. Disable in Settings or with `RUZT_UPDATE_CHECK=0`.
 
 ## Platform support
+
+[Original 0.1.7 preview CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49511522123) · 15 December 2026. Linux follows the system palette; Android 15 emulator tests checked both toolbar palettes and navigation across a live theme switch. Sites choose their own appearance. Linux **Settings → Appearance → Always use Memory Saver** limits the live history cache. Back and Forward may reload pages. On the Ubuntu/Xvfb graphics fixture, memory after four linked pages was 556.6 MiB in automatic mode versus 556.4 MiB with the option on. No significant savings demonstrated for that workload. This is a testing build, not a stable upgrade.
 
 | Platform | Web engine | Extension support |
 | --- | --- | --- |
@@ -58,6 +60,10 @@ The injected runtime has no background workers or isolated extension worlds. Ins
 [Preview CI · e416a1c](https://github.com/Zwart04/ruzt-browser/actions/runs/49491403440) passed on Windows, macOS, Ubuntu/Xvfb, an Android 15 emulator and an iOS simulator on 15 December 2026. These are not physical-device tests.
 
 ## Benchmarks
+
+**Empty tabs on Linux.** In the [1e6f4fc preview](https://github.com/Zwart04/ruzt-browser/actions/runs/49500925802), a hidden New Tab can release its renderer without closing the tab. Tabs with a search draft, browsing history or a visible split pane stay loaded. With one local site and three empty tabs still open, switching back to the site used 358.4 MiB instead of 748.7 MiB. [Paired benchmark](https://github.com/Zwart04/ruzt-browser/actions/runs/49502515617) · Ubuntu 24.04/Xvfb, 15 December 2026, median process-tree PSS of three runs per build. This does not measure four loaded sites or long-term idle usage.
+
+### Earlier endurance test
 
 [Ubuntu 24.04 / Xvfb · 2724391](https://github.com/Zwart04/ruzt-browser/actions/runs/49473886885/job/152303100554) · 15 December 2026. One CI run with local pages, not a measurement of the public download. Each cycle opened three additional tabs, played H.264, closed the tabs and reloaded the first page.
 

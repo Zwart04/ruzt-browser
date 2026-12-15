@@ -1,7 +1,7 @@
 # Progres Ruzt Browser
 
-**Terakhir diperbarui:** 2026-12-12 (WIB)
-**Rilis terakhir:** `v0.1.6`. Perbaikan di bawah belum masuk paket unduhan.
+**Terakhir diperbarui:** 2026-12-15 (WIB)
+**Unduhan utama: [Beta 8 · v0.1.7](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.7)**, bukan rilis stabil. [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49540341227): pemasangan dan penghapusan DEB Ubuntu 24.04 dan Setup Windows x64, penyalinan dari DMG macOS Apple Silicon, serta uji render dengan profil sementara. Tanda tangan penerbit, notarisasi Apple, pengujian perangkat fisik dan ketahanan 24 jam belum lengkap. APK menggunakan kunci debug.
 
 > Dokumen ini adalah papan progres yang jujur. Status hanya boleh naik ke
 > **Tested** kalau ada bukti dari lingkungan yang disebutkan. Jangan merilis

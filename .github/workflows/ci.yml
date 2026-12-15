@@ -78,6 +78,11 @@ jobs:
           name: ruzt-linux-x86_64
           path: target/release/ruzt-browser
 
+  beta-installers:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/verify/installers'
+    needs: [desktop-linux, desktop-windows, desktop-macos]
+    uses: ./.github/workflows/beta-installers.yml
+
   linux-endurance:
     if: github.event_name == 'push' && github.ref == 'refs/heads/verify/endurance'
     needs: desktop-linux

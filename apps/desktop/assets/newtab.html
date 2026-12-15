@@ -27,6 +27,10 @@ button:hover { background: #e8e8ee; }
 @media (prefers-reduced-motion: no-preference) {
   form, button { transition: background-color .14s, border-color .14s; }
   main { animation: enter .18s ease-out; }
+  .crab .bob { animation: greet .65s ease-in-out; }
+  .crab:hover .bob { animation: wave .55s ease-in-out; }
+  @keyframes greet { 45% { transform: translateY(-5px); } }
+  @keyframes wave { 50% { transform: rotate(-4deg) translateY(2px); } }
   @keyframes enter { from { opacity: .3; transform: translateY(4px); } }
 }
 @media (max-width: 280px) { body { padding: 8px; } form { padding: 4px; gap: 0; } form > svg { display: none; } }

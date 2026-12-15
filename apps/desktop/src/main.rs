@@ -640,10 +640,27 @@ fn stable_update(current: &str, body: &str) -> Option<String> {
     .then_some(tag)
 }
 
-/// Network failures must never block startup or interrupt browsing.
+const UPDATE_INTERVAL: u64 = 24 * 60 * 60;
+
+fn update_cache_fresh(checked: u64, now: u64) -> bool {
+    now.checked_sub(checked)
+        .is_some_and(|age| age < UPDATE_INTERVAL)
+}
+
 fn spawn_update_check(proxy: EventLoopProxy<UserEvent>) {
     std::thread::spawn(move || {
         use std::io::Read as _;
+        let cache = config_dir_path().join("release-check.json");
+        let now = now_s();
+        let cached = std::fs::read(&cache)
+            .ok()
+            .and_then(|data| serde_json::from_slice::<(u64, Option<String>)>(&data).ok());
+        if let Some((_, tag)) = cached.filter(|(checked, _)| update_cache_fresh(*checked, now)) {
+            if let Some(tag) = tag.filter(|tag| newer_release(current_version(), tag)) {
+                let _ = proxy.send_event(UserEvent::UpdateAvailable(tag));
+            }
+            return;
+        }
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(8)))
             .build()
@@ -669,7 +686,13 @@ fn spawn_update_check(proxy: EventLoopProxy<UserEvent>) {
         {
             return;
         }
-        if let Some(tag) = stable_update(current_version(), &body) {
+        let available = stable_update(current_version(), &body);
+        if let Ok(data) = serde_json::to_vec(&(now, &available)) {
+            if let Err(err) = std::fs::write(cache, data) {
+                eprintln!("[ruzt] update cache: {err}");
+            }
+        }
+        if let Some(tag) = available {
             let _ = proxy.send_event(UserEvent::UpdateAvailable(tag));
         }
     });
@@ -3680,7 +3703,7 @@ impl App {
             || !self.settings.update_check
             || self
                 .last_update_check
-                .is_some_and(|t| t.elapsed().as_secs() < 86400)
+                .is_some_and(|t| t.elapsed().as_secs() < UPDATE_INTERVAL)
         {
             return;
         }
@@ -4418,6 +4441,13 @@ mod tests {
             Some(UserEvent::OpenUpdate)
         ));
         assert!(UPDATE_PAGE.starts_with("https://github.com/Zwart04/ruzt-browser/releases"));
+    }
+
+    #[test]
+    fn update_cache_expires_after_one_day_or_clock_rollback() {
+        assert!(update_cache_fresh(100, 86499));
+        assert!(!update_cache_fresh(100, 86500));
+        assert!(!update_cache_fresh(100, 99));
     }
 
     #[test]

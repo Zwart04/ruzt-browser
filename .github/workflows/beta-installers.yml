@@ -1,11 +1,10 @@
 name: Beta installers
 on:
-  push:
-    branches: [verify/installers]
+  workflow_call:
 permissions:
   contents: read
 env:
-  VERSION: 0.1.7-beta.1
+  VERSION: 0.1.7
 jobs:
   package:
     strategy:
@@ -13,29 +12,18 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            archive: linux-x86_64.tar.gz
-            sha: 026899be75c4382b064658099ffc2992ce1a76094c422066765741dbaf5a14d3
+            artifact: ruzt-linux-x86_64
           - os: windows-latest
-            archive: windows-x86_64.zip
-            sha: d5cade0ae520f7971029b5f69d5ed088f1b142185940b03ee76d71b2699d75ec
+            artifact: ruzt-windows-x86_64
           - os: macos-latest
-            archive: macos-arm64.tar.gz
-            sha: 396f21775a45d5e55cba0da429d4829f5f507b10256b7ec7ae9f23552d8732a1
+            artifact: ruzt-macos
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - name: Verify original portable package before extraction
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          file="ruzt-browser-$VERSION-${{ matrix.archive }}"
-          gh release download "v$VERSION" -p "$file"
-          py=python3
-          if [[ $RUNNER_OS == Windows ]]; then py=python; fi
-          "$py" -c 'import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()!=sys.argv[2])' "$file" '${{ matrix.sha }}'
-          mkdir input out
-          if [[ $file == *.zip ]]; then "$py" -m zipfile -e "$file" input; else tar xzf "$file" -C input; fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ matrix.artifact }}
+          path: input
       - name: Install, run and remove DEB
         if: runner.os == 'Linux'
         env:
@@ -43,7 +31,7 @@ jobs:
           NO_AT_BRIDGE: '1'
         run: |
           deb="out/ruzt-browser_${VERSION}_amd64.deb"
-          packaging/build-deb.sh "${VERSION/-/\~}" input/ruzt-browser "$deb"
+          packaging/build-deb.sh "$VERSION" input/ruzt-browser "$deb"
           apt=(sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           "${apt[@]}" update
           "${apt[@]}" install -y "./$deb" dbus-daemon xvfb
@@ -86,8 +74,8 @@ jobs:
           plutil -insert CFBundleIdentifier -string com.ruzt.browser.beta "$p"
           plutil -insert CFBundlePackageType -string APPL "$p"
           plutil -insert CFBundleIconFile -string icon.icns "$p"
-          plutil -insert CFBundleShortVersionString -string "${VERSION%%-*}" "$p"
-          plutil -insert CFBundleVersion -string "${VERSION##*.}" "$p"
+          plutil -insert CFBundleShortVersionString -string "$VERSION" "$p"
+          plutil -insert CFBundleVersion -string "$VERSION" "$p"
           plutil -insert LSMinimumSystemVersion -string 12.0 "$p"
           plutil -insert NSHighResolutionCapable -bool YES "$p"
           plutil -lint "$p"

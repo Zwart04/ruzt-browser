@@ -372,11 +372,19 @@ class MainActivity : Activity() {
         }
         tab.webView = wv
         tab.lastUsedMs = SystemClock.elapsedRealtime()
+        // A restored page can run its first script before the first layout (0 × 0).
+        wv.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, left: Int, top: Int, right: Int, bottom: Int,
+                                        oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int) {
+                if (right <= left || bottom <= top) return
+                v.removeOnLayoutChangeListener(this)
+                if (tab.webView === wv && wv.url == null) wv.loadUrl(url)
+            }
+        })
         container.addView(wv)
         addressInput.setText(url)
         addressInput.error = null
         wv.requestFocus()
-        wv.loadUrl(url)
     }
 
     /** Destroy LRU background WebViews beyond the Rust budget. Metadata survives. */

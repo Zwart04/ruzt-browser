@@ -10,6 +10,7 @@
 //! filtering; network blocking is not provided by this adapter.
 
 use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -74,7 +75,11 @@ pub struct RuleSet {
 impl RuleSet {
     pub fn seed() -> Self {
         RuleSet {
-            hosts: SEED_HOSTS.iter().map(|s| s.to_string()).collect(),
+            hosts: if cfg!(any(target_os = "windows", test)) {
+                SEED_HOSTS.iter().map(|s| s.to_string()).collect()
+            } else {
+                HashSet::new()
+            },
             cosmetic_global: SEED_COSMETIC.iter().map(|s| s.to_string()).collect(),
             cosmetic_by_host: HashMap::new(),
         }
@@ -102,15 +107,24 @@ impl RuleSet {
     }
 }
 
-/// Parse an EasyList-style list into a RuleSet (merged into `into`).
-pub fn parse_list(text: &str, into: &mut RuleSet) {
-    let mut cosmetic_total = 0usize;
-    for raw in text.lines() {
+/// Parse only rules supported by this engine, without retaining the source list.
+fn parse_list(reader: impl Read, into: &mut RuleSet, network: bool) -> std::io::Result<()> {
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    let mut reader = BufReader::new(reader.take(LIMIT + 1));
+    let mut raw = String::new();
+    loop {
+        raw.clear();
+        if reader.read_line(&mut raw)? == 0 {
+            break;
+        }
         let line = raw.trim();
         if line.is_empty() || line.starts_with('!') || line.starts_with('[') {
             continue;
         }
         if let Some(rule) = line.strip_prefix("||") {
+            if !network {
+                continue;
+            }
             // ponytail: exact domain rules only until the matcher understands paths and options.
             if let Some(host) = rule.strip_suffix('^').filter(|host| {
                 !host.is_empty()
@@ -130,7 +144,6 @@ pub fn parse_list(text: &str, into: &mut RuleSet) {
             if !valid_selector(selector) {
                 continue;
             }
-            cosmetic_total += 1;
             if domains.is_empty() {
                 if into.cosmetic_global.len() < 400 {
                     into.cosmetic_global.push(selector.to_string());
@@ -148,7 +161,13 @@ pub fn parse_list(text: &str, into: &mut RuleSet) {
             }
         }
     }
-    eprintln!("[ruzt] adblock: parsed cosmetic rules seen={cosmetic_total}");
+    if reader.get_ref().limit() == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "filter list exceeds 16 MiB",
+        ));
+    }
+    Ok(())
 }
 
 fn valid_selector(sel: &str) -> bool {
@@ -187,7 +206,8 @@ fn cache_path() -> PathBuf {
 }
 
 // Unversioned caches may contain scoped rules misparsed as global blocks.
-const CACHE_VERSION: u32 = 1;
+// Never accept a cosmetic-only cache as a Windows network blocklist.
+const CACHE_VERSION: u32 = if cfg!(target_os = "windows") { 1 } else { 2 };
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CacheFile<H = HashSet<String>, G = Vec<String>, S = HashMap<String, Vec<String>>> {
@@ -206,10 +226,13 @@ fn now_epoch() -> u64 {
 }
 
 fn load_cache(path: &Path) -> Option<(RuleSet, u64)> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let mut cache: CacheFile = serde_json::from_str(&text).ok()?;
-    if cache.version != CACHE_VERSION {
+    let file = std::fs::File::open(path).ok()?;
+    let mut cache: CacheFile = serde_json::from_reader(BufReader::new(file)).ok()?;
+    if cache.version != CACHE_VERSION && cache.version != 1 {
         return None;
+    }
+    if !cfg!(target_os = "windows") {
+        cache.hosts = HashSet::new();
     }
     cache.cosmetic_global.truncate(400);
     for selectors in cache.cosmetic_by_host.values_mut() {
@@ -271,7 +294,6 @@ pub fn init() {
     if stale {
         std::thread::spawn(|| {
             let mut merged = RuleSet::seed();
-            let mut any_ok = false;
             let agent = ureq::Agent::config_builder()
                 .timeout_global(Some(std::time::Duration::from_secs(25)))
                 .build()
@@ -286,27 +308,26 @@ pub fn init() {
                     .call()
                 {
                     Ok(resp) => {
-                        use std::io::Read;
-                        let mut text = String::new();
-                        let mut reader = resp.into_body().into_reader();
-                        // Bound decompressed input; never cache a truncated list.
-                        const LIMIT: u64 = 16 * 1024 * 1024;
-                        if matches!(reader.by_ref().take(LIMIT + 1).read_to_string(&mut text), Ok(n) if n as u64 <= LIMIT)
-                        {
-                            parse_list(&text, &mut merged);
-                            any_ok = true;
+                        if let Err(err) = parse_list(
+                            resp.into_body().into_reader(),
+                            &mut merged,
+                            cfg!(target_os = "windows"),
+                        ) {
+                            eprintln!("[ruzt] adblock: invalid list {url}: {err}");
+                            return;
                         }
                     }
-                    Err(e) => eprintln!("[ruzt] adblock: fetch {url} failed: {e}"),
+                    Err(err) => {
+                        eprintln!("[ruzt] adblock: fetch {url} failed: {err}");
+                        return;
+                    }
                 }
             }
-            if any_ok {
-                save_cache(&merged);
-                if let Ok(mut guard) = RULES.get().unwrap().write() {
-                    *guard = Arc::new(merged);
-                }
-                eprintln!("[ruzt] adblock: refreshed lists");
+            save_cache(&merged);
+            if let Ok(mut guard) = RULES.get().unwrap().write() {
+                *guard = Arc::new(merged);
             }
+            eprintln!("[ruzt] adblock: refreshed lists");
         });
     }
 }
@@ -394,9 +415,9 @@ mod tests {
     fn parses_domain_and_cosmetic_rules() {
         let mut rules = RuleSet::default();
         parse_list(
-            "||doubleclick.net^\n||127.0.0.1^$third-party,domain=example.com\n||ads.example.com/banner\n##.global-ad\nnews-site.com##.sponsored\n",
-            &mut rules,
-        );
+            "||doubleclick.net^\n||127.0.0.1^$third-party,domain=example.com\n||ads.example.com/banner\n##.global-ad\nnews-site.com##.sponsored\n".as_bytes(),
+            &mut rules, true,
+        ).unwrap();
         assert!(!rules.should_block_url("http://127.0.0.1:8080/probe/first"));
         assert!(!rules.should_block_url("https://ads.example.com/index.html"));
         assert!(rules.cosmetic_global.contains(&".global-ad".to_string()));
@@ -413,12 +434,22 @@ mod tests {
         let list: String = (0..405)
             .map(|i| format!("##.global{i}\nexample.com##.local{i}\n"))
             .collect();
-        parse_list(&list, &mut rules);
+        parse_list(list.as_bytes(), &mut rules, false).unwrap();
+        parse_list("||ads.example^\n##.hidden".as_bytes(), &mut rules, false).unwrap();
+        assert!(rules.hosts.is_empty());
         assert_eq!(rules.cosmetic_global.last().unwrap(), ".global399");
         assert_eq!(
             rules.cosmetic_by_host["example.com"].last().unwrap(),
             ".local199"
         );
+    }
+
+    #[test]
+    fn incomplete_filter_input_fails_refresh() {
+        let mut rules = RuleSet::default();
+        assert!(parse_list(&b"##.ad\n\xff"[..], &mut rules, false).is_err());
+        let oversized = std::io::repeat(b'!').take(16 * 1024 * 1024 + 1);
+        assert!(parse_list(oversized, &mut rules, true).is_err());
     }
 
     #[test]

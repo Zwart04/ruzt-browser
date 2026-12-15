@@ -1,0 +1,37 @@
+name: Empty tab PSS comparison
+on:
+  push:
+    branches: [verify/empty-tabs]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Fetch and verify both Linux CI binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fetch() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$2/zip" > "$1.zip"
+            echo "$3  $1.zip" | sha256sum -c -
+            unzip -q "$1.zip" -d "$1"
+            chmod +x "$1/ruzt-browser"
+          }
+          fetch before 16859630607 7f806c4a93bff436effa7671c950d6f224df4765627d0300c6bf052ee1aeaa4b
+          fetch after 16860152181 4185c0e0c64750b560bcdf99df4a1912ca24c0afa597c25568273048d7fc2673
+      - name: Compare identical local sessions in Xvfb
+        env:
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 dbus-daemon xvfb xdotool python3-pil
+          for build in before after after before before after; do
+            xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- /usr/bin/python3 -Bu tests/empty_tabs.py "$PWD" "$build"
+          done

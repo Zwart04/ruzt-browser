@@ -213,7 +213,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 #settings select { width: 100%; font: inherit; color: inherit; background: var(--hover);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
 #settings select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-#settings #updates { width:auto; vertical-align:middle; }
+#settings input[type="checkbox"] { width:16px; height:16px; vertical-align:middle; accent-color:var(--accent); }
 #settings #space-form { flex-wrap:wrap; }
 #settings #space-input { min-width:100px; }
 #panel .entry { padding: 5px 6px; margin-bottom: 3px; border-radius: 6px; min-width: 0; }

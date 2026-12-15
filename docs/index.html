@@ -3,20 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ruzt Browser — a small, fast, quiet browser for every platform</title>
+<title>Ruzt Browser — a small browser for desktop and Android</title>
 <meta name="description" content="Ruzt is a small, fast, quiet browser built on the engines already in Windows, macOS, Linux and Android. Spaces, pins, downloads, torrents and desktop extensions. Free and open source under GPL-3.0-or-later.">
 <link rel="icon" href="assets/logo-square.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<meta name="theme-color" content="#f9f8f5" media="(prefers-color-scheme:light)">
+<meta property="og:image" content="https://zwart04.github.io/ruzt-browser/images/desktop.png">
 <style>
   :root {
     color-scheme: light dark;
-    --bg:#ffffff; --ink:#111114; --muted:#55565c; --faint:#82828b;
+    --bg:#f9f8f5; --ink:#191919; --muted:#505055; --faint:#656469; --accent:#ac3824;
     --line:#e4e4e8; --soft:#f4f4f6; --inkbg:#111114; --fg:#ffffff;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#0f0f11; --ink:#f0f0f2; --muted:#a9a9b2; --faint:#83838c;
+    :root { --bg:#131314; --ink:#f0f0f2; --muted:#bcbcc2; --faint:#aaaab2; --accent:#ff937d;
       --line:#26262b; --soft:#1a1a1e; --inkbg:#f0f0f2; --fg:#0f0f11; }
   }
   * { box-sizing:border-box; }
@@ -78,10 +77,22 @@
   .rest { list-style:none; padding:0; margin:6px 0 0; border-top:1px solid var(--line); }
   .rest li { padding:13px 0; border-bottom:1px solid var(--line); color:var(--muted); font-size:15px; }
   .rest b { color:var(--ink); font-weight:600; }
-  .figs { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; margin:22px 0 0; }
-  .fig { border:1px solid var(--line); border-radius:14px; padding:22px; }
-  .fig strong { display:block; font-size:clamp(30px,4.5vw,44px); font-weight:500; letter-spacing:-.02em; line-height:1.1; }
-  .fig span { color:var(--muted); font-size:14.5px; }
+  section[id] { scroll-margin-top:70px; }
+  .hero { text-align:center; }
+  .hero h1 { margin-inline:auto; font-size:clamp(46px,7vw,84px); letter-spacing:-.055em; line-height:1.02; }
+  .hero__sub { margin-inline:auto; }
+  .hero__actions { justify-content:center; }
+  .frame { box-shadow:0 18px 50px #0001; }
+  .tag { color:var(--accent); letter-spacing:.08em; text-transform:uppercase; }
+  .bench { font-variant-numeric:tabular-nums; }
+  .bench td:not(:first-child), .bench th:not(:first-child) { text-align:right; }
+  .bench td:last-child { font-weight:600; color:var(--accent); }
+  .coffee { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:clamp(16px,6vw,80px); padding:40px 20px; margin-top:64px; border-block:1px solid var(--line); }
+  .coffee img { width:min(270px,100%); height:auto; border-radius:14px; }
+  .coffee p { max-width:440px; color:var(--muted); }
+  .card { min-width:0; overflow-wrap:anywhere; }
+  .btn:hover { text-decoration:underline; text-underline-offset:3px; }
+  @media (max-width:760px) { .bar__in > .btn { margin-left:auto; } .coffee { text-align:center; } }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; }
   table { width:100%; border-collapse:collapse; font-size:15px; }
   th,td { text-align:left; padding:11px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
@@ -125,9 +136,9 @@
   </a>
   <nav aria-label="Sections">
     <a href="#features">Features</a>
-    <a href="#make-it-yours">Make it yours</a>
-    <a href="#compare">Compare</a>
-    <a href="#downloads">Downloads</a>
+    <a href="#benchmarks">Benchmarks</a>
+    <a href="#platforms">Platforms</a>
+    <a href="#support">Buy me a coffee</a>
     <a href="https://github.com/Zwart04/ruzt-browser">Source</a>
   </nav>
   <a class="btn btn--ink btn--sm" href="#downloads">Download</a>
@@ -136,22 +147,22 @@
 <main id="top"><div class="wrap">
 
   <section class="hero" aria-label="Ruzt Browser">
-    <a class="pillnote" href="#downloads"><b>New</b> v0.1.6 — new tab page, Extensions page, install-by-ID</a>
-    <h1>Ruzt is a small, fast, quiet browser for every platform.</h1>
-    <p class="hero__sub">Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly.</p>
+    <a class="pillnote" href="#downloads"><b>v0.1.6</b> Latest public build</a>
+    <h1>More room<br>for the web.</h1>
+    <p class="hero__sub">Group tabs into spaces, pin the ones you need and fold the sidebar away. Ruzt uses your system’s web engine, with no account or telemetry required.</p>
     <div class="hero__actions">
-      <a class="btn btn--ink" href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb">Download for Linux</a>
-      <a class="btn btn--soft" href="#downloads">All platforms</a>
+      <a class="btn btn--ink" href="#downloads">Choose a download</a>
+      <a class="btn btn--soft" href="#benchmarks">See real benchmarks</a>
     </div>
-    <p class="fine">Version 0.1.6 · GPL-3.0-or-later · Windows, macOS, Linux, Android</p>
+    <p class="fine">Windows · macOS · Linux · Android &nbsp; / &nbsp; Free and open source</p>
     <div class="frame"><img src="images/desktop.png" alt="Ruzt Browser on the desktop: spaces, pins, tab rows in a tinted sidebar, and a page beside them" width="1280" height="800"></div>
     <p class="cap">Desktop screenshot from an earlier build: tab strip, tinted chrome and a page beside them.</p>
   </section>
 
   <section class="block" id="features">
     <span class="tag">Features</span>
-    <h2>Six things Ruzt does<br>from the first launch.</h2>
-    <p class="sub">Everything here runs today on the platform you are on. The last line of each card is the shortcut that drives it.</p>
+    <h2>Six shortcuts for everyday browsing.</h2>
+    <p class="sub">Use Command instead of Control on macOS.</p>
     <div class="railhead">
       <span class="count"><span id="railCount">1</span>/6</span>
       <div class="railnav">
@@ -169,7 +180,7 @@
           <path d="M56 15h6M59 12v6"/></svg></div>
         <span class="num">01</span>
         <h3>A new tab, off the same engine</h3>
-        <p>New tabs open on the OS webview Ruzt already runs — no second renderer process to warm up, and one keypress opens exactly one tab. <kbd>Ctrl</kbd>&nbsp;<kbd>T</kbd></p>
+        <p>Open a tab with the same system web engine, without launching a separate browser. <kbd>Ctrl</kbd>&nbsp;<kbd>T</kbd></p>
       </article>
 
       <article class="card">
@@ -178,8 +189,8 @@
           <rect x="12" y="13.5" width="20" height="4" rx="2" fill="currentColor" stroke="none"/>
           <path d="M20 26l6 6M26 26l-6 6"/></svg></div>
         <span class="num">02</span>
-        <h3>Close a tab and get its memory back</h3>
-        <p>A closed tab leaves nothing behind, and the neighbours keep their order and their scroll positions. <kbd>Ctrl</kbd>&nbsp;<kbd>W</kbd></p>
+        <h3>Close the active tab</h3>
+        <p>Close the page you are on without reordering your other tabs. <kbd>Ctrl</kbd>&nbsp;<kbd>W</kbd></p>
       </article>
 
       <article class="card">
@@ -189,7 +200,7 @@
           <rect x="11" y="28" width="14" height="4" rx="2"/><path d="M66 10v36M56 10v36"/></svg></div>
         <span class="num">03</span>
         <h3>The sidebar folds out of the way</h3>
-        <p>Full sidebar, 52 px of tab icons, or hidden and back again — three states on one key, and the page keeps its width. <kbd>Ctrl</kbd>&nbsp;<kbd>B</kbd></p>
+        <p>Switch between a full sidebar, a 52 px icon rail, and a hidden sidebar for more page space. <kbd>Ctrl</kbd>&nbsp;<kbd>B</kbd></p>
       </article>
 
       <article class="card">
@@ -206,7 +217,7 @@
           <path d="M47 16v-5M47 45v-5"/></svg></div>
         <span class="num">05</span>
         <h3>Full screen, custom window buttons</h3>
-        <p>The macOS-left or Windows-right control set toggles real fullscreen through the window API, title bar and all. <kbd>F11</kbd></p>
+        <p>Choose left or right window controls. Open fullscreen from the desktop browser menu or press <kbd>F11</kbd>.</p>
       </article>
 
       <article class="card">
@@ -225,41 +236,54 @@
 
   <section class="block">
     <span class="tag">And the rest</span>
-    <h2>Already in the build.</h2>
-    <p class="sub">Smaller things that are shipped, not promised.</p>
+    <h2>Inside the development build.</h2>
+    <p class="sub">Some features below are newer than the public v0.1.6 packages.</p>
     <ul class="rest">
       <li><b>Spaces and pins</b> — sets of tabs each in its own colour, pinned tiles kept at the top of the sidebar, one panel per Space.</li>
-      <li><b>Downloads to <code>Downloads/Ruzt</code></b> — tracked in the sidebar, with the folder the file actually landed in.</li>
-      <li><b>Torrents</b> — paste a <code>magnet:</code> link and the embedded librqbit engine takes it from there.</li>
+      <li><b>Desktop tools</b> — in the development build, Ad blocker, Extensions and Downloads open on the right without replacing your tabs.</li>
+      <li><b>Downloads and torrents</b> — open Downloads for files and BitTorrent v1 magnet links. The default folder is <code>Downloads/Ruzt</code>.</li>
       <li><b>Desktop extensions</b> — Windows loads native WebView2 unpacked folders; macOS and Linux run the Ruzt Extension Runtime (content scripts plus a <code>chrome.storage</code>/<code>chrome.tabs</code> subset). Background/service-worker execution is not supported there and is reported as such. Android and iOS have no extension runtime by platform design.</li>
-      <li><b>Built-in adblock</b> — Windows filters requests through WebView2; Linux and macOS apply cosmetic filters only, and Ruzt says so instead of pretending.</li>
+      <li><b>Built-in adblock</b> — Windows blocks requests to domains from unconditional rules. Linux and macOS apply cosmetic filters only.</li>
       <li><b>Split view and peek</b> — two panes side by side, or Shift-click a tab for a 62%×72% overlay that <kbd>Esc</kbd> closes.</li>
       <li><b>Mute, task manager, discard</b> — a speaker per tab, a panel that shows live renderers, and a Discard button that gives one back.</li>
       <li><b>Session persistence and folder sync</b> — session JSON plus an explicit sync folder (<code>RUZT_SYNC_DIR</code>, last-write-wins). Your transport, not a cloud account.</li>
       <li><b>Local address suggestions</b> — known sites and open tabs, without sending unsubmitted text to a search provider.</li>
-      <li><b>No telemetry, no account</b> — nothing leaves the machine unless you ask for it.</li>
+      <li><b>No telemetry, no required account</b> — local session data stays on the device unless you enable folder sync.</li>
     </ul>
   </section>
 
-  <section class="block">
-    <span class="tag">Measured</span>
-    <h2>Two numbers we can point at.</h2>
-    <p class="sub">Both come from the project's own startup logs and test runs, recorded in <code>progres.md</code>; they were measured on a Linux X11 (Xvfb) test host and the Android 15 emulator, not on physical hardware.</p>
-    <div class="figs">
-      <div class="fig"><strong>1</strong><span>live page created when a saved session of 100 tabs is restored. The rest are metadata — title, URL, colour — and get a renderer only when you look at them.</span></div>
-      <div class="fig"><strong>&lt; 1 s</strong><span>from launch to the shell being ready for input, as timed in the startup log of the released 0.1.3 build.</span></div>
+  <section class="block" id="benchmarks">
+    <span class="tag">Benchmarks · 15 December 2026</span>
+    <h2>How much memory stays in use?</h2>
+    <p class="sub">Two development builds, one Linux test protocol. These are not measurements of the v0.1.6 download or a comparison with other browsers.</p>
+    <div class="scroll" role="region" tabindex="0" aria-label="Linux memory measurements">
+      <table class="bench">
+        <thead><tr><th scope="col">Process-tree PSS (MiB)</th><th scope="col"><a href="https://github.com/Zwart04/ruzt-browser/actions/runs/49438311216/job/152183450630">6ac31f9</a></th><th scope="col"><a href="https://github.com/Zwart04/ruzt-browser/actions/runs/49461229523/job/152260828042">16b8ac2</a></th></tr></thead>
+        <tbody>
+          <tr><th scope="row">One tab after 60 minutes idle</th><td>499.2</td><td>354.7</td></tr>
+          <tr><th scope="row">Four loaded tabs · highest sample</th><td>1,031.9</td><td>856.2</td></tr>
+          <tr><th scope="row">One tab after cycle 30</th><td>579.5</td><td>403.6</td></tr>
+          <tr><th scope="row">Five minutes later</th><td>578.0</td><td>402.0</td></tr>
+        </tbody>
+      </table>
     </div>
+    <p>Both runs returned to five processes after each cycle. The newer build still held 47 MiB more than at startup after five minutes of recovery.</p>
+    <details><summary>Method, limits and test source</summary>
+      <p>Ubuntu 24.04, Xvfb, WebKitGTK 4.1 on GitHub-hosted runners. Each column is a single run. PSS apportions shared memory across processes. SwapPSS was zero at each sample.</p>
+      <p>After one idle hour, each of 30 cycles opened three additional local pages, played local H.264, closed the three tabs and reloaded the original page. The four-tab sample precedes video playback. No physical GPU or real-world site workload was measured.</p>
+      <a href="https://github.com/Zwart04/ruzt-browser/blob/16b8ac2a72a0bc668de6cbda15f9fc9b331ab1d7/tests/desktop_runtime.py">Read the test code</a>
+    </details>
   </section>
 
   <section class="block" id="make-it-yours">
     <span class="tag">Make it yours</span>
     <h2>The first run asks, and the chrome obeys.</h2>
-    <p class="sub">A four-step setup wizard runs once — welcome, layout, icons, window controls, start page — and applies every answer to the real window immediately. Nothing here is a mock-up: each choice changes the chrome you are looking at.</p>
+    <p class="sub">Choose tab layout, icons, window controls, and search during setup. The desktop browser menu lets you run setup again without clearing your tabs.</p>
     <ul class="rest">
       <li><b>Sidebar or top tabs</b> — the same tabs as a left sidebar or as a resizable strip along the top.</li>
       <li><b>Letter icons or site icons</b> — initials, or the favicon the site ships.</li>
       <li><b>Window controls, left or right</b> — the macOS-style dot set on the left or the Windows-style button set on the right.</li>
-      <li><b>Start page and search engine</b> — your own start URL, and DuckDuckGo, Google or Bing as the search provider.</li>
+      <li><b>Search and Home</b> — Google by default on new desktop profiles. Choose Google, DuckDuckGo, or Bing in Settings.</li>
       <li><b>Draggable sidebar width</b> — pull the divider from 180 px to 460 px; 224 px is the default.</li>
       <li><b>Draggable tab-strip height</b> — top-tabs mode adjusts from 28 px to 84 px and remembers it.</li>
       <li><b>System light and dark</b> — the chrome follows the desktop's own light/dark preference and switches live.</li>
@@ -285,19 +309,20 @@
 
   <section class="block" id="platforms">
     <span class="tag">Platforms</span>
-    <h2>One Rust core, four shells.</h2>
-    <p class="sub">The tab lifecycle, spaces model and memory policy live in one shared, unit-tested Rust core. Each platform adds only a thin native shell over the engine it already ships.</p>
+    <h2>Platform support.</h2>
+    <p class="sub">Desktop and Android use the Rust core. The experimental iOS app uses SwiftUI and WKWebView. These checks cover development builds, not the older downloads below.</p>
     <div class="scroll">
     <table>
       <tr><th>Platform</th><th>Engine</th><th>Extensions</th><th>Status</th></tr>
-      <tr><td>Windows</td><td>WebView2 Evergreen</td><td>Native WebView2 (unpacked folders)</td><td>Build and smoke checks defined in CI; native device testing pending. The unreleased shell passes <code>cargo xwin check</code> on x86_64 MSVC, and the Windows GUI has not been run.</td></tr>
-      <tr><td>macOS</td><td>WKWebView</td><td>Injected subset</td><td>Build and smoke checks defined in CI; native device testing pending. A DMG is published, and the revised shell still needs an Apple SDK build and native GUI verification.</td></tr>
-      <tr><td>Linux</td><td>WebKitGTK 4.1</td><td>Injected subset</td><td>Tested on Debian 13 x86_64 (X11 under Xvfb/Openbox, plus a native Wayland client on nested Weston 14): navigation, repeat downloads, session restore. Physical GNOME retest pending.</td></tr>
-      <tr><td>Android</td><td>System WebView</td><td>None</td><td>Tested on an Android 15 (API 35) x86_64 emulator: redirect, Back/Forward and tab switching. Physical devices not tested.</td></tr>
-      <tr><td>iOS</td><td>WKWebView</td><td>None</td><td>Source skeleton only; no native build verified.</td></tr>
+      <tr><td>Windows</td><td>WebView2 Evergreen</td><td>Native WebView2 (unpacked folders)</td><td>Local H.264 playback passed on Windows Server 2025 x64 CI (2026-12-14). YouTube required sign-in.</td></tr>
+      <tr><td>macOS</td><td>WKWebView</td><td>Injected subset</td><td>Local H.264 playback passed on macOS 26.7.3 arm64 CI (2026-12-14). YouTube required sign-in.</td></tr>
+      <tr><td>Linux</td><td>WebKitGTK 4.1</td><td>Injected subset</td><td>YouTube played on Debian 13 x86_64 under Xvfb and headless GNOME 48 Wayland (2026-12-14).</td></tr>
+      <tr><td>Android</td><td>System WebView</td><td>None</td><td>YouTube played on an Android 15 x86_64 emulator on Debian 13 (2026-12-14). Physical device not tested.</td></tr>
+      <tr><td>iOS</td><td>WKWebView</td><td>None</td><td>Launch, rendering and local H.264 passed on iPhone 17 Pro Simulator, iOS 26.5, macOS 26.7.3 arm64 (2026-12-14). No signed device package.</td></tr>
     </table>
     </div>
-    <p class="note">Extensions on macOS and Linux run the injected Ruzt Extension Runtime; background/service-worker execution is not supported there and is reported as an explicit error, never faked.</p>
+    <p class="note"><a href="https://github.com/Zwart04/ruzt-browser/actions/runs/49237994319">Unreleased candidate media checks</a>. The published packages below are still v0.1.6.</p>
+    <p class="note">The macOS and Linux extension runtime does not support background or service workers.</p>
   </section>
 
   <section class="block" id="downloads">
@@ -314,20 +339,20 @@
       <div class="card">
         <h3>Linux — tarball</h3>
         <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz">ruzt-browser-0.1.6-linux-x86_64.tar.gz</a></p>
-        <p class="mono">tar xzf ruzt-browser-0.1.6-linux-x86_64.tar.gz &amp;&amp; ./ruzt-browser</p>
-        <p>For any x86_64 distro with WebKitGTK 4.1 present. Glibc 2.39 or older is enough for the released build.</p>
+        <p class="mono">tar xzf ruzt-browser-0.1.6-linux-x86_64.tar.gz &amp;&amp; ./target/release/ruzt-browser</p>
+        <p>Requires x86_64 Linux, WebKitGTK 4.1, and glibc 2.39 or later.</p>
       </div>
       <div class="card">
         <h3>Windows — .zip</h3>
         <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip">ruzt-browser-0.1.6-windows-x86_64.zip</a></p>
         <p class="mono">ruzt-browser.exe</p>
-        <p>Unzip and run. Needs the WebView2 Evergreen Runtime, which is preinstalled on Windows 11. The build is unsigned: SmartScreen → More info → Run. Build and smoke checks are defined in CI; native device testing pending.</p>
+        <p>Unzip and run. Requires the WebView2 Evergreen Runtime, which is preinstalled on Windows 11. The build is unsigned: SmartScreen → More info → Run.</p>
       </div>
       <div class="card">
         <h3>macOS — .dmg</h3>
         <p><a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg">ruzt-browser-0.1.6-macos.dmg</a></p>
         <p class="mono">right-click the app → Open</p>
-        <p>The DMG is unsigned, so the first launch needs that right-click. Build and smoke checks are defined in CI; native device testing pending.</p>
+        <p>The DMG is unsigned. Right-click the app and choose Open on first launch.</p>
       </div>
       <div class="card">
         <h3>Android — .apk</h3>
@@ -341,11 +366,19 @@
 
   <section class="block" id="updates">
     <span class="tag">Updates</span>
-    <h2>It asks once, and only the once.</h2>
-    <p class="sub">Ruzt checks the GitHub Releases feed for a newer tag as the app starts, and puts an <b>Update available</b> pill in the toolbar when there is one. That request is the only network call the browser makes on its own behalf — there is no telemetry, no account and no background updater. Turn it off in the settings file with <code>"update_check": false</code>, or for a single run with <code>RUZT_UPDATE_CHECK=0</code>.</p>
+    <h2>Know when a release is ready.</h2>
+    <p class="sub">On desktop, Ruzt checks GitHub at launch and every 24 hours while open. A newer stable release triggers a dismissible notice. The <b>Update</b> button opens GitHub Releases without installing anything. Turn checks off in Settings.</p>
     <p class="note">Unreleased change: it is in the development tree, not in the published v0.1.6 download.</p>
   </section>
 
+  <section class="coffee" id="support" aria-labelledby="coffee-heading">
+    <img loading="lazy" src="images/coffee.webp" width="479" height="286" alt="A hand-drawn cat offering a cup of coffee">
+    <div><span class="tag">Independent and open source</span>
+      <h2 id="coffee-heading">Buy me a coffee</h2>
+      <p>Help Zwart04 test Ruzt on more devices. Contributions are optional and never unlock browser features.</p>
+      <a class="btn btn--ink" href="https://tako.id/Zwart04/gift" lang="id">Traktir kopi lewat Tako</a>
+    </div>
+  </section>
 </div></main>
 
 <footer><div class="wrap">
@@ -372,7 +405,7 @@ document.documentElement.classList.add('js');
   function sync() {
     var max = rail.scrollWidth - rail.clientWidth;
     out.textContent = index() + 1;
-    if (max <= 1) { prev.disabled = false; next.disabled = false; return; }
+    if (max <= 1) { prev.disabled = true; next.disabled = true; return; }
     prev.disabled = rail.scrollLeft <= 1;
     next.disabled = rail.scrollLeft >= max - 1;
   }

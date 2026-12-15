@@ -19,6 +19,10 @@
     <input id="addr" type="text" placeholder="Search or enter address" aria-label="Search or enter address" aria-controls="suggest" autocomplete="off" spellcheck="false">
   </form>
   <div class="group">
+    <div id="release-notice" hidden>
+      <button data-action="update" id="release-link"><span role="status" id="release-label"></span></button>
+      <button class="icon" id="release-dismiss" aria-label="Dismiss update notification" data-icon="close"></button>
+    </div>
     <button class="icon" id="update" type="button" data-action="update" data-icon="update" hidden><span></span></button>
     <button class="icon" data-action="newtab" title="New tab" aria-label="New tab" data-icon="plus"></button>
     <button class="icon" id="adblock-button" data-action="adblock" title="Ad blocker" aria-label="Ad blocker" aria-expanded="false" data-icon="shield"></button>

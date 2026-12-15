@@ -391,6 +391,7 @@ struct App {
     ext_status: String,
     /// Newer release tag reported by the update check, if any.
     update_version: Option<String>,
+    last_update_check: Option<Instant>,
     chrome_scripts: RefCell<(String, String, String)>,
     spaces: Vec<SpaceDef>,
     active_space: u64,
@@ -596,9 +597,26 @@ fn newer_release(current: &str, candidate: &str) -> bool {
     }
 }
 
-/// Ask GitHub Releases for the latest tag once per launch, on a worker
-/// thread. A failure here is silent: an unreachable feed must never delay or
-/// fail a start.
+fn stable_update(current: &str, body: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Release {
+        tag_name: String,
+        draft: bool,
+        prerelease: bool,
+    }
+    let release: Release = serde_json::from_str(body).ok()?;
+    let tag = release.tag_name;
+    let digits = tag.strip_prefix('v').unwrap_or(&tag);
+    (!release.draft
+        && !release.prerelease
+        && tag.len() <= 32
+        && digits.split('.').count() == 3
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && newer_release(current, &tag))
+    .then_some(tag)
+}
+
+/// Network failures must never block startup or interrupt browsing.
 fn spawn_update_check(proxy: EventLoopProxy<UserEvent>) {
     std::thread::spawn(move || {
         use std::io::Read as _;
@@ -627,13 +645,8 @@ fn spawn_update_check(proxy: EventLoopProxy<UserEvent>) {
         {
             return;
         }
-        let tag = serde_json::from_str::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|json| json.get("tag_name")?.as_str().map(str::to_string));
-        if let Some(tag) = tag {
-            if newer_release(current_version(), &tag) {
-                let _ = proxy.send_event(UserEvent::UpdateAvailable(tag));
-            }
+        if let Some(tag) = stable_update(current_version(), &body) {
+            let _ = proxy.send_event(UserEvent::UpdateAvailable(tag));
         }
     });
 }
@@ -2998,8 +3011,10 @@ impl App {
                 }
                 if !settings.update_check {
                     app.update_version = None;
+                    app.last_update_check = None;
                 }
                 app.settings = settings;
+                app.check_for_updates();
                 app.layout_all();
                 app.sync_chrome();
             }
@@ -3292,8 +3307,7 @@ impl App {
     fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
         adblock::init();
         let settings = load_settings();
-        let check_proxy = proxy.clone();
-        let app = Self {
+        let mut app = Self {
             proxy: Some(proxy),
             settings,
             #[cfg(target_os = "linux")]
@@ -3310,11 +3324,27 @@ impl App {
             extensions_list: extensions::init_extensions(),
             ..Self::default()
         };
-        // One release check per launch: GitHub only, no browsing data.
-        if !cfg!(test) && update_check_enabled(&app.settings) {
-            spawn_update_check(check_proxy);
-        }
+        app.check_for_updates();
         app
+    }
+
+    fn check_for_updates(&mut self) {
+        if cfg!(test)
+            || !self.settings.update_check
+            || self
+                .last_update_check
+                .is_some_and(|t| t.elapsed().as_secs() < 86400)
+        {
+            return;
+        }
+        self.last_update_check = Some(Instant::now());
+        if let Some(proxy) = self
+            .proxy
+            .as_ref()
+            .filter(|_| update_check_enabled(&self.settings))
+        {
+            spawn_update_check(proxy.clone());
+        }
     }
 
     fn viewport_changed(&mut self) {
@@ -3460,6 +3490,7 @@ impl App {
     }
 
     fn tick(&mut self) {
+        self.check_for_updates();
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         if self
             .last_tab_drop
@@ -4098,6 +4129,26 @@ mod tests {
             icon: None,
         });
         assert!(!app.favicon_cache.contains_key("https://two.test"));
+    }
+
+    #[test]
+    fn popup_requires_a_new_stable_release() {
+        for (tag, draft, prerelease, expected) in [
+            ("v0.2.0", false, false, true),
+            ("v0.2.0", true, false, false),
+            ("v0.2.0", false, true, false),
+            ("v0.2.0-rc.1", false, false, false),
+            ("v0.1.7", false, false, false),
+            ("v0.1.6", false, false, false),
+            ("v0.3.0+invalid", false, false, false),
+        ] {
+            let body = serde_json::json!({"tag_name":tag,"draft":draft,"prerelease":prerelease});
+            assert_eq!(
+                stable_update("0.1.7", &body.to_string()).as_deref(),
+                expected.then_some(tag)
+            );
+        }
+        assert_eq!(stable_update("0.1.7", "{}"), None);
     }
 
     #[test]

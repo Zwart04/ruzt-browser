@@ -56,6 +56,16 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 .pill { display: inline-flex; align-items: center; min-height: 26px; padding: 3px 8px;
   border: 1px solid var(--line); border-radius: 6px; font-size: 12.5px; font-weight: 550;
   background: var(--hover); color: var(--ink); }
+#release-notice { display:flex; align-items:center; max-width:clamp(94px, 100vw - 500px, 300px); height:34px; padding:2px 4px 2px 8px;
+  background:var(--surface); border:1px solid var(--accent); border-radius:9px; box-shadow:0 2px 6px #0002; }
+#release-link { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--accent); }
+#release-link:hover { text-decoration:underline; }
+#bar #release-notice:not([hidden]) + #update { display:none; }
+@media (max-width:600px) {
+  #release-notice { max-width:85px; padding-inline:2px; }
+  #release-link { padding:0; font-size:12px; }
+}
+@media (prefers-reduced-motion: no-preference) { #release-notice { animation:reveal 160ms var(--ease); } }
 #update { color: var(--accent); }
 #update span { display: none; }
 @media (min-width: 621px) {

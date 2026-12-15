@@ -237,6 +237,31 @@ function paintSuggestions() {
   }
 }
 let panelButton, seenDownloads = 0;
+let announcedRelease, releaseTimer;
+function showRelease(tag) {
+  const notice = $('release-notice');
+  if (!tag) { notice.hidden = true; return; }
+  if (tag === announcedRelease || dirty) return;
+  announcedRelease = tag;
+  clearTimeout(releaseTimer);
+  $('release-label').textContent = `Update ${tag}`;
+  $('release-link').title = `Update available: ${tag} · View release`;
+  notice.hidden = false;
+  const dismiss = () => {
+    notice.hidden = true;
+    clearTimeout(releaseTimer);
+    addr.removeEventListener('input', dismiss);
+    addr.removeEventListener('pointerdown', dismiss);
+  };
+  $('release-dismiss').onclick = $('release-link').onclick = dismiss;
+  addr.addEventListener('input', dismiss, {once:true});
+  addr.addEventListener('pointerdown', dismiss, {once:true});
+  notice.onkeydown = event => { if (event.key === 'Escape') dismiss(); };
+  releaseTimer = setTimeout(() => {
+    if (!notice.matches(':focus-within')) dismiss();
+    else notice.onfocusout = event => { if (!notice.contains(event.relatedTarget)) dismiss(); };
+  }, 10000);
+}
 function focusPanelButton() { panelButton?.focus(); }
 function updateToolbar(theme, controls, strip, height, icons, url, full, max, back, forward, panel, tabs, update, downloads, extensions) {
   document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -266,6 +291,7 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
   $('tabbar').style.height = height + 'px';
   const updatePill = $('update');
   updatePill.hidden = !update;
+  showRelease(update);
   if (update) {
     const label = 'Update ' + update;
     updatePill.title = label;

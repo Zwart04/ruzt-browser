@@ -60,7 +60,7 @@ jobs:
         run: |
           app='Ruzt Browser Beta.app'
           bundle="stage/$app/Contents"
-          mkdir -p "$bundle/MacOS" "$bundle/Resources" icon.iconset mount
+          mkdir -p "$bundle/MacOS" "$bundle/Resources" icon.iconset mount out
           install -m755 input/ruzt-browser "$bundle/MacOS/ruzt-browser"
           cp LICENSE "$bundle/Resources/"
           for size in 16 32 128 256 512; do

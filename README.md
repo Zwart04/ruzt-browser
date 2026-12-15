@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/ruzt.png" width="80" height="80" alt=""></p>
 <h1 align="center">Ruzt Browser</h1>
-<p align="center">A home for your tabs. Built with Rust and the web engine on your device.</p>
+<p align="center">A Rust browser with vertical tabs, workspaces and on-demand session restore.<br>Uses your operating system’s web engine. No bundled Chromium, Electron or required account.</p>
 <p align="center">
   <a href="https://zwart04.github.io/ruzt-browser/">Website</a> ·
   <a href="https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6">Downloads</a> ·
@@ -9,27 +9,37 @@
   <a href="https://tako.id/Zwart04/gift">Buy me a coffee</a>
 </p>
 
-![Ruzt desktop: tabs on the left, search in the center and workspace settings on the right](docs/images/workspaces.png)
+[![Ruzt on Linux: vertical tabs beside the new tab search field](docs/images/new-tab.png)](https://zwart04.github.io/ruzt-browser/#preview)
 
-<p align="center"><sub>Actual Linux desktop preview · <a href="https://github.com/Zwart04/ruzt-browser/commit/bc535e0882764402f6669ef04b1c1cf59c64761d">bc535e0</a> · 15 December 2026 · Not the published v0.1.6 build</sub></p>
+<p align="center"><sub>Desktop preview · Linux · <a href="https://github.com/Zwart04/ruzt-browser/commit/e416a1cb98a82aa85993408912ee26544e7bb60c">e416a1c</a> · Screenshots show development features, not the v0.1.6 download.</sub></p>
 
 ## Download
 
-[Linux .deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb) · [Linux tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz) · [Windows](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip) · [macOS](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg) · [Android](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk)
+**v0.1.6** is the latest public build. Check the [release notes and SHA256SUMS.txt](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6) before installing. Checksums verify file integrity, not publisher identity.
 
-**v0.1.6** is the latest public build. Windows and macOS packages are unsigned; Android is debug-signed. Check the [release notes and SHA256SUMS.txt](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6) before installing. No iOS package is available.
+| Platform | Package | Before installing |
+| --- | --- | --- |
+| Linux x86_64 | [Debian / Ubuntu](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb) · [Tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz) | WebKitGTK 4.1 and glibc 2.39+ |
+| Windows x86_64 | [ZIP](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip) | WebView2 Evergreen · unsigned |
+| macOS | [DMG](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg) | Unsigned |
+| Android | [APK](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk) | Debug signing only |
+
+The iOS shell is experimental and available for simulator testing only.
 
 ## Desktop preview
 
-| [New tab](docs/images/new-tab.png) | [First run](docs/images/welcome.png) |
+| [First run](docs/images/welcome.png) | [Workspace settings](docs/images/workspaces.png) |
 | --- | --- |
-| ![New tab search with site shortcuts](docs/images/new-tab.png) | ![First-run setup with the crab mascot](docs/images/welcome.png) |
+| ![First-run setup with the crab mascot](docs/images/welcome.png) | ![Switch, create or rename a workspace](docs/images/workspaces.png) |
 
-The [development branch](https://github.com/Zwart04/ruzt-browser/tree/verify/ui-audit) includes changes not yet in the download. No account is required. Ruzt does not bundle Chromium or Electron.
+These controls are in the [desktop preview](https://github.com/Zwart04/ruzt-browser/tree/verify/ui-audit). Workspaces organize tabs within one profile, not separate identities.
 
 - **Organize tabs.** In Settings → Workspaces, enter a name and choose **Create**. Pin frequently used tabs, then use Ctrl+B (Command+B on Mac) to cycle the sidebar. Workspaces share cookies and sign-ins.
 - **Find a page.** Press Ctrl+L to enter a URL or search. Google is the default on new profiles. Choose Bing or DuckDuckGo in Settings. Local suggestions use open tabs and known sites.
 - **Restore a session.** Ruzt saves titles, addresses and pins. Restoring 100 saved tabs does not open 100 live pages. Background pages load when selected.
+- **Settings.** Open the browser menu and search for startup, search engine, workspaces, appearance, languages, privacy, downloads or updates. New Tab has a search field without preloaded site shortcuts.
+- **Translate a public page.** Choose **Translate page → Open Google Translate**. The page URL (including query parameters) is sent to Google after confirmation. Choose the target language in Settings → Languages. Avoid sensitive links.
+- **Full-page PNG (Linux).** Use **Ctrl+M** or the browser menu. Images go to Ruzt’s downloads folder. Pages over 16 million scaled pixels or 32,767 pixels per side are rejected before capture. Print is available separately.
 - **Manage downloads.** Ctrl+J opens files and torrents. Public magnets use peer discovery. For a private tracker, choose **Add private .torrent** and select a trusted private v1 file up to 4 MiB. Only the first tracker is used. BitTorrent shares your IP and can upload data.
 - **Check for updates.** A dismissible desktop notice opens GitHub Releases for a newer stable version. Checks run at startup and every 24 hours while open. Disable them in Settings or with `RUZT_UPDATE_CHECK=0`. No automatic installation.
 
@@ -43,22 +53,23 @@ The [development branch](https://github.com/Zwart04/ruzt-browser/tree/verify/ui-
 | Android | System WebView | None |
 | iOS | WKWebView · experimental simulator build | None |
 
-The injected runtime has no background workers or isolated extension worlds. Install only trusted extensions. Windows filters network requests; Linux and macOS apply cosmetic ad filters only.
+The injected runtime has no background workers or isolated extension worlds. Install only trusted extensions. The desktop preview uses [Brave’s adblock-rust 0.13.7](https://crates.io/crates/adblock/0.13.7) (MPL-2.0) for Windows domain matching, WebKitGTK rule conversion and site-specific cosmetic selectors. Linux blocks selected third-party requests, macOS uses cosmetic filtering only. This is not full Brave Shields; sites can detect filtering.
 
-[Desktop and mobile CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49478143528) exercised the preview on Windows Server 2025, macOS, Ubuntu/Xvfb, Android 15 emulator and iOS simulator on 15 December 2026. These are not physical-device tests.
+[Preview CI · e416a1c](https://github.com/Zwart04/ruzt-browser/actions/runs/49491403440) passed on Windows, macOS, Ubuntu/Xvfb, an Android 15 emulator and an iOS simulator on 15 December 2026. These are not physical-device tests.
 
 ## Benchmarks
 
-[Ubuntu 24.04, Xvfb, build 16b8ac2](https://github.com/Zwart04/ruzt-browser/actions/runs/49461229523/job/152260828042) · 15 December 2026 · one run with local pages, including WebKit subprocesses.
+[Ubuntu 24.04 / Xvfb · 2724391](https://github.com/Zwart04/ruzt-browser/actions/runs/49473886885/job/152303100554) · 15 December 2026. One CI run with local pages, not a measurement of the public download. Each cycle opened three additional tabs, played H.264, closed the tabs and reloaded the first page.
 
-| Test | Memory (PSS) |
+| Sample | Process-tree PSS |
 | --- | ---: |
-| One tab after 60 minutes idle | 354.7 MiB |
-| Four tabs, highest sample | 856.2 MiB |
-| One tab after 30 tab and H.264 cycles | 403.6 MiB |
-| After five minutes of recovery | 402.0 MiB |
+| One tab at startup | 353.5 MiB |
+| One tab after 60 minutes idle | 353.2 MiB |
+| Four tabs, highest sample before video | 854.4 MiB |
+| One tab after 30 cycles | 399.2 MiB |
+| After five minutes of recovery | 383.4 MiB |
 
-The process count returned to five after each cycle. Memory stayed 47 MiB above startup. [Method and earlier results](https://zwart04.github.io/ruzt-browser/#benchmarks) · [Test source](https://github.com/Zwart04/ruzt-browser/blob/16b8ac2a72a0bc668de6cbda15f9fc9b331ab1d7/tests/desktop_runtime.py)
+The browser returned to five processes after each cycle. Memory remained 29.9 MiB above startup. PSS apportions shared memory across processes, including WebKit. SwapPSS was zero. [Measurement method](https://zwart04.github.io/ruzt-browser/#benchmarks) · [Test source](https://github.com/Zwart04/ruzt-browser/blob/27243918fe1255f4fbf53e09d530fe42f8926edf/tests/desktop_runtime.py)
 
 ## Architecture
 
@@ -79,10 +90,7 @@ packaging/        Linux .desktop entry
 docs/             Reference analysis + GitHub Pages site
 ```
 
-Design rules: one engine per OS, selected at compile time; capabilities are
-detected, never assumed; "sleeping" tabs are only reported when the engine
-really suspends (WebView2), otherwise tabs are honestly *discarded* and
-lazily recreated.
+The desktop shell discards eligible idle renderers when over budget. Returning to a discarded tab reloads its URL; unsaved page state may be lost. A restored tab title does not imply a running renderer.
 
 ## Build
 

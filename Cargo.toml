@@ -13,6 +13,10 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 rust-version = "1.85"
 
+# Remove once a crates.io librqbit-utp release supports ringbuf >= 0.5.2.
+[patch.crates-io]
+librqbit-utp = { git = "https://github.com/ikatson/librqbit-utp", rev = "f119a999657d66fe2c2322613428241ce8a69f23" }
+
 [profile.release]
 strip = true
 lto = "thin"

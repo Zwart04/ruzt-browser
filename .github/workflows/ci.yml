@@ -240,8 +240,4 @@ jobs:
         with:
           tool: cargo-audit
       - name: Audit lockfile (fails on vulnerabilities)
-        # RUSTSEC-2026-0293 (ringbuf 0.4 double-free on panic-in-Drop):
-        # pulled in transitively by librqbit-utp, which pins ringbuf 0.4;
-        # no fixed compatible release exists yet. Exception is explicit
-        # and must be removed once librqbit moves to ringbuf >= 0.5.
-        run: cargo audit --ignore RUSTSEC-2026-0293
+        run: cargo audit

@@ -473,5 +473,18 @@ if ($('panel')) {
       post(prefix + value);
     });
   }
+  const picker = $('private-file');
+  $('private-open').onclick = () => picker.click();
+  picker.onchange = () => {
+    const file = picker.files[0];
+    if (!file) return;
+    picker.value = '';
+    const fail = () => post('private_torrent:');
+    if (!file.size || file.size > 4 * 1024 * 1024) return fail();
+    const reader = new FileReader();
+    reader.onerror = fail;
+    reader.onload = () => post('private_torrent:' + reader.result.split(',')[1]);
+    reader.readAsDataURL(file);
+  };
   post('chrome_ready:panel');
 }

@@ -54,14 +54,22 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
-        if self.path in ("/media", "/youtube-probe"):
+        if self.path in ("/media", "/media-loop", "/youtube-probe"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             # WebView2 adds unpacked extensions asynchronously after the first navigation.
-            self.wfile.write(MEDIA_PAGE if self.path == "/media" else
-                             b'<!doctype html><meta http-equiv="refresh" content="1"><title>Waiting for playback observer</title>')
+            if self.path == '/media-loop':
+                self.wfile.write(MEDIA_PAGE.replace(b'video.src =', b'''video.addEventListener('ended', () => {
+    video.currentTime = 0;
+    video.requestVideoFrameCallback(frame);
+    video.play().catch(error => report('error/' + error.name));
+});
+video.src ='''))
+            else:
+                self.wfile.write(MEDIA_PAGE if self.path == "/media" else
+                                 b'<!doctype html><meta http-equiv="refresh" content="1"><title>Waiting for playback observer</title>')
             return
         if self.path == "/playback.mp4":
             self.send_video()
@@ -445,10 +453,15 @@ def assert_endurance(browser, root, url, events, hours):
             xdo("key", "Return")
             assert_paint(events, page)
         sample('four-tabs')
-        xdo("key", "ctrl+l", "sleep", "0.2", "key", "ctrl+a", "type", url + '/media')
+        media = '/media-loop' if cycle == 0 else '/media'
+        xdo("key", "ctrl+l", "sleep", "0.2", "key", "ctrl+a", "type", url + media)
         xdo("key", "Return")
         assert_media(events)
         sample('video')
+        if cycle == 0:
+            for _ in range(60):
+                assert_media(events)
+            sample('sustained')
         for _ in range(3):
             xdo("key", "ctrl+w", "sleep", "0.4")
         assert_saved_address(root, url + '/first')
@@ -637,7 +650,14 @@ def main():
                     const id = chrome.runtime.id;
                     await chrome.storage.local.set({owner: id});
                     const {owner} = await chrome.storage.local.get("owner");
-                    fetch(`/probe/addon/${id}/${owner}`);
+                    await chrome.storage.session.set({owner: id});
+                    const session = await new Promise(resolve => chrome.storage.session.get('owner', resolve));
+                    const [active] = await chrome.tabs.query({active: true});
+                    const tab = await chrome.tabs.get(active.id);
+                    await chrome.storage.session.remove('owner');
+                    const cleared = await chrome.storage.session.get({owner: 'empty'});
+                    if (session.owner === owner && cleared.owner === 'empty' && tab.active && tab.id === active.id)
+                        fetch(`/probe/addon/${id}/${owner}`);
                 })();''')
         launch = exe
         if os.name == "nt":

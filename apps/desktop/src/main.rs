@@ -140,6 +140,7 @@ enum UserEvent {
     },
     DownloadsFolder,
     TorrentAdd(String),
+    PrivateTorrent(String),
     OpenSetup,
     WelcomeDone {
         tab_id: u64,
@@ -380,6 +381,8 @@ struct App {
     theme_dark: bool,
     #[cfg(target_os = "linux")]
     last_theme_check: Option<Instant>,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    last_tab_drop: Option<Instant>,
     sidebar_mode: SidebarMode,
     sidebar_width: i32,
     panel: Option<Panel>,
@@ -1194,6 +1197,8 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         .and_then(|s| s.parse::<u64>().ok())
     {
         Some(UserEvent::SwitchSpace(id))
+    } else if let Some(data) = body.strip_prefix("private_torrent:") {
+        Some(UserEvent::PrivateTorrent(data.to_owned()))
     } else if let Some(m) = body.strip_prefix("magnet:") {
         Some(UserEvent::TorrentAdd(m.to_string()))
     } else if let Some(w) = body
@@ -2059,7 +2064,12 @@ impl App {
             self.close_peek();
         }
         if let Some(pos) = self.tabs.iter().position(|t| t.record.id == id) {
-            self.tabs.remove(pos); // drops the WebView -> renderer freed
+            let removed = self.tabs.remove(pos);
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            if removed.view.is_some() {
+                self.last_tab_drop = Some(Instant::now());
+            }
+            drop(removed);
         }
         if self.active_tab == Some(id) {
             self.active_tab = None;
@@ -2201,6 +2211,14 @@ impl App {
             scheme.make_ascii_lowercase();
         }
         let label = torrent::magnet_label(&magnet)?;
+        self.queue_torrent(torrent::Source::Magnet(magnet), label)
+    }
+
+    fn queue_torrent(
+        &mut self,
+        source: torrent::Source,
+        label: String,
+    ) -> Result<(), &'static str> {
         if self.torrent_tx.is_none() {
             let dir = downloads_dir().join("torrents");
             std::fs::create_dir_all(&dir).map_err(|_| "Cannot create the torrents folder.")?;
@@ -2214,7 +2232,7 @@ impl App {
             .torrent_tx
             .as_ref()
             .ok_or("Torrent service unavailable.")?;
-        if tx.send(torrent::TorrentCmd { id, magnet }).is_err() {
+        if tx.send(torrent::TorrentCmd { id, source }).is_err() {
             self.torrent_tx = None;
             return Err("Torrent service stopped. Please try again.");
         }
@@ -3228,6 +3246,12 @@ impl App {
                 }
                 app.sync_chrome();
             }
+            UserEvent::PrivateTorrent(data) => {
+                app.magnet_error = torrent::private_file(&data)
+                    .and_then(|source| app.queue_torrent(source, "Private torrent".into()))
+                    .err();
+                app.sync_chrome();
+            }
             UserEvent::TorrentAdd(magnet) => {
                 app.magnet_error = app.add_magnet(magnet).err();
                 app.sync_chrome();
@@ -3436,6 +3460,20 @@ impl App {
     }
 
     fn tick(&mut self) {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        if self
+            .last_tab_drop
+            .is_some_and(|t| t.elapsed().as_secs() >= 10)
+        {
+            self.last_tab_drop = None;
+            // One pass per close burst, not on every tick. Only the UI process
+            // owns this allocator; WebKit manages its own subprocess heaps.
+            unsafe extern "C" {
+                fn malloc_trim(pad: usize) -> std::ffi::c_int;
+            }
+            // SAFETY: glibc's thread-safe malloc_trim accepts any size_t pad.
+            unsafe { malloc_trim(0) };
+        }
         #[cfg(target_os = "linux")]
         if self
             .last_theme_check

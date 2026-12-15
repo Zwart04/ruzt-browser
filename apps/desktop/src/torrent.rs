@@ -2,14 +2,51 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use librqbit::{AddTorrent, Magnet, Session};
+use librqbit::{AddTorrent, Magnet, Session, SessionOptions};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::{EventLoopProxy, UserEvent};
 
 pub struct TorrentCmd {
     pub id: u64,
-    pub magnet: String,
+    pub source: Source,
+}
+
+pub enum Source {
+    Magnet(String),
+    Private(Vec<u8>),
+}
+
+pub fn private_file(encoded: &str) -> Result<Source, &'static str> {
+    use base64::Engine;
+    const MAX: usize = 4 * 1024 * 1024;
+    let invalid = "Choose a valid private BitTorrent v1 file (up to 4 MiB).";
+    if encoded.len() > MAX.div_ceil(3) * 4 {
+        return Err(invalid);
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| invalid)?;
+    if bytes.len() > MAX {
+        return Err(invalid);
+    }
+    let meta = librqbit::torrent_from_bytes(&bytes).map_err(|_| invalid)?;
+    if !meta.info.data.private {
+        return Err("Not marked private. Use a public magnet for public torrents.");
+    }
+    let tracker = meta
+        .iter_announce()
+        .next()
+        .ok_or("Private torrent has no tracker.")?;
+    let url = std::str::from_utf8(tracker.as_ref())
+        .ok()
+        .and_then(|s| url::Url::parse(s).ok())
+        .ok_or(invalid)?;
+    if !url.has_host() || !matches!(url.scheme(), "http" | "https" | "udp") {
+        return Err("Unsupported tracker URL.");
+    }
+    meta.info.data.validate().map_err(|_| invalid)?;
+    Ok(Source::Private(bytes))
 }
 
 pub fn magnet_label(link: &str) -> Result<String, &'static str> {
@@ -40,11 +77,23 @@ pub fn start(
         .name("ruzt-torrent".into())
         .spawn(move || {
             runtime.block_on(async move {
-                let mut session = None;
+                let mut public = None;
+                let mut private = None;
                 while let Some(cmd) = rx.recv().await {
+                    let restricted = matches!(cmd.source, Source::Private(_));
+                    let session = if restricted {
+                        &mut private
+                    } else {
+                        &mut public
+                    };
                     if session.is_none() {
-                        match Session::new(download_dir.clone()).await {
-                            Ok(ready) => session = Some(ready),
+                        let mut options = SessionOptions::default();
+                        if restricted {
+                            options.dht = None;
+                            options.disable_local_service_discovery = true;
+                        }
+                        match Session::new_with_opts(download_dir.clone(), options).await {
+                            Ok(ready) => *session = Some(ready),
                             Err(err) => {
                                 let _ = proxy.send_event(UserEvent::TorrentError {
                                     id: cmd.id,
@@ -64,11 +113,13 @@ pub fn start(
 }
 
 async fn transfer(session: Arc<Session>, cmd: TorrentCmd, proxy: EventLoopProxy<UserEvent>) {
-    let TorrentCmd { id, magnet } = cmd;
-    let handle = match session
-        .add_torrent(AddTorrent::from_url(magnet), None)
-        .await
-    {
+    let TorrentCmd { id, source } = cmd;
+    let restricted = matches!(source, Source::Private(_));
+    let input = match source {
+        Source::Magnet(link) => AddTorrent::from_url(link),
+        Source::Private(bytes) => AddTorrent::from_bytes(bytes),
+    };
+    let handle = match session.add_torrent(input, None).await {
         Ok(librqbit::AddTorrentResponse::Added(_, handle)) => handle,
         other => {
             let msg = match other {
@@ -76,6 +127,9 @@ async fn transfer(session: Arc<Session>, cmd: TorrentCmd, proxy: EventLoopProxy<
                     "Already in Downloads".to_string()
                 }
                 Ok(_) => "Metadata unavailable".to_string(),
+                Err(_) if restricted => {
+                    "Could not start private torrent. Check the file and tracker.".into()
+                }
                 Err(err) => err.to_string(),
             };
             let _ = proxy.send_event(UserEvent::TorrentError { id, msg });
@@ -89,6 +143,11 @@ async fn transfer(session: Arc<Session>, cmd: TorrentCmd, proxy: EventLoopProxy<
     loop {
         let stats = handle.stats();
         if let Some(msg) = stats.error {
+            let msg = if restricted {
+                "Private transfer failed.".into()
+            } else {
+                msg
+            };
             let _ = proxy.send_event(UserEvent::TorrentError { id, msg });
             break;
         }
@@ -126,6 +185,21 @@ async fn transfer(session: Arc<Session>, cmd: TorrentCmd, proxy: EventLoopProxy<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_import_requires_private_metadata_and_tracker() {
+        use base64::Engine;
+        let encode = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        let file = "d8:announce19:http://localhost/tr4:infod6:lengthi1e4:name1:x12:piece lengthi16384e6:pieces20:012345678901234567897:privatei1eee";
+        assert!(private_file(&encode(file)).is_ok());
+        assert!(private_file(&encode(&file.replace("privatei1", "privatei0"))).is_err());
+        assert!(private_file(&encode(
+            &file.replace("8:announce19:http://localhost/tr", "")
+        ))
+        .is_err());
+        assert!(private_file("not base64").is_err());
+        assert!(private_file(&encode("malformed")).is_err());
+    }
 
     #[test]
     fn validates_magnets_before_opening_a_session() {

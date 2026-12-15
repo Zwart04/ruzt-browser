@@ -70,6 +70,20 @@ jobs:
         run: cargo build --locked --release -p ruzt-desktop --target x86_64-pc-windows-msvc
         env:
           RUZT_BUILD_VERSION: ${{ github.ref_name }}
+      - name: Sign and verify Windows binary
+        shell: pwsh
+        env:
+          PFX: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+          SIGNER: ${{ vars.WINDOWS_SIGNER_THUMBPRINT }}
+        run: |
+          if (!$env:PFX -or !$env:PASSWORD -or !$env:SIGNER) { throw 'Windows signing identity required' }
+          $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:PFX), $env:PASSWORD, [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+          if ($cert.Thumbprint -ne $env:SIGNER) { throw 'Unexpected signing identity' }
+          $exe = 'target/x86_64-pc-windows-msvc/release/ruzt-browser.exe'
+          Set-AuthenticodeSignature -FilePath $exe -Certificate $cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com' | Out-Null
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Thumbprint -ne $env:SIGNER) { throw 'Invalid or untimestamped Windows signature' }
       - name: Package zip
         shell: pwsh
         run: |
@@ -92,7 +106,7 @@ jobs:
         run: cargo build --locked --release -p ruzt-desktop
         env:
           RUZT_BUILD_VERSION: ${{ github.ref_name }}
-      - name: Bundle app and create DMG (unsigned, not notarized)
+      - name: Bundle app
         run: |
           VER="${GITHUB_REF_NAME#v}"
           APP="staging/Ruzt Browser.app"
@@ -124,7 +138,37 @@ jobs:
           cp icon.iconset/icon_512x512.png icon.iconset/icon_256x256@2x.png
           cp icon.iconset/icon_256x256.png icon.iconset/icon_128x128@2x.png
           iconutil -c icns icon.iconset -o "$APP/Contents/Resources/icon.icns"
-          hdiutil create -volname "Ruzt Browser" -srcfolder staging -ov -format UDZO "ruzt-browser-${VER}-macos.dmg"
+      - name: Sign and notarize macOS app and disk image
+        env:
+          P12: ${{ secrets.APPLE_P12_BASE64 }}
+          PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          IDENTITY: ${{ vars.APPLE_DEVELOPER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
+          APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${P12:?}" "${PASSWORD:?}" "${IDENTITY:?}" "${APPLE_ID:?}" "${TEAM:?}" "${APP_PASSWORD:?}"
+          [[ "$IDENTITY" == "Developer ID Application: "*" ($TEAM)" ]]
+          keychain="$RUNNER_TEMP/sign.keychain-db"
+          bundle="$RUNNER_TEMP/sign.p12"
+          trap 'rm -f "$bundle"; security delete-keychain "$keychain"' EXIT
+          key=$(openssl rand -hex 32)
+          security create-keychain -p "$key" "$keychain"
+          security unlock-keychain -p "$key" "$keychain"
+          printf '%s' "$P12" | base64 -D > "$bundle"
+          security import "$bundle" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$key" "$keychain" >/dev/null
+          app='staging/Ruzt Browser.app'
+          dmg="ruzt-browser-${GITHUB_REF_NAME#v}-macos.dmg"
+          codesign --keychain "$keychain" --force --timestamp --options runtime --sign "$IDENTITY" "$app"
+          codesign --verify --strict --deep "$app"
+          hdiutil create -volname "Ruzt Browser" -srcfolder staging -ov -format UDZO "$dmg"
+          codesign --keychain "$keychain" --timestamp --sign "$IDENTITY" "$dmg"
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$TEAM" --password "$APP_PASSWORD" --wait
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature "$dmg"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-macos
@@ -169,14 +213,30 @@ jobs:
           mkdir -p apps/android/app/src/main/jniLibs/arm64-v8a apps/android/app/src/main/jniLibs/x86_64
           cp target/aarch64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/arm64-v8a/
           cp target/x86_64-linux-android/release/libruzt_core.so apps/android/app/src/main/jniLibs/x86_64/
-      - name: Build APK (debug-signed for sideloading; release keystore is a release task)
+      - name: Build release APK
         working-directory: apps/android
+        run: ./gradlew :app:assembleRelease --no-daemon
+      - name: Sign and verify Android release
+        env:
+          STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+          SIGNER: ${{ vars.ANDROID_SIGNER_SHA256 }}
         run: |
-          ./gradlew :app:assembleDebug --no-daemon
+          set -euo pipefail
+          : "${STORE:?}" "${STORE_PASSWORD:?}" "${KEY_PASSWORD:?}" "${KEY_ALIAS:?}" "${SIGNER:?}"
+          key="$RUNNER_TEMP/ruzt.keystore"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$STORE" | base64 --decode > "$key"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out ruzt-browser-android.apk apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          actual=$("$signer" verify --verbose --print-certs ruzt-browser-android.apk | awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')
+          [[ "$actual" == "${SIGNER,,}" ]]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-android
-          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          path: ruzt-browser-android.apk
 
   draft:
     name: Create unpublished release draft
@@ -189,14 +249,25 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Rename Android APK and generate checksums
+      - name: Generate and verify signed checksums
+        env:
+          KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+          PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}
+          FINGERPRINT: ${{ vars.RELEASE_GPG_FINGERPRINT }}
         run: |
           cd artifacts
-          mv app-debug.apk ruzt-browser-android.apk
+          set -euo pipefail
+          : "${KEY:?}" "${PASSPHRASE:?}" "${FINGERPRINT:?}"
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill gpg-agent; rm -rf -- "$GNUPGHOME"' EXIT
+          printf '%s' "$KEY" | gpg --batch --import
           ver="${GITHUB_REF_NAME#v}"
           sha256sum "ruzt-browser_${ver}_amd64.deb" "ruzt-browser-$ver-linux-x86_64.tar.gz" \
             "ruzt-browser-$ver-windows-x86_64.zip" "ruzt-browser-$ver-macos.dmg" \
             ruzt-browser-android.apk > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          printf '%s' "$PASSPHRASE" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 --local-user "$FINGERPRINT" --armor --detach-sign SHA256SUMS.txt
+          gpg --batch --verify SHA256SUMS.txt.asc SHA256SUMS.txt
       - name: Draft release without updating an existing release
         env:
           GH_TOKEN: ${{ github.token }}

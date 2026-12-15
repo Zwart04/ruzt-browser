@@ -46,6 +46,9 @@
   <div id="downloads" hidden>
     <label for="magnet">Add a torrent</label>
     <form id="magnetform"><input id="magnet" placeholder="Paste magnet link" spellcheck="false" autocomplete="off" maxlength="8192" required><button class="pill">Add</button></form>
+    <p class="note">Magnets use public peer discovery. For private trackers, choose a private .torrent file instead.</p>
+    <button type="button" class="pill" id="private-open">Add private .torrent</button>
+    <input hidden type="file" id="private-file" accept=".torrent,application/x-bittorrent">
     <p id="magnet-error" class="note" role="alert" hidden></p>
     <button class="pill" data-action="downloads_folder" data-icon="folder">Open folder</button>
     <div id="downloadlist" aria-label="Files and torrents"></div>

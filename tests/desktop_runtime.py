@@ -475,6 +475,57 @@ def report_native_memory(browser):
                        check=True, timeout=30)
 
 
+def sample_memory(browser, label):
+    time.sleep(2)
+    pss = swap = processes = 0
+    for proc, _ in linux_processes(browser):
+        try:
+            lines = (proc / 'smaps_rollup').read_text().splitlines()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        processes += 1
+        for line in lines:
+            if line.startswith('Pss:'):
+                pss += int(line.split()[1])
+            elif line.startswith('SwapPss:'):
+                swap += int(line.split()[1])
+    assert browser.poll() is None and pss > 0
+    print(f'{label} processes={processes} PSS={pss/1024:.1f} MiB SwapPSS={swap/1024:.1f} MiB')
+
+
+def measure_tabs(exe):
+    def xdo(*args):
+        return subprocess.check_output(['xdotool', *args], text=True, timeout=10).strip()
+
+    with smoke_profile() as folder, web_fixture() as (url, events):
+        root = Path(folder)
+        env = profile_env(root, url + '/gallery-1')
+        config = root / 'config/ruzt'
+        config.mkdir()
+        (config / 'adblock-cache.json').write_text(json.dumps({
+            'version': 2, 'fetched_at': int(time.time()), 'hosts': [],
+            'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
+        }))
+        browser = subprocess.Popen([exe], cwd=root, env=env)
+        try:
+            window = xdo('search', '--sync', '--onlyvisible', '--pid', str(browser.pid), '--name', '^Ruzt Browser$').splitlines()[0]
+            xdo('windowfocus', '--sync', window)
+            for page in range(1, 5):
+                if page > 1:
+                    xdo('key', 'ctrl+t', 'sleep', '0.7', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + f'/gallery-{page}')
+                    xdo('key', 'Return')
+                event = events.get(timeout=20)
+                assert event.startswith(f'editor/gallery-{page}/'), event
+                if page in (1, 4):
+                    sample_memory(browser, f'Gallery tabs={page}')
+            for page in (3, 2, 1):
+                xdo('key', 'ctrl+w')
+                assert_saved_address(root, url + f'/gallery-{page}')
+            sample_memory(browser, 'Gallery recovered')
+        finally:
+            browser.terminate()
+            browser.wait(timeout=10)
+
 def compare_history_cache(exe):
     def xdo(*args):
         return subprocess.check_output(['xdotool', *args], text=True, timeout=10).strip()
@@ -504,20 +555,7 @@ def compare_history_cache(exe):
                     if saver:
                         assert event.endswith('/false'), event
                     assert_saved_address(root, url + f'/gallery-{page}')
-                    time.sleep(2)
-                    pss = swap = 0
-                    for proc, _ in linux_processes(browser):
-                        try:
-                            lines = (proc / 'smaps_rollup').read_text().splitlines()
-                        except (FileNotFoundError, ProcessLookupError):
-                            continue
-                        for line in lines:
-                            if line.startswith('Pss:'):
-                                pss += int(line.split()[1])
-                            elif line.startswith('SwapPss:'):
-                                swap += int(line.split()[1])
-                    assert browser.poll() is None and pss > 0
-                    print(f'Editor saver={saver} step={step} {event} PSS={pss/1024:.1f} MiB SwapPSS={swap/1024:.1f} MiB')
+                    sample_memory(browser, f'Editor saver={saver} step={step} {event}')
             finally:
                 browser.terminate()
                 browser.wait(timeout=10)
@@ -607,7 +645,7 @@ def assert_x11_navigation(browser, root, url, events):
     assert web_processes() == initial, "Downloads started a separate renderer"
     xdo("key", "Escape")
     assert_paint(events, "first")
-    for filename in ("check.txt", "check (1).txt"):
+    def download(filename):
         navigate(url + "/attachment")
         target = root / "downloads" / filename
         # A cold WebKit network process may take longer than five seconds
@@ -622,6 +660,8 @@ def assert_x11_navigation(browser, root, url, events):
         else:
             raise AssertionError(f"download did not save correct bytes: {filename}")
 
+    download("check.txt")
+    download("check (1).txt")
     # The same page must still reload; an attachment is not a navigation.
     while not events.empty():
         events.get_nowait()
@@ -702,6 +742,9 @@ def assert_x11_navigation(browser, root, url, events):
     print('Third-party ad blocked before network; first-party and normal scripts loaded; late ad hidden')
 
     existing = web_processes()
+    def networks():
+        return {proc for proc, name in linux_processes(browser) if name.startswith('WebKitNetwork')}
+    initial_networks = networks()
     # Ctrl+L when the new tab already owns keyboard focus must not reselect
     # a prefix in the middle of subsequent keystrokes.
     xdo("key", "ctrl+t")
@@ -717,6 +760,10 @@ def assert_x11_navigation(browser, root, url, events):
     assert_paint(events, "second")
     opened = web_processes() - existing
     assert opened, "new tab renderer not found"
+    assert networks() == initial_networks and initial_networks, 'unexpected network process per tab'
+    download('check (2).txt')
+    assert_saved_address(root, url + '/second')
+    assert len(list((root / 'downloads').iterdir())) == 3, 'duplicate download callbacks'
     xdo("key", "ctrl+w")
     assert_saved_address(root, url + "/filters")
     deadline = time.monotonic() + 10
@@ -808,6 +855,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--x11-navigation", action="store_true")
     mode.add_argument("--history-memory", action="store_true")
+    mode.add_argument("--tab-memory", action="store_true")
     mode.add_argument("--endurance", nargs="?", type=int, const=1, choices=(1, 24, 72),
                       help="Linux/X11 soak hours including initial idle, followed by five minutes recovery")
     mode.add_argument("--media", action="store_true")
@@ -815,6 +863,8 @@ def main():
     mode.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
     exe = args.browser.resolve(strict=True)
+    if args.tab_memory:
+        return measure_tabs(exe)
     if args.history_memory:
         return compare_history_cache(exe)
     with smoke_profile() as folder, web_fixture() as (url, events):

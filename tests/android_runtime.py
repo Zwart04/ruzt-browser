@@ -124,6 +124,18 @@ def main():
                 finally:
                     adb("forward", "--remove", f"tcp:{debug_port}")
             assert adb("shell", "pidof", PACKAGE) == pid, "browser restarted during playback"
+            budget = int(re.search(r'maxBackground=(\d+)', lines).group(1))
+            # Tab 2 is least recently used after switching back to tab 1.
+            for _ in range(budget):
+                tap(find("New tab"))
+            logs = adb("logcat", "-d", "--pid", pid, "-s", "Ruzt:I")
+            assert 'reclaimed tab 2 ' in logs, logs
+            for _ in range(budget + 1):
+                adb("shell", "input", "swipe", str(x1 + 10), y, str(x2 - 10), y, "300")
+            tap(find("Second — Ruzt runtime", "android.widget.TextView"))
+            assert_paint(events, 'second')
+            find(url + '/second', 'android.widget.EditText')
+            print('Android reclaimed and restored the least recently used tab')
         except Exception:
             print([(n.get("class"), n.get("text")) for n in nodes() if n.get("text")])
             print(adb("logcat", "-d", "-s", "Ruzt:I"))

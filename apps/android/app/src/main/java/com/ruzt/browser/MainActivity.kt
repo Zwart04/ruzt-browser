@@ -12,8 +12,6 @@ import android.text.TextUtils
 import android.view.WindowInsets
 import android.webkit.RenderProcessGoneDetail
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -38,7 +36,7 @@ import java.net.URLEncoder
  *
  * Tab/memory policy mirrors the desktop build and `browser-core`:
  * - a tab record (url/title) survives even when its WebView is destroyed;
- * - a periodic pass destroys least-recently-used background WebViews when
+ * - opening or restoring tabs destroys least-recently-used background WebViews when
  *   their count exceeds the Rust-computed budget;
  * - switching to a destroyed tab recreates its WebView from the record.
  */
@@ -73,14 +71,6 @@ class MainActivity : Activity() {
     private var nightMode = 0
 
     private var maxBackgroundRenderers: Int = 4
-    private val handler = Handler(Looper.getMainLooper())
-
-    private val memoryPass = object : Runnable {
-        override fun run() {
-            reclaimBackgroundTabs()
-            handler.postDelayed(this, 30_000)
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,7 +84,6 @@ class MainActivity : Activity() {
         nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         buildUi()
         openTab(homeUrl)
-        handler.postDelayed(memoryPass, 30_000)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -127,7 +116,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(memoryPass)
         container.removeAllViews()
         tabs.forEach { it.webView?.destroy() }
         tabs.clear()
@@ -285,7 +273,6 @@ class MainActivity : Activity() {
     private fun activeTab(): Tab? = tabs.firstOrNull { it.id == activeId }
 
     private fun openTab(url: String) {
-        // Background current tab's view (keep it alive until memory pass).
         addressInput.clearFocus()
         addressInput.error = null
         activeTab()?.webView?.visibility = View.GONE
@@ -335,6 +322,7 @@ class MainActivity : Activity() {
     }
 
     private fun attachWebView(tab: Tab, url: String) {
+        reclaimBackgroundTabs()
         val wv = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -393,17 +381,15 @@ class MainActivity : Activity() {
 
     /** Destroy LRU background WebViews beyond the Rust budget. Metadata survives. */
     private fun reclaimBackgroundTabs() {
-        val background = tabs.filter { it.id != activeId && it.webView != null }
-        val excess = background.size - maxBackgroundRenderers
-        if (excess <= 0) return
-        background.sortedBy { it.lastUsedMs }.take(excess).forEach { tab ->
-            tab.webView?.let {
-                container.removeView(it)
-                it.destroy()
-            }
-            tab.webView = null
-            Log.i(TAG, "reclaimed tab ${tab.id} (budget=$maxBackgroundRenderers)")
-        }
+        if (tabs.size <= maxBackgroundRenderers + 1) return
+        val background = tabs.asSequence().filter { it.id != activeId && it.webView != null }
+        if (background.count() <= maxBackgroundRenderers) return
+        val tab = background.minBy { it.lastUsedMs }
+        val view = tab.webView ?: return
+        tab.webView = null
+        container.removeView(view)
+        view.destroy()
+        Log.i(TAG, "reclaimed tab ${tab.id} (budget=$maxBackgroundRenderers)")
     }
 
     // ------------------------------------------------------------- nav

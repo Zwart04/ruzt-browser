@@ -28,6 +28,9 @@ jobs:
         run: cargo run --locked --release -p core-demo
 
   desktop-linux:
+    permissions:
+      contents: read
+      actions: read
     name: desktop build (linux, WebKitGTK 4.1)
     # Pinned for glibc compatibility: binaries ship to older distros.
     runs-on: ubuntu-24.04
@@ -38,7 +41,7 @@ jobs:
         run: |
           apt=(sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           "${apt[@]}" update
-          "${apt[@]}" install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev dbus-daemon xvfb xdotool gstreamer1.0-libav
+          "${apt[@]}" install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev dbus-daemon xvfb xdotool gstreamer1.0-libav weston
       - name: Build (Rust 1.100+ needs explicit system lib path for lld)
         run: cargo build --locked --release -p ruzt-desktop
         env:
@@ -67,6 +70,36 @@ jobs:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '1'
         run: xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --history-memory
+      - name: Test native Wayland startup and workspace restore
+        env:
+          NO_AT_BRIDGE: '1'
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          weston --backend=headless-backend.so --socket=ruzt-test --idle-time=0 &
+          compositor=$!
+          trap 'kill "$compositor"; wait "$compositor" || true' EXIT
+          for i in {1..50}; do test -S "$XDG_RUNTIME_DIR/ruzt-test" && break; sleep .1; done
+          env -u DISPLAY GDK_BACKEND=wayland WAYLAND_DISPLAY=ruzt-test dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --restore
+      - name: Download Beta 8 for the memory comparison
+        if: github.ref == 'refs/heads/verify/memory-tabs'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49540341227
+          artifact-ids: 16879149056
+          merge-multiple: true
+          path: baseline
+      - name: Compare four live graphics tabs against Beta 8
+        if: github.ref == 'refs/heads/verify/memory-tabs'
+        env:
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+        run: |
+          chmod +x baseline/ruzt-browser
+          for version in baseline target/release target/release baseline baseline target/release; do
+            echo "Gallery build=$version"
+            xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py "$version/ruzt-browser" --tab-memory
+          done
       - name: Test live YouTube in WebKitGTK
         if: env.RUZT_LIVE_PLAYBACK == 'true'
         env:

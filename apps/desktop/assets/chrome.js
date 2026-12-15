@@ -304,10 +304,9 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
     updatePill.setAttribute('aria-label', label);
     updatePill.querySelector('span').textContent = label;
   }
-  if (strip) {
-    renderList($('tabstrip'), tabs, icons, t => tabButton(t, icons));
-    revealActive($('tabstrip'), tabs);
-  }
+  // Rust sends an empty list when the horizontal strip is hidden.
+  renderList($('tabstrip'), tabs, icons, t => tabButton(t, icons));
+  if (strip) revealActive($('tabstrip'), tabs);
   address = url;
   if (!dirty && addr.value !== url) addr.value = url;
   alignSuggestions();

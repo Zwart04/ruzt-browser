@@ -292,6 +292,63 @@ impl PendingDownloads {
     }
 }
 
+// Wry registers downloads on the whole GTK context, not on the originating tab.
+#[cfg(target_os = "linux")]
+fn connect_downloads(
+    context: &webkit2gtk::WebContext,
+    pending: Rc<RefCell<PendingDownloads>>,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    use gtk::prelude::WidgetExt;
+    use webkit2gtk::{DownloadExt, WebContextExt};
+    context.connect_download_started(move |_, download| {
+        let Some(tab_id) = download
+            .web_view()
+            .and_then(|v| v.widget_name().parse::<u64>().ok())
+        else {
+            download.cancel();
+            return;
+        };
+        let destination = Rc::new(RefCell::new(None));
+        let failed = Rc::new(Cell::new(false));
+        download.connect_failed({
+            let failed = failed.clone();
+            move |_, _| failed.set(true)
+        });
+        download.connect_decide_destination({
+            let pending = pending.clone();
+            let proxy = proxy.clone();
+            let destination = destination.clone();
+            move |download, name| {
+                let mut pending = pending.borrow_mut();
+                let path = unique_download_path(&downloads_dir(), name.as_ref(), &pending);
+                let text = path.display().to_string();
+                pending.0.push((tab_id, String::new(), path.clone()));
+                *destination.borrow_mut() = Some(path);
+                drop(pending);
+                let _ = proxy.send_event(UserEvent::DownloadStarted {
+                    tab_id,
+                    path: text.clone(),
+                });
+                download.set_destination(&text);
+                true
+            }
+        });
+        let pending = pending.clone();
+        let proxy = proxy.clone();
+        download.connect_finished(move |_| {
+            if let Some(path) = destination.borrow_mut().take() {
+                pending.borrow_mut().finish(tab_id, "", Some(&path));
+                let _ = proxy.send_event(UserEvent::DownloadFinished {
+                    tab_id,
+                    path: path.display().to_string(),
+                    success: !failed.get(),
+                });
+            }
+        });
+    });
+}
+
 /// Downloads land in ~/Downloads/Ruzt (created on first use).
 fn downloads_dir() -> std::path::PathBuf {
     let base = std::env::var("RUZT_DOWNLOADS_DIR")
@@ -390,6 +447,9 @@ fn view_rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
 struct App {
     #[cfg(target_os = "linux")]
     network_filter: Option<adblock::linux::Filter>,
+    // Normal tabs share profile storage, never the privileged chrome context.
+    #[cfg(target_os = "linux")]
+    tab_context: Option<wry::WebContext>,
     sidebar: Option<WebView>,
     sidebar_shown: Cell<bool>,
     topbar: Option<WebView>,
@@ -849,9 +909,18 @@ fn tab_title(tab: &TabRecord) -> std::borrow::Cow<'_, str> {
         .map_or_else(|| tab.url.as_str().into(), Into::into)
 }
 
-fn tab_builder(search_key: String) -> WebViewBuilder<'static> {
+fn tab_builder<'a>(builder: WebViewBuilder<'a>, search_key: &'a str) -> WebViewBuilder<'a> {
     use std::borrow::Cow;
-    WebViewBuilder::new().with_custom_protocol("ruzt".into(), move |_, request| {
+    #[cfg(not(target_os = "linux"))]
+    let search_key = search_key.to_owned();
+    #[cfg(target_os = "linux")]
+    let builder = builder.with_id(search_key);
+    builder.with_custom_protocol("ruzt".into(), move |_id, request| {
+        // WebKit registers schemes per context, so select the requesting view's key.
+        #[cfg(target_os = "linux")]
+        let search_key = _id;
+        #[cfg(not(target_os = "linux"))]
+        let search_key = search_key.as_str();
         let page = request
             .uri()
             .authority()
@@ -868,7 +937,7 @@ fn tab_builder(search_key: String) -> WebViewBuilder<'static> {
                 Cow::Owned(
                     NEW_TAB_HTML
                         .replace("__CRAB__", CRAB)
-                        .replace("__SEARCH_KEY__", &search_key)
+                        .replace("__SEARCH_KEY__", search_key)
                         .into_bytes(),
                 )
             } else {
@@ -1826,14 +1895,28 @@ impl App {
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         let search_key = format!("search:{token}:");
         let icon_key = format!("icon:{token}:");
-        let builder = tab_builder(search_key.clone());
+        let page = self.regions(window.content_size()).2;
+        #[cfg(target_os = "linux")]
+        let mut new_context = None;
+        #[cfg(target_os = "linux")]
+        let builder = match &mut self.tab_context {
+            Some(context) => WebViewBuilder::new_with_web_context(context).with_id(&search_key),
+            None => tab_builder(
+                WebViewBuilder::new_with_web_context(
+                    new_context.insert(wry::WebContext::default()),
+                ),
+                &search_key,
+            ),
+        };
+        #[cfg(not(target_os = "linux"))]
+        let builder = tab_builder(WebViewBuilder::new(), &search_key);
         // wry 0.57's GTK IPC callback owns its WebView through the content
         // manager. Register a body-only callback below so closed tabs can die.
         #[cfg(target_os = "linux")]
         let builder = builder.with_initialization_script(
             "Object.defineProperty(window,'ipc',{value:Object.freeze({postMessage:x=>window.webkit.messageHandlers.ipc.postMessage(x)})})",
         );
-        let mut builder = builder
+        let builder = builder
             .with_visible(false)
             .with_focused(false)
             .with_document_title_changed_handler({
@@ -1851,7 +1934,9 @@ impl App {
                     }
                     wry::NewWindowResponse::Deny
                 }
-            })
+            });
+        #[cfg(not(target_os = "linux"))]
+        let mut builder = builder
             .with_download_started_handler({
                 let proxy = proxy.clone();
                 let pending = self.pending_downloads.clone();
@@ -1880,9 +1965,7 @@ impl App {
                 }
             });
         #[cfg(target_os = "linux")]
-        {
-            builder = builder.with_background_color(chrome_background(self.theme_dark));
-        }
+        let mut builder = builder.with_background_color(chrome_background(self.theme_dark));
         #[cfg(not(target_os = "linux"))]
         {
             let load_proxy = proxy.clone();
@@ -1939,6 +2022,7 @@ impl App {
             include_str!("../assets/favicon.js").replace("__ICON_KEY__", &icon_key),
         );
         let ipc_proxy = proxy.clone();
+        let search_key = search_key.clone();
         let handle_message = move |body: &str| {
             if let Some(input) = body
                 .strip_prefix(&search_key)
@@ -1973,7 +2057,6 @@ impl App {
         };
         #[cfg(not(target_os = "linux"))]
         let builder = builder.with_ipc_handler(move |req| handle_message(req.body()));
-        let page = self.regions(window.content_size()).2;
         #[cfg(target_os = "windows")]
         let builder = extensions::apply_extension_config(builder);
         let view = window.build_view(builder, page)?;
@@ -2009,9 +2092,12 @@ impl App {
                 return Err(wry::Error::InitScriptError.into());
             }
             raw.set_is_muted(self.tabs[idx].record.muted);
-            // WebKit can display cross-origin icons that a page canvas cannot read.
-            if let Some(context) = raw.context() {
+            raw.set_widget_name(&tab_id.to_string());
+            if let Some(profile) = new_context {
+                self.tab_context = Some(profile);
                 use webkit2gtk::WebContextExt;
+                let context = raw.context().ok_or(wry::Error::InitScriptError)?;
+                connect_downloads(&context, self.pending_downloads.clone(), proxy.clone());
                 let cache = gtk::glib::user_cache_dir().join("ruzt/favicons");
                 if let Some(path) = cache.to_str() {
                     context.set_favicon_database_directory(Some(path));

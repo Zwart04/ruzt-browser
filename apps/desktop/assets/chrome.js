@@ -244,7 +244,11 @@ function showRelease(tag) {
   if (tag === announcedRelease || dirty) return;
   announcedRelease = tag;
   clearTimeout(releaseTimer);
-  $('release-label').textContent = `Update ${tag}`;
+  $('release-label').textContent = 'Update';
+  const version = document.createElement('span');
+  version.textContent = ` ${tag}`;
+  $('release-label').append(version);
+  $('release-link').setAttribute('aria-label', `View release ${tag}`);
   $('release-link').title = `Update available: ${tag} · View release`;
   notice.hidden = false;
   const dismiss = () => {

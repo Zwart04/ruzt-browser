@@ -304,6 +304,10 @@ pub fn init() {
         initial.host_count
     );
     RULES.get_or_init(|| RwLock::new(Arc::new(initial)));
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if fetched_at != 0 {
+        crate::trim_heap();
+    }
     if stale {
         std::thread::spawn(|| {
             let mut merged = RuleSource::seed();
@@ -341,6 +345,9 @@ pub fn init() {
             if let Ok(mut guard) = RULES.get().unwrap().write() {
                 *guard = Arc::new(merged);
             }
+            // Release parser and compiler scratch pages after the old engine drops.
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            crate::trim_heap();
             eprintln!("[ruzt] adblock: refreshed lists");
         });
     }

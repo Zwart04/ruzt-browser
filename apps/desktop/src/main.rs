@@ -3,6 +3,7 @@
 //! Ruzt desktop shell over WebView2, WKWebView or WebKitGTK.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use browser_core::*;
@@ -226,7 +227,7 @@ enum UserEvent {
 struct TabView {
     record: TabRecord,
     view: Option<WebView>, // None == discarded/unloaded (metadata only)
-    icon: Option<String>,  // favicon data URL for the tab's current host
+    icon: Option<Rc<str>>, // favicon data URL shared with the origin cache
     shown: Cell<bool>,
     #[cfg(target_os = "linux")]
     load_failed: bool,
@@ -436,7 +437,7 @@ struct App {
     sidebar_ready: bool,
     suggest_height: i32,
     /// Keep only successful results; transient failures can recover on reload.
-    favicon_cache: std::collections::HashMap<String, String>,
+    favicon_cache: std::collections::HashMap<String, Rc<str>>,
     favicon_pending: std::collections::HashSet<String>,
     window: Option<PlatformWindow>,
 }
@@ -446,6 +447,15 @@ fn now_s() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn trim_heap() {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> std::ffi::c_int;
+    }
+    // SAFETY: glibc's thread-safe malloc_trim accepts any size_t pad.
+    unsafe { malloc_trim(0) };
 }
 
 fn total_ram_mib() -> u64 {
@@ -1592,9 +1602,11 @@ impl App {
         self.sync_chrome();
     }
 
-    fn cache_icon(&mut self, origin: String, icon: String) {
-        if self.favicon_cache.len() >= 128 {
-            self.favicon_cache.clear();
+    fn cache_icon(&mut self, origin: String, icon: Rc<str>) {
+        if self.favicon_cache.len() >= 128 && !self.favicon_cache.contains_key(&origin) {
+            if let Some(key) = self.favicon_cache.keys().next().cloned() {
+                self.favicon_cache.remove(&key);
+            }
         }
         for tab in &mut self.tabs {
             if tab.icon.is_none() && favicon_origin(&tab.record.url).as_ref() == Some(&origin) {
@@ -1932,9 +1944,6 @@ impl App {
             // WebKit can display cross-origin icons that a page canvas cannot read.
             if let Some(context) = raw.context() {
                 use webkit2gtk::WebContextExt;
-                // Wry creates a separate context per tab. Keep a moderate resource
-                // cache rather than a full browser-sized cache for every tab.
-                context.set_cache_model(webkit2gtk::CacheModel::DocumentBrowser);
                 let cache = gtk::glib::user_cache_dir().join("ruzt/favicons");
                 if let Some(path) = cache.to_str() {
                     context.set_favicon_database_directory(Some(path));
@@ -3154,6 +3163,10 @@ impl App {
                 let Some(icon) = document_icon(&icon) else {
                     return;
                 };
+                if tab.icon.as_deref() == Some(icon.as_str()) {
+                    return;
+                }
+                let icon: Rc<str> = icon.into();
                 tab.icon = Some(icon.clone());
                 app.cache_icon(origin, icon);
                 app.sync_chrome();
@@ -3161,7 +3174,7 @@ impl App {
             UserEvent::Favicon { origin, icon } => {
                 app.favicon_pending.remove(&origin);
                 if let Some(icon) = icon.filter(|_| !app.favicon_cache.contains_key(&origin)) {
-                    app.cache_icon(origin, icon);
+                    app.cache_icon(origin, icon.into());
                     app.sync_chrome();
                 }
             }
@@ -3730,13 +3743,7 @@ impl App {
             .is_some_and(|t| t.elapsed().as_secs() >= 10)
         {
             self.last_tab_drop = None;
-            // One pass per close burst, not on every tick. Only the UI process
-            // owns this allocator; WebKit manages its own subprocess heaps.
-            unsafe extern "C" {
-                fn malloc_trim(pad: usize) -> std::ffi::c_int;
-            }
-            // SAFETY: glibc's thread-safe malloc_trim accepts any size_t pad.
-            unsafe { malloc_trim(0) };
+            trim_heap();
         }
         #[cfg(target_os = "linux")]
         if self
@@ -4360,7 +4367,7 @@ mod tests {
             origin: "https://one.test".into(),
             icon: None,
         });
-        assert_eq!(app.favicon_cache["https://one.test"], "icon");
+        assert_eq!(&*app.favicon_cache["https://one.test"], "icon");
         app.handle(UserEvent::Favicon {
             origin: "https://two.test".into(),
             icon: None,

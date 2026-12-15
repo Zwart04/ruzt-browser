@@ -109,7 +109,7 @@ impl RuleSet {
     #[cfg(any(target_os = "windows", test))]
     pub fn should_block_url(&self, url: &str) -> bool {
         brave_adblock::request::Request::new(url, "", "other", "get")
-            .is_ok_and(|req| self.engine.check_network_request(&req).matched)
+            .is_ok_and(|req| self.engine.check_network_request(&req).should_block())
     }
 
     #[cfg(not(target_os = "windows"))]

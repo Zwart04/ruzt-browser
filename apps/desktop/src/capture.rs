@@ -14,10 +14,10 @@ pub(super) fn start(view: &wry::WebView, proxy: super::EventLoopProxy<super::Use
 
 async fn capture(page: &webkit2gtk::WebView) -> Result<String, String> {
     let uri = page.uri().ok_or("Page not loaded")?;
-    let dimensions = page.evaluate_javascript_future(
+    let dimensions = page.run_javascript_in_world_future(
         "(() => {const e=document.scrollingElement || document.documentElement; return JSON.stringify([e.scrollWidth,e.scrollHeight,devicePixelRatio])})()",
-        Some("ruzt-snapshot"), None,
-    ).await.map_err(|e| e.to_string())?;
+        "ruzt-snapshot",
+    ).await.map_err(|e| e.to_string())?.js_value().ok_or("Cannot measure this page")?;
     let (w, h, scale): (u32, u32, f64) =
         serde_json::from_str(&dimensions.to_string()).map_err(|_| "Cannot measure this page")?;
     if !fits(w, h, scale) {

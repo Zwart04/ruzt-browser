@@ -649,6 +649,46 @@ def assert_x11_navigation(browser, root, url, events):
         time.sleep(0.2)
     print("New tab kept the complete address during immediate typing")
 
+    # Empty background New Tabs should not each retain a WebKit process.
+    # A draft and a New Tab with Forward history must survive the same switch.
+    def wait_for_views(count):
+        deadline = time.monotonic() + 12
+        while len(web_processes()) != count:
+            assert browser.poll() is None and time.monotonic() < deadline, (count, web_processes())
+            time.sleep(0.1)
+
+    for _ in range(3):
+        xdo('key', 'ctrl+t', 'sleep', '0.7')
+    xdo('key', 'ctrl+1')
+    wait_for_views(len(existing))
+    xdo('key', 'ctrl+4')
+    wait_for_views(len(existing) + 1)
+    xdo('sleep', '0.6')
+    navigate(url + '/second')
+    assert_paint(events, 'second')
+    click(116, 27)
+    for _ in range(80):
+        saved = json.loads(next(root.glob('**/session.json')).read_text(encoding='utf-8'))
+        if saved['tabs'][-1]['url'] == new_tab:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError('New Tab missing from history after restore')
+    xdo('key', 'ctrl+1', 'sleep', '0.6', 'key', 'ctrl+4', 'sleep', '0.4')
+    click(144, 27)
+    assert_paint(events, 'second')
+    xdo('key', 'ctrl+w', 'sleep', '1')
+    click(633, 380)
+    xdo('type', url + '/draft')
+    xdo('key', 'ctrl+1', 'sleep', '0.7', 'key', 'ctrl+3', 'sleep', '0.5')
+    click(633, 380)
+    xdo('key', 'Return')
+    assert_paint(events, 'draft')
+    xdo('key', 'ctrl+w', 'sleep', '0.6', 'key', 'ctrl+w')
+    assert_saved_address(root, url + '/filters')
+    wait_for_views(len(existing))
+    print('Empty New Tabs released; draft, Forward history and lazy restoration intact')
+
     navigate(url + '/long-page')
     assert_paint(events, 'long-page')
     xdo('key', 'ctrl+m')

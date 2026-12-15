@@ -89,6 +89,8 @@ fn window_icon() -> Option<Icon> {
 enum UserEvent {
     Navigate(String),
     NewTabSearch(u64, String),
+    #[cfg(target_os = "linux")]
+    EmptyNewTab(TabId, RendererHandle, u64),
     Back,
     Forward,
     Reload,
@@ -229,6 +231,8 @@ struct TabView {
     view: Option<WebView>, // None == discarded/unloaded (metadata only)
     icon: Option<Rc<str>>, // favicon data URL shared with the origin cache
     shown: Cell<bool>,
+    #[cfg(target_os = "linux")]
+    visibility_epoch: Cell<u64>,
     #[cfg(target_os = "linux")]
     load_failed: bool,
 }
@@ -1350,6 +1354,36 @@ impl App {
         self.settings.tabstrip_h.clamp(28.0, 84.0).round() as i32
     }
 
+    // Read the draft only after losing visibility. Never transmit search text.
+    #[cfg(target_os = "linux")]
+    fn check_empty_tab(&self, tab: &TabView) {
+        use webkit2gtk::WebViewExt;
+        use wry::WebViewExtUnix;
+        if tab.record.url != NEW_TAB_URL || tab.record.pinned || !self.can_discard(tab) {
+            return;
+        }
+        let (Some(view), Some(handle), Some(proxy)) =
+            (&tab.view, tab.record.renderer, self.proxy.as_ref())
+        else {
+            return;
+        };
+        let raw = view.webview();
+        if raw.is_loading() || raw.uri().as_deref() != Some(NEW_TAB_DOCUMENT) {
+            return;
+        }
+        let id = tab.record.id;
+        let epoch = tab.visibility_epoch.get();
+        let proxy = proxy.clone();
+        let _ = view.evaluate_script_with_callback(
+            "document.getElementById('query')?.value === ''",
+            move |empty| {
+                if empty == "true" {
+                    let _ = proxy.send_event(UserEvent::EmptyNewTab(id, handle, epoch));
+                }
+            },
+        );
+    }
+
     fn layout_all(&self) {
         let Some(window) = &self.window else { return };
         let size = window.content_size();
@@ -1389,6 +1423,13 @@ impl App {
                 let shown = bounds.is_some() && self.panel != Some(Panel::Settings);
                 if tab.shown.replace(shown) != shown {
                     let _ = view.set_visible(shown);
+                    #[cfg(target_os = "linux")]
+                    if shown {
+                        tab.visibility_epoch
+                            .set(tab.visibility_epoch.get().wrapping_add(1));
+                    } else {
+                        self.check_empty_tab(tab);
+                    }
                 }
                 if let Some(bounds) = bounds.filter(|_| shown) {
                     window.set_view_bounds(view, bounds);
@@ -2093,6 +2134,8 @@ impl App {
             icon: None,
             shown: Cell::new(false),
             #[cfg(target_os = "linux")]
+            visibility_epoch: Cell::new(0),
+            #[cfg(target_os = "linux")]
             load_failed: false,
         });
         let idx = self.tabs.len() - 1;
@@ -2575,6 +2618,8 @@ impl App {
                 icon: None,
                 shown: Cell::new(false),
                 #[cfg(target_os = "linux")]
+                visibility_epoch: Cell::new(0),
+                #[cfg(target_os = "linux")]
                 load_failed: false,
             });
             if id.0 >= self.next_tab_id {
@@ -2871,6 +2916,34 @@ impl App {
                     app.sync_chrome();
                 }
             }
+            #[cfg(target_os = "linux")]
+            UserEvent::EmptyNewTab(id, handle, epoch) => {
+                use webkit2gtk::WebViewExt;
+                use wry::WebViewExtUnix;
+                let Some(tab) = app.tabs.iter().find(|t| t.record.id == id) else {
+                    return;
+                };
+                // The asynchronous reply may belong to an earlier view or navigation.
+                if tab.record.renderer != Some(handle)
+                    || tab.visibility_epoch.get() != epoch
+                    || tab.record.url != NEW_TAB_URL
+                    || tab.record.pinned
+                    || tab.shown.get()
+                    || !app.can_discard(tab)
+                {
+                    return;
+                }
+                if let Some(view) = &tab.view {
+                    let raw = view.webview();
+                    if raw.uri().as_deref() == Some(NEW_TAB_DOCUMENT)
+                        && !raw.is_loading()
+                        && !raw.can_go_back()
+                        && !raw.can_go_forward()
+                    {
+                        app.discard_tab(id.0);
+                    }
+                }
+            }
             UserEvent::NewTabSearch(id, input) => {
                 let Some(tab) = app
                     .active_record()
@@ -2965,6 +3038,12 @@ impl App {
             UserEvent::CloseTab(id) => app.close_tab(TabId(id)),
             UserEvent::NavigateMain { tab_id, url } => app.record_navigation(tab_id, url, false),
             UserEvent::PageFinished(tab_id, url) => {
+                #[cfg(target_os = "linux")]
+                if url == NEW_TAB_DOCUMENT {
+                    if let Some(tab) = app.tabs.iter().find(|t| t.record.id.0 == tab_id) {
+                        app.check_empty_tab(tab);
+                    }
+                }
                 #[cfg(not(target_os = "windows"))]
                 if let Some(view) = app
                     .tabs
@@ -4171,6 +4250,8 @@ mod tests {
             view: None,
             icon: None,
             shown: Cell::new(false),
+            #[cfg(target_os = "linux")]
+            visibility_epoch: Cell::new(0),
             #[cfg(target_os = "linux")]
             load_failed: false,
         });

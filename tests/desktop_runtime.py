@@ -75,11 +75,11 @@ video.src ='''))
             self.send_video()
             return
         if self.path in ('/pagead/js/adsbygoogle.js', '/normal.js'):
-            self.server.events.put('request/' + self.path + '/' + self.headers['Host'].split(':')[0])
+            self.server.events.put('request' + self.path + '/' + self.headers['Host'].split(':')[0])
             self.send_response(200)
             self.send_header('Content-Type', 'application/javascript')
             self.end_headers()
-            self.wfile.write(b'window.loaded = (window.loaded || 0) + 1;')
+            self.wfile.write(b'(window.loaded ||= []).push(new URL(document.currentScript.src).hostname);')
             return
         if self.path == '/filters':
             self.send_response(200)
@@ -95,7 +95,7 @@ video.src ='''))
                     ad.className = 'ad-banner'; ad.textContent = 'Ad'; document.body.append(ad);
                     const hidden = getComputedStyle(ad).display === 'none';
                     const article = document.querySelector('main').offsetHeight > 0;
-                    fetch(`/probe/filter/${window.loaded}/${hidden}/${article}`);
+                    fetch(`/probe/filter/${window.loaded.join('-')}/${hidden}/${article}`);
                 }, 800));</script>'''.replace(b'PORT', str(self.server.server_port).encode()))
             return
         if self.path == "/extensions":
@@ -608,11 +608,13 @@ def assert_x11_navigation(browser, root, url, events):
         if event.startswith('request/'):
             requests.append(event)
         if event.startswith('filter/'):
-            assert event == 'filter/2/true/true', (event, requests)
+            assert event == 'filter/127.0.0.1-localhost/true/true', (event, requests)
             break
     else:
         raise AssertionError('no filter result')
-    assert sorted(requests) == ['request//normal.js/localhost', 'request//pagead/js/adsbygoogle.js/127.0.0.1'], requests
+    # WebKit can fetch an allowed script twice during speculative parsing.
+    # Check exact origins above and reject even a single blocked network hit.
+    assert set(requests) == {'request/normal.js/localhost', 'request/pagead/js/adsbygoogle.js/127.0.0.1'}, requests
     print('Third-party ad blocked before network; first-party and normal scripts loaded; late ad hidden')
 
     existing = web_processes()

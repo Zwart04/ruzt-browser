@@ -1,82 +1,64 @@
-<img src="assets/logo-square.png" alt="Ruzt Browser logo" width="72" align="left">
+<p align="center"><img src="docs/assets/ruzt.png" width="80" height="80" alt=""></p>
+<h1 align="center">Ruzt Browser</h1>
+<p align="center">A home for your tabs. Built with Rust and the web engine on your device.</p>
+<p align="center">
+  <a href="https://zwart04.github.io/ruzt-browser/">Website</a> ·
+  <a href="https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6">Downloads</a> ·
+  <a href="https://zwart04.github.io/ruzt-browser/#benchmarks">Benchmarks</a> ·
+  <a href="#build">Build</a> ·
+  <a href="https://tako.id/Zwart04/gift">Buy me a coffee</a>
+</p>
 
-# Ruzt Browser
+![Ruzt desktop: tabs on the left, search in the center and workspace settings on the right](docs/images/workspaces.png)
 
-**Ruzt is a small, fast, quiet browser for every platform.**
+<p align="center"><sub>Actual Linux desktop preview · <a href="https://github.com/Zwart04/ruzt-browser/commit/bc535e0882764402f6669ef04b1c1cf59c64761d">bc535e0</a> · 15 December 2026 · Not the published v0.1.6 build</sub></p>
 
-Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly. One shared Rust core drives system WebView2 / WKWebView / WebKitGTK / Android WebView — no Electron, no bundled Chromium, no telemetry. Free and open source under GPL-3.0-or-later.
+## Download
 
-[Download v0.1.6](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
+[Linux .deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb) · [Linux tarball](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz) · [Windows](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip) · [macOS](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg) · [Android](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk)
 
-<sub>Version 0.1.6 · GPL-3.0-or-later · Windows · macOS · Linux · Android</sub>
+**v0.1.6** is the latest public build. Windows and macOS packages are unsigned; Android is debug-signed. Check the [release notes and SHA256SUMS.txt](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6) before installing. No iOS package is available.
 
-[![CI](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
+## Desktop preview
 
-> **Unreleased changes:** unified window controls, a foldable sidebar or
-> resizable top tabs, local address suggestions, an in-app release check with
-> an **Update** pill, and fixes for Linux downloads and Android navigation.
-> `v0.1.6` remains the latest published download.
+| [New tab](docs/images/new-tab.png) | [First run](docs/images/welcome.png) |
+| --- | --- |
+| ![New tab search with site shortcuts](docs/images/new-tab.png) | ![First-run setup with the crab mascot](docs/images/welcome.png) |
 
-<br clear="all">
+The [development branch](https://github.com/Zwart04/ruzt-browser/tree/verify/ui-audit) includes changes not yet in the download. No account is required. Ruzt does not bundle Chromium or Electron.
 
-<img src="docs/images/desktop.png" alt="Ruzt Browser on the desktop: spaces, pins, tab rows in a tinted sidebar, and a page beside them" width="100%">
-
-<sub>Desktop screenshot from an earlier build.</sub>
-
----
-
-Ruzt is built the way the **Search** reference browser achieves its famously small footprint (see [docs/REFERENCE_ANALYSIS.md](docs/REFERENCE_ANALYSIS.md) for the reverse-engineering study): a small native shell around the **operating system's own web engine**, with tab/memory policy in one shared, tested Rust core.
-
-## Features
-
-- **System engines only** — WebView2 (Windows), WKWebView (macOS/iOS),
-  WebKitGTK (Linux), system WebView (Android). Nothing heavy is bundled:
-  Windows download ≈ 5.5 MB, Android APK ≈ 1.5 MB, Linux .deb ≈ 5 MB.
-- **Rust core** (`crates/browser-core`) — tab lifecycle state machine,
-  profiles/spaces model, and the adaptive memory manager (lazy renderers,
-  LRU eviction with hysteresis, protected tabs, RAM-tier budgets).
-- **Lazy tabs** — a saved tab is metadata, not a live WebView. Restoring
-  100 tabs creates renderers only for visible ones; idle background tabs
-  are discarded least-recently-used first under memory pressure.
-- **First-run welcome** — a multi-step setup wizard (walking-crab
-  animation, sidebar vs tab-strip, letter vs site icons, window-control
-  style, start page, shortcuts) shown only on first launch.
-- **Built-in adblock** — Windows filters requests through WebView2.
-  Linux and macOS apply cosmetic filters; Ruzt does not provide network
-  ad blocking on those platforms.
-- **Downloads & torrents** — HTTP downloads are tracked in the sidebar
-  (saved to `Downloads/Ruzt`); paste a `magnet:` link to torrent via the
-  embedded librqbit engine.
-- **Desktop extensions** — Windows loads native WebView2 extensions from
-  the Ruzt extensions folder; macOS/Linux run the Ruzt Extension Runtime
-  (injected content scripts + `chrome.storage`/`chrome.tabs` subset).
-  Android and iOS have no extension runtime by platform design — Ruzt
-  does not pretend otherwise.
-- **Privacy-first** — no telemetry, no mandatory account, no cloud
-  service. Session sync is explicit folder sync (`RUZT_SYNC_DIR`,
-  last-write-wins), so the user chooses the transport (Syncthing,
-  Dropbox, iCloud Drive, a USB folder). Unsupported capabilities return
-  explicit errors instead of fake success.
-- **Update check** — once per launch Ruzt asks the GitHub Releases feed for
-  the newest tag and shows an **Update** pill in the toolbar when it is newer
-  than the running build; clicking it opens the release page. No identifier,
-  no cookie, no browsing data, no background updater. Turn it off with
-  `"update_check": false` in `settings.json` or `RUZT_UPDATE_CHECK=0`
-  (details in [SECURITY.md](SECURITY.md)). The published `v0.1.6` predates it.
+- **Organize tabs.** In Settings → Workspaces, enter a name and choose **Create**. Pin frequently used tabs, then use Ctrl+B (Command+B on Mac) to cycle the sidebar. Workspaces share cookies and sign-ins.
+- **Find a page.** Press Ctrl+L to enter a URL or search. Google is the default on new profiles. Choose Bing or DuckDuckGo in Settings. Local suggestions use open tabs and known sites.
+- **Restore a session.** Ruzt saves titles, addresses and pins. Restoring 100 saved tabs does not open 100 live pages. Background pages load when selected.
+- **Manage downloads.** Ctrl+J opens files and torrents. Public magnets use peer discovery. For a private tracker, choose **Add private .torrent** and select a trusted private v1 file up to 4 MiB. Only the first tracker is used. BitTorrent shares your IP and can upload data.
+- **Check for updates.** A dismissible desktop notice opens GitHub Releases for a newer stable version. Checks run at startup and every 24 hours while open. Disable them in Settings or with `RUZT_UPDATE_CHECK=0`. No automatic installation.
 
 ## Platform support
 
-| Platform | Engine | Extensions | Status |
-|---|---|---|---|
-| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | Build + smoke checks defined in CI; native device testing pending. The unreleased change passes `cargo xwin check` for x86_64 MSVC on Debian 13 (2026-12-12); the Windows GUI has not been run. |
-| macOS | WKWebView | Injected subset | Build + smoke checks defined in CI; native device testing pending. A DMG is published, and the revised shell still needs an Apple SDK build and native GUI verification. |
-| Linux | WebKitGTK 4.1 | Injected subset | Tested on Debian 13 x86_64 (2026-12-12): navigation, repeat downloads and session restore under X11 (Xvfb/Openbox) and a native Wayland client on nested Weston 14. Physical GNOME retest pending. |
-| Android | System WebView | None | Tested on an Android 15 (API 35) x86_64 emulator (2026-12-12): redirect, Back/Forward and tab switching. The APK is unreleased; physical devices are not tested. |
-| iOS | WKWebView | None | Source skeleton only; no native build verified. |
+| Platform | Web engine | Extension support |
+| --- | --- | --- |
+| Windows | WebView2 Evergreen | Unpacked WebView2 extensions |
+| macOS | WKWebView | Content scripts and selected `chrome.*` APIs |
+| Linux | WebKitGTK 4.1 · X11 and Wayland | Same injected subset as macOS |
+| Android | System WebView | None |
+| iOS | WKWebView · experimental simulator build | None |
 
-Extension details: background/service-worker execution is **not** supported
-by the injected macOS/Linux runtime and is reported as such. See
-`MASTER_PROMPT.md` §14 for the full compatibility matrix and roadmap.
+The injected runtime has no background workers or isolated extension worlds. Install only trusted extensions. Windows filters network requests; Linux and macOS apply cosmetic ad filters only.
+
+[Desktop and mobile CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49478143528) exercised the preview on Windows Server 2025, macOS, Ubuntu/Xvfb, Android 15 emulator and iOS simulator on 15 December 2026. These are not physical-device tests.
+
+## Benchmarks
+
+[Ubuntu 24.04, Xvfb, build 16b8ac2](https://github.com/Zwart04/ruzt-browser/actions/runs/49461229523/job/152260828042) · 15 December 2026 · one run with local pages, including WebKit subprocesses.
+
+| Test | Memory (PSS) |
+| --- | ---: |
+| One tab after 60 minutes idle | 354.7 MiB |
+| Four tabs, highest sample | 856.2 MiB |
+| One tab after 30 tab and H.264 cycles | 403.6 MiB |
+| After five minutes of recovery | 402.0 MiB |
+
+The process count returned to five after each cycle. Memory stayed 47 MiB above startup. [Method and earlier results](https://zwart04.github.io/ruzt-browser/#benchmarks) · [Test source](https://github.com/Zwart04/ruzt-browser/blob/16b8ac2a72a0bc668de6cbda15f9fc9b331ab1d7/tests/desktop_runtime.py)
 
 ## Architecture
 
@@ -90,7 +72,7 @@ apps/
                   wry WebKit views on Linux — WebView2 / WKWebView / WebKitGTK
                   src/extensions.rs  Ruzt Extension Runtime (content scripts, chrome.storage/tabs)
   android/        Kotlin shell on system WebView + Gradle wrapper
-  ios/            SwiftUI + WKWebView skeleton
+  ios/            Experimental SwiftUI + WKWebView shell
   core-demo/      Headless proof: lazy restore (100 tabs → 1 renderer) + eviction
 assets/           Logo and icons
 packaging/        Linux .desktop entry
@@ -129,10 +111,11 @@ cargo build --release -p ruzt-desktop
 > “unable to find dynamic system library”, add
 > `RUSTFLAGS="-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"`.
 
-Optional environment variables: `RUZT_START_URL` (start page),
+Optional environment variables: `RUZT_START_URL` (start page for test runs;
+skips first-run setup while set),
 `RUZT_EXTENSIONS_DIR` (unpacked extensions directory),
 `RUZT_DOWNLOADS_DIR` (download folder), `RUZT_SYNC_DIR` (session folder), and
-`RUZT_UPDATE_CHECK=0` (skip the once-per-launch release check).
+`RUZT_UPDATE_CHECK=0` (disable release checks for the session).
 
 ### Desktop — Windows
 
@@ -144,7 +127,7 @@ cargo build --release -p ruzt-desktop
 ```
 
 Requires the **WebView2 Evergreen Runtime** on the machine (preinstalled on
-Windows 11; the bootstrapper flow is part of packaging).
+Windows 11; install the runtime separately if missing).
 
 ### Desktop — macOS
 
@@ -172,63 +155,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### iOS
 
-Skeleton only — see [`apps/ios/README.md`](apps/ios/README.md). Needs Xcode
-on macOS to build.
+Experimental SwiftUI shell; see [`apps/ios/README.md`](apps/ios/README.md)
+for the Xcode simulator check. No device package is published.
 
-## CI & releases
+## Security and releases
 
-**Downloads (v0.1.6):** the published release, with `SHA256SUMS.txt`
-beside every artifact.
+No telemetry by default. Optional session sync uses a folder you choose, not a Ruzt account. The folder contains tab metadata, not cookies or passwords. Treat session URLs as sensitive.
 
-- **Linux — .deb**: [ruzt-browser_0.1.6_amd64.deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb)
-  · `sudo apt install ./ruzt-browser_0.1.6_amd64.deb`
-- **Linux — tarball**: [ruzt-browser-0.1.6-linux-x86_64.tar.gz](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz)
-  · extract and run `./ruzt-browser` with WebKitGTK 4.1 present
-- **Windows — .zip**: [ruzt-browser-0.1.6-windows-x86_64.zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip)
-  · unzip and run `ruzt-browser.exe`; unsigned (SmartScreen → More info → Run)
-- **macOS — .dmg**: [ruzt-browser-0.1.6-macos.dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg)
-  · unsigned: right-click the app → Open on first launch
-- **Android — .apk**: [ruzt-browser-android.apk](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk)
-  · debug-signed for sideloading
-- [All releases](https://github.com/Zwart04/ruzt-browser/releases) ·
-  [Release page for v0.1.6](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6)
-
-CI is configured to build each shell and run smoke checks: WebKitGTK under
-Xvfb, WebView2 and WKWebView on their own OS runners, and the APK on an
-Android 15 emulator. Build + smoke checks are defined in CI; native device
-testing is still pending on Windows and macOS. These checks do not replace
-the native device and installation tests in
-[`progres.md`](progres.md#6-gerbang-verifikasi-sebelum-rilis-berikutnya).
-
-The Release workflow runs manually on an existing version tag and only
-creates a draft. Publish it only after the release checklist passes.
-
-## Security & privacy
-
-No telemetry by default, no accounts, TLS validation and engine sandboxing
-are never weakened for compatibility, credentials belong in OS keystores,
-and web content gets no privileged IPC beyond the documented extension
-subset. See `MASTER_PROMPT.md` §19 and `AGENTS.md`.
-
-## Roadmap
-
-MVP is implemented and tested to the degree recorded in
-[progres.md](progres.md): native shells, tabs + lazy restore, adaptive
-memory policy, session persistence + folder sync, desktop extensions
-subset, built-in adblock engine, split/peek/mute/task manager, setup
-wizard and system light/dark chrome.
-
-Next, in order:
-
-1. Keep testing the Linux GTK shell across more GNOME/HiDPI setups
-   (reporter's GNOME Wayland machine verified normal on `v0.1.5`).
-2. macOS/Windows runtime verification on real hardware; network adblock on
-   macOS where the engine exposes it.
-3. Per-profile data stores, private tabs UI, find-in-page, permissions UI.
-4. Signed packages and an opt-in signed update path.
-5. iOS build on Xcode (skeleton currently only).
-
-Full tiers in [`MASTER_PROMPT.md` §4.1](MASTER_PROMPT.md).
+See [security boundaries](SECURITY.md) and [release checks](progres.md). Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/Zwart04/ruzt-browser/security/advisories/new).
 
 ## Documentation
 
@@ -243,6 +177,12 @@ Full tiers in [`MASTER_PROMPT.md` §4.1](MASTER_PROMPT.md).
 See [`AGENTS.md`](AGENTS.md) for working rules (status honesty, no fake
 success, tests first for core policy). The governing development prompt is
 [`MASTER_PROMPT.md`](MASTER_PROMPT.md).
+
+## Support
+
+<a href="https://tako.id/Zwart04/gift"><img src="docs/images/coffee.webp" alt="A cat offering coffee" width="190"></a>
+
+[Traktir kopi lewat Tako](https://tako.id/Zwart04/gift) · Contributions help fund device testing. All features remain free.
 
 ## Acknowledgements
 

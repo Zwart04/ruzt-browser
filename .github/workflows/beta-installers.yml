@@ -1,0 +1,109 @@
+name: Beta installers
+on:
+  push:
+    branches: [verify/installers]
+permissions:
+  contents: read
+env:
+  VERSION: 0.1.7-beta.1
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            archive: linux-x86_64.tar.gz
+            sha: 026899be75c4382b064658099ffc2992ce1a76094c422066765741dbaf5a14d3
+          - os: windows-latest
+            archive: windows-x86_64.zip
+            sha: d5cade0ae520f7971029b5f69d5ed088f1b142185940b03ee76d71b2699d75ec
+          - os: macos-latest
+            archive: macos-arm64.tar.gz
+            sha: 396f21775a45d5e55cba0da429d4829f5f507b10256b7ec7ae9f23552d8732a1
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Verify original portable package before extraction
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="ruzt-browser-$VERSION-${{ matrix.archive }}"
+          gh release download "v$VERSION" -p "$file"
+          py=python3
+          if [[ $RUNNER_OS == Windows ]]; then py=python; fi
+          "$py" -c 'import hashlib,sys; sys.exit(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()!=sys.argv[2])' "$file" '${{ matrix.sha }}'
+          mkdir input out
+          if [[ $file == *.zip ]]; then unzip "$file" -d input; else tar xzf "$file" -C input; fi
+      - name: Install, run and remove DEB
+        if: runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+        run: |
+          deb="out/ruzt-browser_${VERSION/-/~}_amd64.deb"
+          packaging/build-deb.sh "${VERSION/-/~}" input/ruzt-browser "$deb"
+          apt=(sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          "${apt[@]}" update
+          "${apt[@]}" install -y "./$deb" dbus-daemon xvfb
+          cmp input/ruzt-browser /usr/bin/ruzt-browser
+          xvfb-run -a dbus-run-session -- python3 -Bu tests/desktop_runtime.py /usr/bin/ruzt-browser
+          sudo dpkg -r ruzt-browser
+          test ! -e /usr/bin/ruzt-browser
+      - name: Install, run and uninstall Windows setup
+        if: runner.os == 'Windows'
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          & $compiler "/DVersion=$env:VERSION" packaging\windows.iss
+          if ($LASTEXITCODE) { throw 'Compilation failed' }
+          $setup = (Get-Item out\*.exe).FullName
+          $argsSilent = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          if ((Start-Process $setup $argsSilent -Wait -PassThru).ExitCode) { throw 'Install failed' }
+          $dir = "$env:LOCALAPPDATA\Programs\Ruzt Browser Beta"
+          $exe = "$dir\ruzt-browser.exe"
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash input\ruzt-browser.exe).Hash) { throw 'Payload mismatch' }
+          python -X utf8 -Bu tests/desktop_runtime.py $exe
+          if ($LASTEXITCODE) { throw 'Browser failed' }
+          if ((Start-Process "$dir\unins000.exe" $argsSilent -Wait -PassThru).ExitCode -or (Test-Path $exe)) { throw 'Uninstall failed' }
+      - name: Create, mount and test Apple Silicon DMG
+        if: runner.os == 'macOS'
+        run: |
+          app='Ruzt Browser Beta.app'
+          bundle="stage/$app/Contents"
+          mkdir -p "$bundle/MacOS" "$bundle/Resources" icon.iconset mount
+          install -m755 input/ruzt-browser "$bundle/MacOS/ruzt-browser"
+          cp LICENSE "$bundle/Resources/"
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" assets/icon-512.png --out "icon.iconset/icon_${size}x${size}.png" >/dev/null
+          done
+          iconutil -c icns icon.iconset -o "$bundle/Resources/icon.icns"
+          p="$bundle/Info.plist"
+          plutil -create xml1 "$p"
+          plutil -insert CFBundleExecutable -string ruzt-browser "$p"
+          plutil -insert CFBundleName -string 'Ruzt Browser Beta' "$p"
+          plutil -insert CFBundleIdentifier -string com.ruzt.browser.beta "$p"
+          plutil -insert CFBundlePackageType -string APPL "$p"
+          plutil -insert CFBundleIconFile -string icon.icns "$p"
+          plutil -insert CFBundleShortVersionString -string "${VERSION%%-*}" "$p"
+          plutil -insert CFBundleVersion -string "${VERSION##*.}" "$p"
+          plutil -insert LSMinimumSystemVersion -string 12.0 "$p"
+          plutil -insert NSHighResolutionCapable -bool YES "$p"
+          plutil -lint "$p"
+          codesign --force --sign - "stage/$app"
+          ln -s /Applications stage/Applications
+          dmg="out/ruzt-browser-$VERSION-macos-arm64.dmg"
+          hdiutil create -volname 'Ruzt Browser Beta' -srcfolder stage -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mount" "$dmg"
+          test "$(readlink mount/Applications)" = /Applications
+          ditto "mount/$app" "$RUNNER_TEMP/$app"
+          hdiutil detach "$PWD/mount"
+          codesign --verify --strict --deep "$RUNNER_TEMP/$app"
+          python3 -Bu tests/desktop_runtime.py "$RUNNER_TEMP/$app/Contents/MacOS/ruzt-browser"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: installer-${{ runner.os }}
+          path: out/*
+          if-no-files-found: error

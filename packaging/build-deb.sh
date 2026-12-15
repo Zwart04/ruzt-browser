@@ -25,7 +25,8 @@ Section: web
 Priority: optional
 Architecture: amd64
 Maintainer: Ruzt Browser contributors
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libsoup-3.0-0, libjavascriptcoregtk-4.1-0
+Depends: libc6 (>= 2.39), libwebkit2gtk-4.1-0 (>= 2.38), libgtk-3-0t64 | libgtk-3-0, libsoup-3.0-0, libjavascriptcoregtk-4.1-0, libdbus-1-3
+Recommends: gstreamer1.0-libav, gstreamer1.0-plugins-good
 Description: Ultra-lightweight privacy-first browser
  Ruzt is a small native shell around the system WebKit engine with a
  shared Rust core: lazy tabs, adaptive memory management, a downloads

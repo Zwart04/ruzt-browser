@@ -293,6 +293,7 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
   for (const b of $('bar').querySelectorAll('[aria-expanded]')) {
     b.setAttribute('aria-expanded', String(!!panel && b === panelButton));
   }
+  $('menu-button').title = panel ? '' : 'Browser menu';
   if (panel === 'downloads') seenDownloads = downloads;
   $('downloads-button').classList.toggle('unseen', downloads > seenDownloads);
   $('downloads-button').title = `Downloads (${downloads})`;

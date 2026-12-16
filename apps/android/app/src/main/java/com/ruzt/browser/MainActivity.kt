@@ -83,7 +83,40 @@ class MainActivity : Activity() {
         )
         nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         buildUi()
-        openTab(homeUrl)
+        val saved = savedInstanceState?.getStringArrayList("tabs").orEmpty()
+        if (savedInstanceState == null || saved.isEmpty()) {
+            openTab(homeUrl)
+            return
+        }
+        val titles = savedInstanceState.getStringArrayList("titles")
+        saved.forEachIndexed { index, url ->
+            tabs.add(Tab(nextId++, url, titles?.getOrNull(index) ?: url))
+        }
+        switchTo(tabs[savedInstanceState.getInt("active").coerceIn(tabs.indices)].id)
+        savedInstanceState.getString("draft")?.let {
+            addressInput.requestFocus()
+            addressInput.setText(it)
+            addressInput.setSelection(it.length)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // Keep the active URL first in the parcel budget, never a whole WebView or its form data.
+        val active = activeTab() ?: return
+        val saved = arrayListOf(active)
+        var remaining = 96_000 - active.url.length
+        if (remaining < 0) return
+        for (tab in tabs) {
+            if (tab === active || tab.url.length + 180 > remaining) continue
+            remaining -= tab.url.length + 180
+            saved.add(tab)
+        }
+        saved.sortBy { it.id }
+        outState.putStringArrayList("tabs", ArrayList(saved.map { it.url }))
+        outState.putStringArrayList("titles", ArrayList(saved.map { it.title.take(160) }))
+        outState.putInt("active", saved.indexOf(active))
+        if (addressInput.hasFocus()) outState.putString("draft", addressInput.text.toString().take(8192))
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -150,7 +183,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(tabScroll)
             addView(navButton("+", "New tab") { openTab(homeUrl) })
-            addView(navButton("⋮", "Settings") { showMenu(getChildAt(childCount - 1)) })
+            addView(navButton("⋮", "Settings", ::showMenu))
         })
 
         // Address row: back / forward / reload / input / go
@@ -270,7 +303,7 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
-    private fun navButton(label: String, description: String, onClick: () -> Unit): TextView =
+    private fun navButton(label: String, description: String, onClick: (View) -> Unit): TextView =
         TextView(this).apply {
             text = label
             textSize = 20f
@@ -280,7 +313,7 @@ class MainActivity : Activity() {
             minWidth = dp(48)
             minHeight = dp(48)
             isFocusable = true
-            setOnClickListener { onClick() }
+            setOnClickListener(onClick)
         }
 
     private fun refreshTabStrip() {
@@ -462,6 +495,7 @@ class MainActivity : Activity() {
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(addressInput.windowToken, 0)
         tab.lastUsedMs = SystemClock.elapsedRealtime()
         addressInput.clearFocus()
+        tab.url = url
         if (tab.webView == null) attachWebView(tab, url) else tab.webView?.loadUrl(url)
         tab.webView?.requestFocus()
     }

@@ -178,7 +178,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 #panel .pill svg { width:15px; height:15px; }
 #downloadlist { margin-top:12px; padding-top:8px; border-top:1px solid var(--line); }
 #panel [role=alert] { color:var(--ink); border-left:2px solid #cc6259; padding-left:7px; }
-#menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 33px;
+#menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px;
   text-align: left; padding: 4px 6px; border-radius: 6px; }
 #menu button:hover:not(:disabled), #panel button.entry:hover { background: var(--hover); }
 #panel button:disabled { cursor:default; opacity:.52; }

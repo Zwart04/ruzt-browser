@@ -3549,6 +3549,10 @@ impl App {
                 if !title.is_empty() {
                     if let Some(tab) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
                         tab.record.title = title.to_string();
+                        if let Some(link) = app.history.iter_mut().find(|p| p.url == tab.record.url)
+                        {
+                            link.title = title.chars().take(160).collect();
+                        }
                         app.sync_chrome();
                     }
                 }

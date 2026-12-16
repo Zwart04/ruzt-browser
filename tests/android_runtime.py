@@ -141,6 +141,21 @@ def main():
             assert_paint(events, 'second')
             find(url + '/second', 'android.widget.EditText')
             print('Android reclaimed and restored the least recently used tab')
+            # Recreate the Activity through a real system configuration change.
+            scale = adb('shell', 'settings', 'get', 'system', 'font_scale')
+            try:
+                adb('shell', 'settings', 'put', 'system', 'font_scale', '1.15' if scale != '1.15' else '1.0')
+                assert_paint(events, 'second')
+                find(url + '/second', 'android.widget.EditText')
+                tap(find('Settings'))
+                find('Text size · 125%')
+                adb('shell', 'input', 'keyevent', '4')
+                print('Android restored active page and text size after Activity recreation')
+            finally:
+                if scale == 'null':
+                    adb('shell', 'settings', 'delete', 'system', 'font_scale')
+                else:
+                    adb('shell', 'settings', 'put', 'system', 'font_scale', scale)
         except Exception:
             print([(n.get("class"), n.get("text")) for n in nodes() if n.get("text")])
             print(adb("logcat", "-d", "-s", "Ruzt:I"))

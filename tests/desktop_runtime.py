@@ -111,6 +111,24 @@ addEventListener('pageshow', event => requestAnimationFrame(() => requestAnimati
 })));
 </script>''')
             return
+        if self.path.startswith('/isolation-'):
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><title>Storage check</title><body>
+            <a href="/isolation-popup" target="_blank" style="display:block;height:120px">Open</a>
+            <script>
+            const name = location.pathname.slice(11);
+            const prior = localStorage.getItem('scope') || 'empty';
+            const cookie = document.cookie.includes('scope=regular');
+            if (name !== 'return') {
+              localStorage.setItem('scope', name);
+              document.cookie = 'scope=' + name + '; path=/';
+            }
+            onload = () => setTimeout(() => fetch(`/probe/scope/${name}/${prior}/${cookie}/${getComputedStyle(document.body).getPropertyValue('--probe').trim() || 'none'}`), 200);
+            </script>''')
+            return
         if self.path == '/long-page':
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
@@ -829,6 +847,31 @@ def assert_x11_navigation(browser, root, url, events):
     wait_for_views(len(existing))
     print('Empty New Tabs released; draft, Forward history and lazy restoration intact')
 
+    def isolation(page, expected):
+        if page != 'popup':
+            navigate(url + '/isolation-' + page)
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            try:
+                event = events.get(timeout=1)
+            except queue.Empty:
+                continue
+            if event.startswith('scope/'):
+                assert event == f'scope/{page}/{expected}', event
+                return
+        raise AssertionError(f'No storage report from {page}')
+
+    isolation('regular', 'empty/false/active')
+    xdo('key', 'ctrl+shift+n', 'sleep', '0.8')
+    isolation('private', 'empty/false/none')
+    click(278, 82)
+    isolation('popup', 'empty/false/none')
+    assert_saved_address(root, url + '/isolation-regular')
+    xdo('key', 'ctrl+w', 'sleep', '0.4', 'key', 'ctrl+w', 'sleep', '0.4')
+    wait_for_views(len(existing))
+    isolation('return', 'regular/true/none')
+    print('Private tab and popup isolated from normal storage, extensions and restore; CSS exclusions verified')
+
     navigate(url + '/long-page')
     assert_paint(events, 'long-page')
     xdo('key', 'ctrl+m')
@@ -898,6 +941,13 @@ def main():
                 'version': 2, 'fetched_at': int(time.time()), 'hosts': [],
                 'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
             }))
+            css = root / 'extensions' / 'styles'
+            css.mkdir(parents=True)
+            (css / 'manifest.json').write_text(json.dumps({
+                'name': 'Styles', 'version': '1.0', 'manifest_version': 3,
+                'content_scripts': [{'matches': [url + '/isolation-*'], 'exclude_matches': [url + '/isolation-return'], 'css': ['style.css']}],
+            }))
+            (css / 'style.css').write_text('body { --probe: active; }')
             for name in ("alpha", "beta"):
                 directory = root / "extensions" / name
                 directory.mkdir(parents=True)

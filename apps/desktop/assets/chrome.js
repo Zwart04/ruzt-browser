@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const post = action => window.ipc.postMessage(action);
 const paths = {
+  lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
   history: 'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2',
   bookmark: 'M5 4h14v17l-7-5-7 5z',
@@ -273,7 +274,8 @@ function showRelease(tag) {
   }, 10000);
 }
 function focusPanelButton() { panelButton?.focus(); }
-function updateToolbar(theme, controls, strip, height, icons, url, full, max, back, forward, panel, tabs, update, downloads, extensions) {
+function updateToolbar(theme, controls, strip, height, icons, url, full, max, back, forward, panel, tabs, update, downloads, extensions, isPrivate) {
+  $('private-label').hidden = !isPrivate;
   document.documentElement.classList.toggle('dark', theme === 'dark');
   $('bar').classList.toggle('left', controls !== 'windows');
   const windowGroup = $('window');
@@ -544,6 +546,18 @@ function selectCategory(id) {
 function applySettings(next) {
   if (prefs?.active !== next.active) resetSpaceForm();
   prefs = next;
+  $('site-name').textContent = next.site || 'Open a regular web page to set permissions.';
+  $('site-controls').hidden = !next.site;
+  const exceptions = [];
+  for (const [kind, sites] of [['popup', next.blockedPopups], ['capture', next.blockedCapture]]) {
+    const toggle = $(kind + '-block');
+    toggle.checked = sites.includes(next.site);
+    toggle.onchange = () => post(`pref:${kind}:${toggle.checked ? 'block' : 'reset'}:${next.site}`);
+    for (const site of sites) {
+      exceptions.push(entry(site, kind === 'popup' ? 'Reset pop-up block' : 'Reset camera and microphone block', `pref:${kind}:reset:${site}`));
+    }
+  }
+  $('site-reset').replaceChildren(...exceptions);
   $('folder-path').textContent = next.folder;
   $('version').textContent = `Ruzt Browser ${next.version}`;
   for (const field of document.querySelectorAll('[data-pref]')) {

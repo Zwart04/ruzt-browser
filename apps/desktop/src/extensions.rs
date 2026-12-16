@@ -61,6 +61,9 @@ fn storage_dir() -> PathBuf {
 pub struct ContentScript {
     pub matches: Vec<String>,
     pub js: Vec<String>,
+    pub css: Vec<String>,
+    pub exclude_matches: Vec<String>,
+    pub run_at: String,
 }
 
 #[derive(Clone, Debug)]
@@ -114,25 +117,27 @@ fn parse_extension_dir(path: PathBuf) -> ExtensionInfo {
     let content_scripts = scripts
         .into_iter()
         .flatten()
-        .map(|entry| ContentScript {
-            matches: entry
-                .get("matches")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|s| s.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            js: entry
-                .get("js")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|s| s.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
-                .unwrap_or_default(),
+        .map(|entry| {
+            let paths = |key: &str| {
+                entry
+                    .get(key)
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            };
+            ContentScript {
+                matches: paths("matches"),
+                js: paths("js"),
+                css: paths("css"),
+                exclude_matches: paths("exclude_matches"),
+                run_at: entry
+                    .get("run_at")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("document_idle")
+                    .into(),
+            }
         })
         .collect();
     let background = manifest
@@ -236,37 +241,59 @@ pub fn injected_scripts(ext: &ExtensionInfo, key: &str) -> Vec<String> {
         if regexes.is_empty() {
             continue;
         }
-        let mut src = String::new();
-        for js_file in &cs.js {
-            let Ok(path) = root.join(js_file).canonicalize() else {
-                continue;
-            };
-            if !path.starts_with(&root) || !path.is_file() {
-                continue;
-            }
-            match std::fs::read_to_string(path) {
-                Ok(s) => {
-                    src.push_str(&s);
-                    src.push('\n');
+        let Some(exclusions) = cs
+            .exclude_matches
+            .iter()
+            .map(|m| pattern_to_regex(m))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        let read_files = |paths: &[String]| {
+            let mut out = String::new();
+            for file in paths {
+                let path = root.join(file).canonicalize().ok()?;
+                if !path.starts_with(&root) || !path.is_file() {
+                    return None;
                 }
-                Err(e) => eprintln!(
-                    "[ruzt] extension {}: cannot read content script {js_file}: {e}",
-                    ext.dir_name
-                ),
+                out.push_str(&std::fs::read_to_string(path).ok()?);
+                out.push('\n');
             }
-        }
-        if src.trim().is_empty() {
+            Some(out)
+        };
+        let (Some(src), Some(css)) = (read_files(&cs.js), read_files(&cs.css)) else {
+            continue;
+        };
+        if src.is_empty() && css.is_empty() {
             continue;
         }
         let guard = crate::js_str(&regexes.join("|"));
-        let shim = include_str!("../assets/extension_shim.js");
-        // Keep the bridge lexical: page scripts must not inherit chrome.*.
-        let mut wrapped = format!(
-                "(function(){{if(!/^https?:$/.test(location.protocol)||!new RegExp({guard}).test(location.href))return;const chrome=({shim})({},{});const run=function(){{\n",
-                crate::js_str(key), crate::js_str(&ext.dir_name)
-            );
-        wrapped.push_str(&src);
-        wrapped.push_str("\n};if(document.body){run();}else{document.addEventListener('DOMContentLoaded',run,{once:true});}})();");
+        let mut wrapped = format!("(function(){{if(!/^https?:$/.test(location.protocol)||!new RegExp({guard}).test(location.href))return;");
+        if !exclusions.is_empty() {
+            wrapped.push_str(&format!(
+                "if(new RegExp({}).test(location.href))return;",
+                crate::js_str(&exclusions.join("|"))
+            ));
+        }
+        if !css.is_empty() {
+            wrapped.push_str(&format!("{{const apply=()=>{{const style=document.createElement('style');style.textContent={};document.documentElement.append(style)}};if(document.documentElement)apply();else document.addEventListener('DOMContentLoaded',apply,{{once:true}});}}",crate::js_str(&css)));
+        }
+        if !src.is_empty() {
+            let shim = include_str!("../assets/extension_shim.js");
+            wrapped.push_str(&format!(
+                "const chrome=({shim})({},{});const run=function(){{\n",
+                crate::js_str(key),
+                crate::js_str(&ext.dir_name)
+            ));
+            wrapped.push_str(&src);
+            wrapped.push_str("\n};");
+            wrapped.push_str(match cs.run_at.as_str() {
+                "document_start" => "run();",
+                "document_end" => "if(document.readyState!=='loading')run();else document.addEventListener('DOMContentLoaded',run,{once:true});",
+                _ => "if(document.readyState!=='loading')setTimeout(run,0);else document.addEventListener('DOMContentLoaded',()=>setTimeout(run,0),{once:true});",
+            });
+        }
+        wrapped.push_str("})();");
         out.push(wrapped);
     }
     out

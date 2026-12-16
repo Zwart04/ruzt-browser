@@ -95,6 +95,8 @@ enum UserEvent {
     Forward,
     Reload,
     NewTab(Option<String>),
+    PrivateTab(Option<String>),
+    Popup(u64, Option<String>),
     SwitchTab(u64),
     CloseTab(u64),
     NavigateMain {
@@ -235,7 +237,10 @@ enum UserEvent {
     TaskToggle,
 }
 
+const PRIVATE: ProfileId = ProfileId(2);
+
 struct TabView {
+    block_capture: std::sync::Arc<std::sync::atomic::AtomicBool>,
     record: TabRecord,
     view: Option<WebView>, // None == discarded/unloaded (metadata only)
     icon: Option<Rc<str>>, // favicon data URL shared with the origin cache
@@ -1142,6 +1147,8 @@ struct Settings {
     update_check: bool,
     memory_saver: bool,
     remember_history: bool,
+    blocked_popups: std::collections::BTreeSet<String>,
+    blocked_capture: std::collections::BTreeSet<String>,
 }
 
 impl Default for Settings {
@@ -1158,6 +1165,8 @@ impl Default for Settings {
             zoom: 100,
             memory_saver: false,
             remember_history: true,
+            blocked_popups: Default::default(),
+            blocked_capture: Default::default(),
         }
     }
 }
@@ -1348,6 +1357,8 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::Forward)
     } else if body == "reload" {
         Some(UserEvent::Reload)
+    } else if body == "private" {
+        Some(UserEvent::PrivateTab(None))
     } else if body == "newtab" {
         Some(UserEvent::NewTab(None))
     } else if body == "toggle_sidebar" {
@@ -1692,7 +1703,7 @@ impl App {
             "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{},\"pinned\":{},\"muted\":{},\"audioControl\":{},\"state\":{},\"live\":{},\"discardable\":{},\"est\":{},\"icon\":{}}}",
             t.record.id.0,
             js_str(&t.record.url),
-            js_str(&tab_title(&t.record)),
+            js_str(&if t.record.profile_id == PRIVATE { format!("Private · {}", tab_title(&t.record)).into() } else { tab_title(&t.record) }),
             on,
             t.record.pinned,
             t.record.muted,
@@ -1712,6 +1723,7 @@ impl App {
             .active_tab
             .and_then(|id| self.tabs.iter().find(|t| t.record.id == id));
         let address = active.map_or("", |t| address_display(&t.record.url));
+        let private = active.is_some_and(|t| t.record.profile_id == PRIVATE);
         #[cfg(target_os = "linux")]
         let (back, forward) =
             active
@@ -1738,6 +1750,9 @@ impl App {
             Some(Panel::Settings) => ("settings", serde_json::json!({
                 "engine": self.settings.search_engine, "icons": self.settings.tab_icons,
                 "section":self.settings_section, "history":self.settings.remember_history,
+                "site":active.filter(|_| !private).and_then(|t|favicon_origin(&t.record.url)),
+                "blockedPopups":self.settings.blocked_popups,
+                "blockedCapture":self.settings.blocked_capture,
                 "layout": self.settings.layout, "controls": self.settings.controls,
                 "updates": self.settings.update_check, "active":self.active_space, "spaces":self.spaces,
                 "startup":self.settings.startup, "language":self.settings.language, "zoom":self.settings.zoom,
@@ -1747,7 +1762,7 @@ impl App {
             Some(Panel::History) => ("history", serde_json::json!({"items":self.history,"enabled":self.settings.remember_history}).to_string()),
             Some(Panel::Bookmarks) => ("bookmarks", serde_json::json!({
                 "items":self.bookmarks, "error":self.library_error, "locked":self.bookmarks_locked,
-                "current":active.and_then(|t|page_link(&t.record)).map(|p|p.url),
+                "current":active.filter(|_| !private).and_then(|t|page_link(&t.record)).map(|p|p.url),
             }).to_string()),
             #[cfg(target_os="linux")]
             Some(Panel::Find) => ("find", String::new()),
@@ -1829,7 +1844,7 @@ impl App {
             .window
             .as_ref()
             .is_some_and(PlatformWindow::is_maximized);
-        let top = format!("updateToolbar('{theme}', '{controls}', {tabstrip}, {}, {icons}, {}, {fullscreen}, {maximized}, {back}, {forward}, '{panel}', [{strip}], {}, {}, {})",
+        let top = format!("updateToolbar('{theme}', '{controls}', {tabstrip}, {}, {icons}, {}, {fullscreen}, {maximized}, {back}, {forward}, '{panel}', [{strip}], {}, {}, {}, {private})",
             self.tabstrip_height(), js_str(address), js_str(self.update_version.as_deref().unwrap_or("")),
             self.downloads.len(), self.extensions_list.len());
         let side = format!(
@@ -1895,7 +1910,10 @@ impl App {
             }
         }
         for tab in &mut self.tabs {
-            if tab.icon.is_none() && favicon_origin(&tab.record.url).as_ref() == Some(&origin) {
+            if tab.record.profile_id != PRIVATE
+                && tab.icon.is_none()
+                && favicon_origin(&tab.record.url).as_ref() == Some(&origin)
+            {
                 tab.icon = Some(icon.clone());
             }
         }
@@ -1909,7 +1927,9 @@ impl App {
         let Some(link) = self
             .tabs
             .iter()
-            .find(|t| t.record.id.0 == tab_id && t.record.url == url)
+            .find(|t| {
+                t.record.id.0 == tab_id && t.record.profile_id != PRIVATE && t.record.url == url
+            })
             .and_then(|t| page_link(&t.record))
         else {
             return;
@@ -1933,7 +1953,11 @@ impl App {
             };
             Some((index, self.bookmarks.remove(index)))
         } else {
-            let Some(page) = self.active_record().and_then(|t| page_link(&t.record)) else {
+            let Some(page) = self
+                .active_record()
+                .filter(|t| t.record.profile_id != PRIVATE)
+                .and_then(|t| page_link(&t.record))
+            else {
                 return;
             };
             if self.bookmarks.iter().any(|p| p.url == page.url) {
@@ -1966,9 +1990,16 @@ impl App {
         };
         let origin = favicon_origin(&url);
         let changed_origin = favicon_origin(&tab.record.url) != origin;
+        tab.block_capture.store(
+            tab.record.profile_id == PRIVATE
+                || origin
+                    .as_ref()
+                    .is_some_and(|site| self.settings.blocked_capture.contains(site)),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         if changed_origin || !same_document && tab.icon.is_none() {
             tab.icon = None;
-            if let Some(origin) = origin {
+            if let Some(origin) = origin.filter(|_| tab.record.profile_id != PRIVATE) {
                 if let Some(cached) = self.favicon_cache.get(&origin) {
                     tab.icon = Some(cached.clone());
                 } else if let Some(proxy) = &self.proxy {
@@ -2001,7 +2032,9 @@ impl App {
             rows.push((site.to_string(), format!("https://{site}/"), "Visit"));
         }
         for tab in self.tabs.iter().rev().filter(|t| {
-            t.record.space_id.0 == self.active_space && Some(t.record.id) != self.active_tab
+            t.record.profile_id != PRIVATE
+                && t.record.space_id.0 == self.active_space
+                && Some(t.record.id) != self.active_tab
         }) {
             let url = &tab.record.url;
             if !(url.starts_with("https://") || url.starts_with("http://"))
@@ -2104,6 +2137,7 @@ impl App {
             .clone()
             .expect("event loop proxy set in resumed()");
         let tab_id = self.tabs[idx].record.id.0;
+        let private = self.tabs[idx].record.profile_id == PRIVATE;
         use base64::Engine as _;
         let mut bytes = [0; 24];
         getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
@@ -2114,17 +2148,53 @@ impl App {
         #[cfg(target_os = "linux")]
         let mut new_context = None;
         #[cfg(target_os = "linux")]
-        let builder = match &mut self.tab_context {
-            Some(context) => WebViewBuilder::new_with_web_context(context).with_id(&search_key),
-            None => tab_builder(
-                WebViewBuilder::new_with_web_context(
-                    new_context.insert(wry::WebContext::default()),
+        let builder = if private {
+            tab_builder(WebViewBuilder::new(), &search_key)
+        } else {
+            match &mut self.tab_context {
+                Some(context) => WebViewBuilder::new_with_web_context(context).with_id(&search_key),
+                None => tab_builder(
+                    WebViewBuilder::new_with_web_context(
+                        new_context.insert(wry::WebContext::default()),
+                    ),
+                    &search_key,
                 ),
-                &search_key,
-            ),
+            }
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "windows")]
+        let mut private_context =
+            wry::WebContext::new(Some(config_dir_path().join("private-webview")));
+        #[cfg(target_os = "windows")]
+        let builder = tab_builder(
+            if private {
+                WebViewBuilder::new_with_web_context(&mut private_context)
+            } else {
+                WebViewBuilder::new()
+            },
+            &search_key,
+        );
+        #[cfg(target_os = "macos")]
         let builder = tab_builder(WebViewBuilder::new(), &search_key);
+        let blocked = self.tabs[idx].block_capture.clone();
+        blocked.store(
+            private
+                || favicon_origin(url)
+                    .is_some_and(|site| self.settings.blocked_capture.contains(&site)),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let builder = builder
+            .with_incognito(private)
+            .with_permission_handler(move |kind| {
+                if matches!(
+                    kind,
+                    wry::PermissionKind::Camera | wry::PermissionKind::Microphone
+                ) && blocked.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    wry::PermissionResponse::Deny
+                } else {
+                    wry::PermissionResponse::Default
+                }
+            });
         // wry 0.57's GTK IPC callback owns its WebView through the content
         // manager. Register a body-only callback below so closed tabs can die.
         #[cfg(target_os = "linux")]
@@ -2144,8 +2214,10 @@ impl App {
                 let proxy = proxy.clone();
                 move |u, _features| {
                     if web_url(&u).is_some() || u == "about:blank" {
-                        let _ =
-                            proxy.send_event(UserEvent::NewTab((u != "about:blank").then_some(u)));
+                        let _ = proxy.send_event(UserEvent::Popup(
+                            tab_id,
+                            (u != "about:blank").then_some(u),
+                        ));
                     }
                     wry::NewWindowResponse::Deny
                 }
@@ -2214,7 +2286,9 @@ impl App {
         } else {
             #[cfg(not(target_os = "linux"))]
             {
-                builder = builder.with_url(tab_document(url));
+                if !private {
+                    builder = builder.with_url(tab_document(url));
+                }
             }
             None
         };
@@ -2223,7 +2297,7 @@ impl App {
         #[cfg(not(target_os = "windows"))]
         let mut bridges = std::collections::HashMap::new();
         #[cfg(not(target_os = "windows"))]
-        for ext in &self.extensions_list {
+        for ext in self.extensions_list.iter().filter(|_| !private) {
             use base64::Engine as _;
             let mut bytes = [0; 24];
             getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
@@ -2273,7 +2347,11 @@ impl App {
         #[cfg(not(target_os = "linux"))]
         let builder = builder.with_ipc_handler(move |req| handle_message(req.body()));
         #[cfg(target_os = "windows")]
-        let builder = extensions::apply_extension_config(builder);
+        let builder = if private {
+            builder
+        } else {
+            extensions::apply_extension_config(builder)
+        };
         let view = window.build_view(builder, page)?;
         if self.settings.zoom != 100 {
             view.zoom(self.settings.zoom.clamp(50, 200) as f64 / 100.0)?;
@@ -2282,6 +2360,27 @@ impl App {
         connect_windows_shortcuts(&view, proxy.clone());
         #[cfg(target_os = "windows")]
         adblock::apply_windows(&view);
+        #[cfg(not(target_os = "linux"))]
+        if private {
+            #[cfg(target_os = "windows")]
+            {
+                use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_13;
+                use windows::core::Interface;
+                use wry::WebViewExtWindows;
+                let mut enabled = Default::default();
+                // Older WebView2 controllers may ignore InPrivate. Check before loading any URL.
+                unsafe {
+                    view.webview()
+                        .cast::<ICoreWebView2_13>()?
+                        .Profile()?
+                        .IsInPrivateModeEnabled(&mut enabled)?;
+                }
+                if !enabled.as_bool() {
+                    return Err("InPrivate unavailable".into());
+                }
+            }
+            view.load_url(tab_document(url))?;
+        }
         // WebKitGTK reports TLS and provisional load failures separately.
         #[cfg(target_os = "linux")]
         {
@@ -2320,7 +2419,15 @@ impl App {
             raw.set_is_muted(self.tabs[idx].record.muted);
             raw.set_widget_name(&tab_id.to_string());
             let context = raw.context().ok_or(wry::Error::InitScriptError)?;
-            detach_wry_downloads(&context, self.download_handler.as_ref());
+            if private {
+                if !raw.is_ephemeral() {
+                    return Err("Private WebKit storage unavailable".into());
+                }
+                detach_wry_downloads(&context, None);
+                connect_downloads(&context, self.pending_downloads.clone(), proxy.clone());
+            } else {
+                detach_wry_downloads(&context, self.download_handler.as_ref());
+            }
             if let Some(profile) = new_context {
                 self.tab_context = Some(profile);
                 use webkit2gtk::WebContextExt;
@@ -2462,14 +2569,23 @@ impl App {
     }
 
     fn add_tab(&mut self, url: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+        self.open_tab(url, ProfileId(1))
+    }
+
+    fn open_tab(
+        &mut self,
+        url: Option<String>,
+        profile: ProfileId,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let previous = self.active_tab;
         let id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
         let start = url.unwrap_or_else(|| NEW_TAB_URL.to_string());
         self.tabs.push(TabView {
+            block_capture: Default::default(),
             record: TabRecord::new_saved(
                 id,
-                ProfileId(1),
+                profile,
                 SpaceId(self.active_space),
                 start.clone(),
                 now_s(),
@@ -2483,6 +2599,8 @@ impl App {
             load_failed: false,
         });
         let idx = self.tabs.len() - 1;
+        // Recreating an ephemeral store would silently lose the live login.
+        self.tabs[idx].record.protected = profile == PRIVATE;
         if let Err(err) = self.create_tab_view(idx, &start) {
             self.tabs.pop();
             return Err(err);
@@ -2579,7 +2697,10 @@ impl App {
             if removed.view.is_some() {
                 self.last_tab_drop = Some(Instant::now());
             }
-            if self.settings.remember_history && library_url(&removed.record.url) {
+            if removed.record.profile_id != PRIVATE
+                && self.settings.remember_history
+                && library_url(&removed.record.url)
+            {
                 if self.closed.len() == 20 {
                     self.closed.remove(0);
                 }
@@ -2789,7 +2910,9 @@ impl App {
         let Some(tab) = self.tabs.iter().find(|t| t.record.id.0 == tab_id) else {
             return Ok(());
         };
-        if matches!(tab.record.url.as_str(), WELCOME_SENTINEL | NEW_TAB_URL) {
+        if tab.record.profile_id == PRIVATE
+            || matches!(tab.record.url.as_str(), WELCOME_SENTINEL | NEW_TAB_URL)
+        {
             return self.switch_tab(TabId(tab_id));
         }
         let url = tab_document(&tab.record.url);
@@ -2799,7 +2922,8 @@ impl App {
             return Ok(());
         }
         let window = self.window.as_ref().expect("window before peek");
-        let peek_builder = WebViewBuilder::new();
+        let peek_builder =
+            WebViewBuilder::new().with_permission_handler(|_| wry::PermissionResponse::Deny);
         #[cfg(target_os = "windows")]
         let peek_builder = extensions::apply_extension_config(peek_builder);
         let view = window.build_view(peek_builder, self.regions(window.content_size()).2)?;
@@ -2865,10 +2989,24 @@ impl App {
         self.save_session_if_changed();
     }
 
+    fn saved_active(&self) -> Option<u64> {
+        self.tabs
+            .iter()
+            .filter(|t| t.record.profile_id != PRIVATE && t.record.space_id.0 == self.active_space)
+            .max_by_key(|t| {
+                (
+                    Some(t.record.id) == self.active_tab,
+                    t.record.last_activity_s,
+                )
+            })
+            .map(|t| t.record.id.0)
+    }
+
     fn session_data(&self) -> session::SessionData {
         let tabs = self
             .tabs
             .iter()
+            .filter(|t| t.record.profile_id != PRIVATE)
             .map(|t| session::SessionTab {
                 id: t.record.id.0,
                 url: t.record.url.clone(),
@@ -2881,7 +3019,7 @@ impl App {
             version: 1,
             active_space: self.active_space,
             spaces: self.spaces.clone(),
-            active_tab: self.active_tab.map(|t| t.0),
+            active_tab: self.saved_active(),
             tabs,
         }
     }
@@ -2890,11 +3028,12 @@ impl App {
         let Some(saved) = &self.saved_session else {
             return true;
         };
+        let tabs = self.tabs.iter().filter(|t| t.record.profile_id != PRIVATE);
         saved.active_space != self.active_space
-            || saved.active_tab != self.active_tab.map(|id| id.0)
+            || saved.active_tab != self.saved_active()
             || saved.spaces != self.spaces
-            || saved.tabs.len() != self.tabs.len()
-            || saved.tabs.iter().zip(&self.tabs).any(|(old, tab)| {
+            || saved.tabs.len() != tabs.clone().count()
+            || saved.tabs.iter().zip(tabs).any(|(old, tab)| {
                 let t = &tab.record;
                 old.id != t.id.0
                     || old.url != t.url
@@ -2965,6 +3104,7 @@ impl App {
             rec.title = st.title;
             rec.pinned = st.pinned;
             self.tabs.push(TabView {
+                block_capture: Default::default(),
                 record: rec,
                 view: None,
                 icon: None,
@@ -3030,7 +3170,9 @@ impl App {
                     .tabs
                     .iter()
                     .filter(|t| {
-                        active.is_none_or(|want| want == (Some(t.record.id) == self.active_tab))
+                        t.record.profile_id != PRIVATE
+                            && active
+                                .is_none_or(|want| want == (Some(t.record.id) == self.active_tab))
                     })
                     .map(|t| {
                         serde_json::json!({
@@ -3141,7 +3283,11 @@ fn browser_shortcut(key: &str, command: bool, shift: bool) -> Option<UserEvent> 
         return None;
     }
     if shift {
-        return key.eq_ignore_ascii_case("t").then_some(UserEvent::Reopen);
+        return match key {
+            "n" | "N" => Some(UserEvent::PrivateTab(None)),
+            "t" | "T" => Some(UserEvent::Reopen),
+            _ => None,
+        };
     }
     Some(match key {
         "l" | "L" => UserEvent::FocusAddress,
@@ -3205,6 +3351,7 @@ impl App {
                 ev,
                 UserEvent::Navigate(_)
                     | UserEvent::NewTab(_)
+                    | UserEvent::PrivateTab(_)
                     | UserEvent::Back
                     | UserEvent::Forward
                     | UserEvent::Reload
@@ -3230,7 +3377,16 @@ impl App {
                     })
                     .and_then(|address| translation_url(&address, &app.settings.language));
                 if let Some(url) = target {
-                    app.handle(UserEvent::NewTab(Some(url)));
+                    app.handle(
+                        if app
+                            .active_record()
+                            .is_some_and(|t| t.record.profile_id == PRIVATE)
+                        {
+                            UserEvent::PrivateTab(Some(url))
+                        } else {
+                            UserEvent::NewTab(Some(url))
+                        },
+                    );
                 } else {
                     app.tool_status =
                         "Only public web pages without credentials can be translated.".into();
@@ -3399,6 +3555,29 @@ impl App {
                     }
                 }
             }
+            UserEvent::Popup(id, url) => {
+                let Some(tab) = app.tabs.iter().find(|t| t.record.id.0 == id) else {
+                    return;
+                };
+                if favicon_origin(&tab.record.url)
+                    .is_some_and(|site| app.settings.blocked_popups.contains(&site))
+                {
+                    return;
+                }
+                app.handle(if tab.record.profile_id == PRIVATE {
+                    UserEvent::PrivateTab(url)
+                } else {
+                    UserEvent::NewTab(url)
+                });
+            }
+            UserEvent::PrivateTab(url) => {
+                if let Err(error) = app.open_tab(url, PRIVATE) {
+                    eprintln!("[ruzt] private browsing unavailable: {error}");
+                    app.tool_status =
+                        "Private browsing unavailable. No normal tab was opened.".into();
+                    app.toggle_panel(Some(Panel::Menu));
+                }
+            }
             UserEvent::NewTab(url) => {
                 if let Err(err) = app.add_tab(url) {
                     eprintln!("failed to open tab: {err}");
@@ -3550,7 +3729,10 @@ impl App {
                 if !title.is_empty() {
                     if let Some(tab) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
                         tab.record.title = title.to_string();
-                        if let Some(link) = app.history.iter_mut().find(|p| p.url == tab.record.url)
+                        if let Some(link) = app
+                            .history
+                            .iter_mut()
+                            .find(|p| tab.record.profile_id != PRIVATE && p.url == tab.record.url)
                         {
                             link.title = title.chars().take(160).collect();
                         }
@@ -3628,7 +3810,9 @@ impl App {
                 }
                 let icon: Rc<str> = icon.into();
                 tab.icon = Some(icon.clone());
-                app.cache_icon(origin, icon);
+                if tab.record.profile_id != PRIVATE {
+                    app.cache_icon(origin, icon);
+                }
                 app.sync_chrome();
             }
             UserEvent::Favicon { origin, icon } => {
@@ -3671,6 +3855,30 @@ impl App {
                     ("layout", "sidebar" | "tabstrip") => settings.layout = value,
                     ("updates", "true" | "false") => settings.update_check = value == "true",
                     ("history", "true" | "false") => settings.remember_history = value == "true",
+                    ("popup" | "capture", _) => {
+                        let Some((choice, site)) = value.split_once(':') else {
+                            return;
+                        };
+                        let sites = if key == "popup" {
+                            &mut settings.blocked_popups
+                        } else {
+                            &mut settings.blocked_capture
+                        };
+                        if choice == "block"
+                            && app
+                                .active_record()
+                                .filter(|t| t.record.profile_id != PRIVATE)
+                                .and_then(|t| favicon_origin(&t.record.url))
+                                .as_deref()
+                                == Some(site)
+                        {
+                            sites.insert(site.into());
+                        } else if choice == "reset" {
+                            sites.remove(site);
+                        } else {
+                            return;
+                        }
+                    }
                     #[cfg(target_os = "linux")]
                     ("memorySaver", "true" | "false") => settings.memory_saver = value == "true",
                     ("startup", "restore" | "newtab" | "home") => settings.startup = value,
@@ -3692,6 +3900,16 @@ impl App {
                         let _ = view.evaluate_script("preferenceFailed()");
                     }
                     return;
+                }
+                if settings.blocked_capture != app.settings.blocked_capture {
+                    for tab in &app.tabs {
+                        tab.block_capture.store(
+                            tab.record.profile_id == PRIVATE
+                                || favicon_origin(&tab.record.url)
+                                    .is_some_and(|site| settings.blocked_capture.contains(&site)),
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
+                    }
                 }
                 if settings.zoom != app.settings.zoom {
                     for view in app.tabs.iter().filter_map(|t| t.view.as_ref()) {
@@ -4791,6 +5009,7 @@ mod tests {
             ..App::default()
         };
         app.tabs.push(TabView {
+            block_capture: Default::default(),
             record: TabRecord::new_saved(TabId(1), ProfileId(1), SpaceId(1), NEW_TAB_URL, 0),
             view: None,
             icon: None,
@@ -4810,6 +5029,40 @@ mod tests {
         app.saved_session = Some(app.session_data());
         app.spaces[0].name = "Renamed".into();
         assert!(app.session_changed());
+    }
+
+    #[test]
+    fn private_urls_never_enter_saved_or_suggested_tabs() {
+        let mut app = App {
+            active_space: 1,
+            active_tab: Some(TabId(2)),
+            ..App::default()
+        };
+        for (id, profile, url) in [
+            (1, ProfileId(1), "https://public.example/"),
+            (2, PRIVATE, "https://private.example/"),
+        ] {
+            app.tabs.push(TabView {
+                record: TabRecord::new_saved(TabId(id), profile, SpaceId(1), url, 0),
+                view: None,
+                icon: None,
+                shown: Cell::new(false),
+                block_capture: Default::default(),
+                #[cfg(target_os = "linux")]
+                visibility_epoch: Cell::new(0),
+                #[cfg(target_os = "linux")]
+                load_failed: false,
+            });
+        }
+        app.remember_page(2, "https://private.example/");
+        assert!(app.history.is_empty());
+        let saved = app.session_data();
+        assert_eq!(saved.active_tab, Some(1));
+        assert_eq!(saved.tabs.len(), 1);
+        app.saved_session = Some(saved);
+        app.active_tab = Some(TabId(1));
+        assert!(app.address_suggestions("private.example").is_empty());
+        assert!(!app.session_changed());
     }
 
     #[test]

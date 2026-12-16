@@ -93,6 +93,9 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 #bar.left #window .caption:focus-visible { outline-color: var(--ink); }
 #location { flex: 1; min-width: 60px; height: 30px; border-radius: 9px; background: var(--hover);
   box-shadow: inset 0 0 0 1px transparent; font-size: 13px; }
+#location { display: flex; align-items: center; }
+#private-label { color: var(--accent); font-size: 11px; font-weight: 600; margin-left: 7px; }
+#site-name, #site-reset { overflow-wrap: anywhere; }
 #location:focus-within { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--accent); }
 #addr[aria-invalid="true"] { box-shadow: inset 0 0 0 1px #be6666; border-radius: inherit; }
 #bar .icon[aria-expanded="true"] { background: var(--selected); color: var(--ink); }

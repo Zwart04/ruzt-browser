@@ -39,12 +39,15 @@ private final class Tab: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var forward = false
     private var urlObservation: NSKeyValueObservation?
 
-    init(url: URL) {
+    var isPrivate: Bool { !webView.configuration.websiteDataStore.isPersistent }
+
+    init(url: URL, isPrivate: Bool) {
         let config = WKWebViewConfiguration()
+        if isPrivate { config.websiteDataStore = .nonPersistent() }
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .audio
         #if RUZT_YOUTUBE_SMOKE
-        installYouTubeProbe(config.userContentController)
+        if !isPrivate { installYouTubeProbe(config.userContentController) }
         #endif
         webView = WKWebView(frame: .zero, configuration: config)
         address = url.absoluteString
@@ -141,8 +144,8 @@ private struct ContentView: View {
     @State private var tabs: [Tab] = []
     @State private var active = 0
 
-    private func open(_ url: URL) {
-        tabs.append(Tab(url: url))
+    private func open(_ url: URL, isPrivate: Bool = false) {
+        tabs.append(Tab(url: url, isPrivate: isPrivate))
         active = tabs.count - 1
     }
 
@@ -151,10 +154,16 @@ private struct ContentView: View {
             HStack {
                 Menu {
                     ForEach(tabs.indices, id: \.self) { index in
-                        Button(tabs[index].webView.title ?? tabs[index].address) { active = index }
+                        let tab = tabs[index]
+                        Button((tab.isPrivate ? "Private · " : "") + (tab.webView.title ?? tab.address)) { active = index }
                     }
                 } label: { Label("Tabs (\(tabs.count))", systemImage: "square.on.square") }
                 Spacer()
+                if tabs.indices.contains(active), tabs[active].isPrivate {
+                    Text("Private").font(.caption.weight(.semibold))
+                }
+                Button("New private tab", systemImage: "lock") { open(provider.home, isPrivate: true) }
+                    .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                 Button("New tab", systemImage: "plus") { open(provider.home) }
                 Button("Close tab", systemImage: "xmark") {
                     tabs.remove(at: active).webView.stopLoading()
@@ -168,7 +177,8 @@ private struct ContentView: View {
         .onAppear {
             if tabs.isEmpty {
                 let start = ProcessInfo.processInfo.environment["RUZT_START_URL"] ?? ""
-                open(provider.destination(start) ?? provider.home)
+                open(provider.destination(start) ?? provider.home,
+                     isPrivate: ProcessInfo.processInfo.arguments.contains("--private"))
             }
         }
     }

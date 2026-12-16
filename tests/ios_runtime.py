@@ -68,6 +68,16 @@ def main():
             simctl("install", udid, str(app), timeout=240)
             pages = [(url + "/first", lambda events: assert_paint(events, "first")),
                      (url + "/cycle-1", assert_navigation_cycle), (url + "/media", assert_media)]
+            def check_storage(expected):
+                event = events.get(timeout=30)
+                assert event == 'scope/' + expected, event
+                print('WKWebView storage:', event)
+
+            pages.extend([
+                (url + '/isolation-regular', lambda _: check_storage('regular/empty/false/none')),
+                (url + '/isolation-private', lambda _: check_storage('private/empty/false/none')),
+                (url + '/isolation-private', lambda _: check_storage('private/empty/false/none')),
+            ])
             if args.youtube:
                 pages.append((YOUTUBE_URL, assert_youtube_report))
             for address, check in pages:
@@ -78,7 +88,8 @@ def main():
                 print(f"Launching Ruzt at {address}")
                 # LaunchServices can still be slow after first boot. Keep
                 # the actual page and playback deadlines separate.
-                print(simctl("launch", "--terminate-running-process", udid, bundle, env=env, timeout=180))
+                launch_args = ['--private'] if address.endswith('/isolation-private') else []
+                print(simctl("launch", "--terminate-running-process", udid, bundle, *launch_args, env=env, timeout=180))
                 if address == url + '/first':
                     # simctl returns before the cold WebContent process requests its first URL.
                     assert events.get(timeout=60) == 'first-request'

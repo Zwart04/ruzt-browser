@@ -150,15 +150,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(tabScroll)
             addView(navButton("+", "New tab") { openTab(homeUrl) })
-            addView(navButton("⋮", "Settings") {
-                val names = providers.keys.toTypedArray()
-                android.app.AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Default search engine")
-                    .setSingleChoiceItems(names, names.indexOf(provider)) { dialog, index ->
-                        prefs.edit().putString("provider", names[index]).apply()
-                        dialog.dismiss()
-                    }.show()
-            })
+            addView(navButton("⋮", "Settings") { showMenu(getChildAt(childCount - 1)) })
         })
 
         // Address row: back / forward / reload / input / go
@@ -217,6 +209,63 @@ class MainActivity : Activity() {
         }
 
         setContentView(root)
+    }
+
+    private fun showMenu(anchor: View) {
+        val page = activeTab()?.webView
+        val link = page?.url?.takeIf { Uri.parse(it).scheme in listOf("http", "https") }
+        val sizes = listOf(75, 90, 100, 110, 125, 150, 175, 200)
+        val zoom = prefs.getInt("zoom", 100)
+        android.widget.PopupMenu(this, anchor).apply {
+            menu.add("Home").setOnMenuItemClickListener { navigateTo(homeUrl); true }
+            menu.add("Share page").apply {
+                isEnabled = link != null
+                setOnMenuItemClickListener {
+                    val share = android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, link)
+                    startActivity(android.content.Intent.createChooser(share, "Share page"))
+                    true
+                }
+            }
+            menu.add("Find in page").apply {
+                isEnabled = page != null
+                setOnMenuItemClickListener {
+                    val query = EditText(this@MainActivity).apply { hint = "Find in page"; isSingleLine = true }
+                    val dialog = android.app.AlertDialog.Builder(this@MainActivity)
+                        .setView(query).setPositiveButton("Next", null).setNegativeButton("Previous", null)
+                        .setNeutralButton("Done", null).setOnDismissListener { page?.clearMatches() }.show()
+                    query.addTextChangedListener(object : android.text.TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                        override fun afterTextChanged(s: android.text.Editable?) {
+                            if (s.isNullOrEmpty()) page?.clearMatches() else page?.findAllAsync(s.toString())
+                        }
+                    })
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener { page?.findNext(true) }
+                    dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener { page?.findNext(false) }
+                    true
+                }
+            }
+            menu.add("Text size · $zoom%").setOnMenuItemClickListener {
+                android.app.AlertDialog.Builder(this@MainActivity).setTitle("Text size")
+                    .setSingleChoiceItems(sizes.map { "$it%" }.toTypedArray(), sizes.indexOf(zoom)) { dialog, index ->
+                        prefs.edit().putInt("zoom", sizes[index]).apply()
+                        tabs.forEach { it.webView?.settings?.textZoom = sizes[index] }
+                        dialog.dismiss()
+                    }.show()
+                true
+            }
+            menu.add("Default search engine").setOnMenuItemClickListener {
+                val names = providers.keys.toTypedArray()
+                android.app.AlertDialog.Builder(this@MainActivity).setTitle("Default search engine")
+                    .setSingleChoiceItems(names, names.indexOf(provider)) { dialog, index ->
+                        prefs.edit().putString("provider", names[index]).apply()
+                        dialog.dismiss()
+                    }.show()
+                true
+            }
+            show()
+        }
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -330,6 +379,7 @@ class MainActivity : Activity() {
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                textZoom = prefs.getInt("zoom", 100)
                 builtInZoomControls = true
                 displayZoomControls = false
                 mediaPlaybackRequiresUserGesture = false

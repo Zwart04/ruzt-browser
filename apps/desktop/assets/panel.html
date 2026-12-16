@@ -6,23 +6,46 @@
   <div id="panelhead"><h1 id="paneltitle"></h1><button class="icon" id="panel-close" data-action="close_panel" title="Close panel (Esc)" aria-label="Close panel" data-icon="close"></button></div>
   <div id="menu" hidden>
     <button data-action="newtab" data-icon="plus">New tab <kbd>Ctrl+T</kbd></button>
+    <button data-action="reopen" data-icon="restore">Reopen closed tab <kbd>Ctrl+Shift+T</kbd></button>
     <button data-action="home" data-icon="home">Home</button>
-    <button data-action="toggle_sidebar" data-icon="sidebar">Cycle sidebar <kbd>Ctrl+B</kbd></button>
-    <button data-action="split" data-icon="split">Split view</button>
+    <button data-action="toggle_pin" data-icon="pin"><span id="pin-label"></span></button>
+    <button data-action="toggle_sidebar" data-icon="sidebar"><span id="sidebar-label"></span><kbd>Ctrl+B</kbd></button>
+    <button data-action="split" data-icon="split"><span id="split-label"></span><kbd>Ctrl+\</kbd></button>
     <hr>
+    <button data-action="history" data-icon="history">History <kbd>Ctrl+H</kbd></button>
+    <button data-action="bookmarks" data-icon="bookmark">Bookmarks</button>
     <button data-action="show_downloads" data-icon="download">Downloads <kbd>Ctrl+J</kbd></button>
     <button data-action="ext_menu" data-icon="extension">Extensions</button>
     <button data-action="adblock" data-icon="shield">Ad blocker</button>
     <hr>
     <div id="zoom-bar" role="group" aria-label="Page zoom"><span>Zoom</span><button data-action="zoom-out" aria-label="Zoom out">−</button><button data-action="zoom-reset" title="Reset zoom" id="zoom-value">100%</button><button data-action="zoom-in" aria-label="Zoom in">+</button><button id="menu-full" data-action="winfull" title="Full screen (F11)" aria-label="Full screen" data-icon="full"></button></div>
-    <button data-action="print" data-icon="print">Print…</button>
+    <button data-action="find" data-icon="search" hidden>Find in page <kbd>Ctrl+F</kbd></button>
+    <button data-action="print" data-icon="print">Print… <kbd>Ctrl+P</kbd></button>
     <button id="capture" data-action="capture" data-icon="camera" hidden>Full-page PNG <kbd>Ctrl+M</kbd></button>
     <details id="translate"><summary>Translate page…</summary><p class="note" id="translate-note"></p><button class="pill" data-action="translate">Open Google Translate</button></details>
     <p id="tool-status" role="status" class="note"></p>
     <hr>
     <button data-action="task" data-icon="task">Task manager</button>
-    <button data-action="settings" data-icon="settings">Settings</button>
-    <button data-action="winclose" data-icon="close">Exit</button>
+    <button data-action="settings" data-icon="settings">Settings <kbd>Ctrl+,</kbd></button>
+    <button data-action="close_active" data-icon="close">Close tab <kbd>Ctrl+W</kbd></button>
+    <button data-action="winclose" data-icon="exit">Exit Ruzt</button>
+  </div>
+  <div id="find" hidden>
+    <input type="search" id="find-query" placeholder="Find in page" aria-label="Find in page" autocomplete="off">
+    <div class="group"><button class="pill" data-action="find:-" disabled>Previous</button><button class="pill" data-action="find:+" disabled>Next</button></div>
+    <p id="matches" role="status" class="note"></p>
+  </div>
+  <div id="history" hidden>
+    <p class="note" id="history-note"></p>
+    <input type="search" id="history-query" placeholder="Search history" aria-label="Search history" autocomplete="off">
+    <details id="clear-confirm"><summary>Clear session history…</summary><p class="note">Also forget closed tabs. Open tabs, bookmarks and site data stay intact.</p><button class="pill" data-action="clear_history">Clear history</button></details>
+    <div id="history-list"></div>
+  </div>
+  <div id="bookmarks" hidden>
+    <button class="pill" data-action="bookmark" data-icon="bookmark"><span id="save-page"></span><kbd>Ctrl+D</kbd></button>
+    <p id="bookmark-error" role="alert" hidden></p>
+    <input type="search" id="bookmarks-query" placeholder="Search bookmarks" aria-label="Search bookmarks" autocomplete="off">
+    <div id="bookmarks-list"></div>
   </div>
   <div id="settings" hidden>
     <input id="settings-search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off">
@@ -60,7 +83,9 @@
     <label for="controls">Window buttons</label>
     <select id="controls" data-pref="controls"><option value="macos">Left</option><option value="windows">Right</option></select>
     <label for="zoom">Page zoom</label><select id="zoom" data-pref="zoom"></select>
-    <div id="memory-controls" hidden>
+    </section>
+    <section id="performance"><h2>Performance</h2>
+    <div id="memory-controls">
       <label><input type="checkbox" data-pref="memorySaver" aria-describedby="memory-note"> Always use Memory Saver</label>
       <p class="note" id="memory-note">Automatic when RAM is low. Back and Forward may reload pages instead of keeping them in memory. Save edits before leaving a page.</p>
     </div>
@@ -70,10 +95,14 @@
     <select id="language" data-pref="language"><option value="id">Bahasa Indonesia</option><option value="en">English</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="zh-CN">简体中文</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="ar">العربية</option></select>
     <p class="note">Menu → Translate page sends the page URL to Google only after you confirm.</p></section>
     <section id="privacy"><h2>Privacy and security</h2>
+    <label><input type="checkbox" data-pref="history" aria-describedby="history-help"> Remember pages during this session</label>
+    <p class="note" id="history-help">Turning this off clears recent pages and closed tabs. Open tabs are still saved for session restore.</p>
+    <button class="pill" data-action="history" data-icon="history">View or clear history</button>
     <button class="pill" data-action="adblock" data-icon="shield">Ad blocker</button>
     <button class="pill" data-action="ext_menu" data-icon="extension">Extensions</button>
     <p class="note">Workspaces share cookies. Only install extensions you trust.</p></section>
     <section id="files"><h2>Downloads</h2><p id="folder-path" class="note"></p>
+    <button class="pill" data-action="show_downloads" data-icon="download">Files and torrents</button>
     <button class="pill" data-action="downloads_folder" data-icon="folder">Open folder</button></section>
     <section id="about"><h2>About Ruzt</h2><p id="version"></p>
     <label><input id="updates" data-pref="updates" type="checkbox"> Check for updates at startup and daily</label></section>

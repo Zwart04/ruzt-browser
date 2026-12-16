@@ -3,6 +3,10 @@
 const $ = id => document.getElementById(id);
 const post = action => window.ipc.postMessage(action);
 const paths = {
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+  history: 'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2',
+  bookmark: 'M5 4h14v17l-7-5-7 5z',
+  exit: 'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
   camera: 'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   print: 'M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1',
   close: 'M6 6l12 12M18 6 6 18', minus: 'M5 12h14', plus: 'M12 5v14M5 12h14',
@@ -402,23 +406,49 @@ function updatePanel(theme, panel, data, extStatus, full) {
   document.documentElement.classList.toggle('dark', theme === 'dark');
   if (panel !== activePanel) {
     if (activePanel) $(activePanel).hidden = true;
+    if (activePanel === 'bookmarks' || activePanel === 'history') {
+      const list = $(activePanel + '-list');
+      list.replaceChildren();
+      delete list.dataset.signature;
+      $(activePanel + '-query').value = '';
+      links = [];
+    }
+    if (activePanel === 'find') $('find-query').value = '';
     activePanel = panel;
     $('panel').hidden = !panel;
     if (!panel) return;
-    const titles = {menu:'Browser menu', settings:'Settings', downloads:'Downloads', extensions:'Extensions', tasks:'Task manager', adblock:'Ad blocker'};
+    const titles = {menu:'Browser menu', settings:'Settings', downloads:'Downloads', extensions:'Extensions', tasks:'Task manager', adblock:'Ad blocker', history:'History', bookmarks:'Bookmarks', find:'Find in page'};
     $('paneltitle').textContent = titles[panel];
     $(panel).hidden = false;
     $('panel').scrollTop = 0;
     if (panel === 'settings') {
-      $('settings-search').value = '';
-      selectCategory('start');
+      $('category-performance').hidden = data[0].memorySaver == null;
+      openCategory(data[0].section);
     }
     if (panel === 'menu') $('translate').open = false;
-    const targets = {menu:'panel-close', settings:'settings-search', downloads:'magnet'};
-    $(targets[panel] || 'panel-close').focus({preventScroll:true});
+    if (panel === 'history') $('clear-confirm').open = false;
+    if (panel === 'find') showMatches(0);
+    const targets = {settings:'settings-search', downloads:'magnet', extensions:'extid'};
+    ($(targets[panel] || panel + '-query') || $('panel-close')).focus({preventScroll:true});
   }
   if (!panel) return;
-  if (panel === 'adblock') {
+  if (panel === 'find') return;
+  if (panel === 'history' || panel === 'bookmarks') {
+    const state = data[0];
+    links = state.items;
+    if (panel === 'history') {
+      $('history-note').textContent = state.enabled ? 'Last 100 pages in this session.' : 'History is off in Privacy and security.';
+      $('clear-confirm').hidden = !state.enabled;
+      if (!links.length) $('clear-confirm').open = false;
+    } else {
+      const saved = links.some(item => item.url === state.current);
+      $('save-page').textContent = saved ? 'Page saved' : 'Save this page';
+      $('save-page').parentElement.disabled = state.locked || !state.current || saved;
+      $('bookmark-error').hidden = !state.error;
+      $('bookmark-error').textContent = state.error;
+    }
+    renderLinks();
+  } else if (panel === 'adblock') {
     $('filter-host').textContent = data[0];
     $('filter-mode').textContent = data[1];
   } else if (panel === 'menu') {
@@ -426,6 +456,13 @@ function updatePanel(theme, panel, data, extStatus, full) {
     $('menu-full').setAttribute('aria-label', full ? 'Exit full screen' : 'Enter full screen');
     $('zoom-value').textContent = `${state.zoom}%`;
     $('capture').hidden = !state.capture;
+    $('menu').querySelector('[data-action="find"]').hidden = !state.find;
+    $('menu').querySelector('[data-action="reopen"]').disabled = !state.reopen;
+    $('menu').querySelector('[data-action="zoom-out"]').disabled = state.zoom <= 50;
+    $('menu').querySelector('[data-action="zoom-in"]').disabled = state.zoom >= 200;
+    $('pin-label').textContent = state.pinned ? 'Unpin tab' : 'Pin tab';
+    $('split-label').textContent = state.split ? 'Exit split view' : 'Split view';
+    $('sidebar-label').textContent = state.strip ? 'Show sidebar' : 'Cycle sidebar';
     $('tool-status').textContent = state.status;
     const language = [...$('language').options].find(o => o.value === state.language)?.text;
     $('translate-note').textContent = state.host ? `Send the URL of ${state.host}, including its query, to Google for translation into ${language}? Avoid private pages.` : 'Open a public web page first.';
@@ -457,12 +494,38 @@ function updatePanel(theme, panel, data, extStatus, full) {
     });
   }
 }
+let links = [];
+function renderLinks() {
+  const query = $(activePanel + '-query').value.trim().toLowerCase();
+  const matches = query ? links.filter(p => `${p.title} ${p.url}`.toLowerCase().includes(query)) : links;
+  const container = $(activePanel + '-list');
+  renderList(container, matches, !!query, page => {
+    const row = document.createElement('div');
+    row.className = 'saved-link';
+    const link = entry(page.title, page.url, 'visit:' + page.url);
+    link.title = page.url;
+    row.append(link);
+    if (activePanel === 'bookmarks') row.append(button('Remove bookmark: ' + page.title, 'remove_bookmark:' + page.url, 'close'));
+    return row;
+  });
+  if (!matches.length) container.textContent = query ? 'No matches.' : activePanel === 'history' ? 'No recent pages.' : 'No bookmarks yet.';
+}
+function showMatches(count) {
+  $('matches').textContent = !$('find-query').value ? '' : count > 1000 ? 'Over 1,000 matches' : count === 1 ? '1 match' : `${count} matches`;
+  for (const b of $('find').querySelectorAll('button')) b.disabled = !count;
+}
+function openCategory(id) {
+  $('settings-search').value = '';
+  selectCategory(id);
+  $('category-' + id).scrollIntoView({block:'nearest',inline:'nearest'});
+}
 let prefs, renaming = false;
 function selectCategory(id) {
   const term = $('settings-search').value.trim().toLowerCase();
   let count = 0;
   for (const section of $('settings-content').querySelectorAll('section')) {
-    section.hidden = term ? !section.textContent.toLowerCase().includes(term) : section.id !== id;
+    const label = $('category-' + section.id);
+    section.hidden = label.hidden || (term ? !section.textContent.toLowerCase().includes(term) : section.id !== id);
     if (!section.hidden) ++count;
     pressed($('category-' + section.id), !term && section.id === id);
   }
@@ -473,7 +536,6 @@ function applySettings(next) {
   if (prefs?.active !== next.active) resetSpaceForm();
   prefs = next;
   $('folder-path').textContent = next.folder;
-  $('memory-controls').hidden = next.memorySaver == null;
   $('version').textContent = `Ruzt Browser ${next.version}`;
   for (const field of document.querySelectorAll('[data-pref]')) {
     const value = next[field.dataset.pref];
@@ -509,12 +571,34 @@ if ($('panel')) {
     const item = document.createElement('button');
     item.id = 'category-' + section.id;
     item.textContent = section.querySelector('h2').textContent;
-    item.onclick = () => { $('settings-search').value = ''; selectCategory(section.id); };
+    item.onclick = () => openCategory(section.id);
     $('categories').append(item);
   }
   $('settings-search').oninput = () => selectCategory('start');
   for (let n = 50; n <= 200; n += 10) $('zoom').add(new Option(`${n}%`, n));
-  if (navigator.platform.includes('Mac')) for (const key of document.querySelectorAll('kbd')) key.textContent = key.textContent.replace('Ctrl+', '⌘');
+  if (navigator.platform.includes('Mac')) {
+    $('menu').querySelector('[data-action="history"] kbd').remove();
+    for (const key of document.querySelectorAll('kbd')) key.textContent = key.textContent.replace('Ctrl+', '⌘').replace('Shift+', '⇧');
+  }
+  $('history-query').oninput = $('bookmarks-query').oninput = renderLinks;
+  $('find-query').oninput = e => {
+    const text = e.target.value;
+    showMatches(0);
+    post(text ? 'find:=' + text : 'find:');
+  };
+  $('find-query').onkeydown = e => {
+    if (e.key === 'Enter' && !e.isComposing && !$('find').querySelector('button').disabled) post(e.shiftKey ? 'find:-' : 'find:+');
+  };
+  $('panel').onkeydown = e => {
+    if (activePanel !== 'menu' || !['ArrowDown','ArrowUp','Home','End'].includes(e.key)) return;
+    const items = [...$('menu').querySelectorAll('button:enabled,summary')].filter(b => b.getClientRects().length);
+    const index = items.indexOf(document.activeElement);
+    e.preventDefault();
+    if (e.key === 'Home') items[0].focus();
+    else if (e.key === 'End') items.at(-1).focus();
+    else if (e.key === 'ArrowUp') items[index <= 0 ? items.length - 1 : index - 1].focus();
+    else items[(index + 1) % items.length].focus();
+  };
   for (const field of document.querySelectorAll('[data-pref]')) {
     field.addEventListener('change', () => post('pref:' + field.dataset.pref + ':' + (field.type === 'checkbox' ? field.checked : field.value)));
   }

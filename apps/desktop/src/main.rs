@@ -214,7 +214,16 @@ enum UserEvent {
     DragWindow,
     ShowMenu,
     ShowAdblock,
-    ShowSettings,
+    ShowSettings(&'static str),
+    ShowLibrary(Panel),
+    Bookmark,
+    RemoveBookmark(String),
+    ClearHistory,
+    Reopen,
+    #[cfg(target_os = "linux")]
+    Find(String),
+    #[cfg(target_os = "linux")]
+    Matches(u64, u32),
     ShowDownloads,
     ShowExtensions,
     MakeDefault(u64),
@@ -460,6 +469,31 @@ enum Panel {
     Downloads,
     Extensions,
     Tasks,
+    History,
+    Bookmarks,
+    #[cfg(target_os = "linux")]
+    Find,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PageLink {
+    url: String,
+    title: String,
+}
+
+fn library_url(address: &str) -> bool {
+    address.len() <= 8192
+        && web_url(address).is_some_and(|url| url.username().is_empty() && url.password().is_none())
+}
+
+fn page_link(record: &TabRecord) -> Option<PageLink> {
+    if !library_url(&record.url) {
+        return None;
+    }
+    Some(PageLink {
+        url: record.url.clone(),
+        title: tab_title(record).chars().take(160).collect(),
+    })
 }
 
 fn chrome_background(dark: bool) -> (u8, u8, u8, u8) {
@@ -500,6 +534,12 @@ struct App {
     sidebar_mode: SidebarMode,
     sidebar_width: i32,
     panel: Option<Panel>,
+    settings_section: &'static str,
+    history: Vec<PageLink>,
+    bookmarks: Vec<PageLink>,
+    bookmarks_locked: bool,
+    closed: Vec<(u64, String)>,
+    library_error: &'static str,
     panel_view: Option<WebView>,
     panel_ready: bool,
     tool_status: String,
@@ -1101,6 +1141,7 @@ struct Settings {
     zoom: u16,
     update_check: bool,
     memory_saver: bool,
+    remember_history: bool,
 }
 
 impl Default for Settings {
@@ -1116,8 +1157,28 @@ impl Default for Settings {
             language: "id".into(),
             zoom: 100,
             memory_saver: false,
+            remember_history: true,
         }
     }
+}
+
+fn read_bookmarks() -> Result<Vec<PageLink>, String> {
+    let encrypted = match std::fs::read_to_string(config_dir_path().join("bookmarks.json")) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    serde_json::from_slice(&security::decrypt_for_device(&encrypted)?).map_err(|e| e.to_string())
+}
+
+fn save_bookmarks(items: &[PageLink]) -> Result<(), String> {
+    let text =
+        security::encrypt_for_device(&serde_json::to_vec(items).map_err(|e| e.to_string())?)?;
+    let path = config_dir_path().join("bookmarks.json");
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(tmp, path))
+        .map_err(|e| e.to_string())
 }
 
 fn settings_path() -> std::path::PathBuf {
@@ -1317,7 +1378,44 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
     } else if body == "adblock" {
         Some(UserEvent::ShowAdblock)
     } else if body == "settings" {
-        Some(UserEvent::ShowSettings)
+        Some(UserEvent::ShowSettings("start"))
+    } else if body == "manage_spaces" {
+        Some(UserEvent::ShowSettings("spaces"))
+    } else if body == "history" {
+        Some(UserEvent::ShowLibrary(Panel::History))
+    } else if body == "bookmarks" {
+        Some(UserEvent::ShowLibrary(Panel::Bookmarks))
+    } else if body == "bookmark" {
+        Some(UserEvent::Bookmark)
+    } else if body == "clear_history" {
+        Some(UserEvent::ClearHistory)
+    } else if body == "reopen" {
+        Some(UserEvent::Reopen)
+    } else if body == "close_active" {
+        Some(UserEvent::CloseActiveTab)
+    } else if let Some(url) = body.strip_prefix("remove_bookmark:") {
+        Some(UserEvent::RemoveBookmark(url.into()))
+    } else if let Some(url) = body.strip_prefix("visit:") {
+        library_url(url).then(|| UserEvent::NewTab(Some(url.into())))
+    } else if body == "find" {
+        #[cfg(target_os = "linux")]
+        {
+            Some(UserEvent::ShowLibrary(Panel::Find))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    } else if let Some(query) = body.strip_prefix("find:") {
+        #[cfg(target_os = "linux")]
+        {
+            Some(UserEvent::Find(query.to_string()))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = query;
+            None
+        }
     } else if body == "setup" {
         Some(UserEvent::OpenSetup)
     } else if body == "close_panel" {
@@ -1631,16 +1729,28 @@ impl App {
             Some(Panel::Menu) => ("menu", serde_json::json!({
                 "zoom":self.settings.zoom, "language":self.settings.language,
                 "capture":cfg!(target_os="linux"), "status":self.tool_status,
+                "find":cfg!(target_os="linux"),
+                "split":self.split.is_some(), "strip":self.uses_tabstrip(),
+                "reopen":self.closed.iter().any(|(space,_)| *space == self.active_space),
+                "pinned":active.is_some_and(|t| t.record.pinned),
                 "host":active.and_then(|t| web_url(&t.record.url)).and_then(|u|u.host_str().map(str::to_owned)),
             }).to_string()),
             Some(Panel::Settings) => ("settings", serde_json::json!({
                 "engine": self.settings.search_engine, "icons": self.settings.tab_icons,
+                "section":self.settings_section, "history":self.settings.remember_history,
                 "layout": self.settings.layout, "controls": self.settings.controls,
                 "updates": self.settings.update_check, "active":self.active_space, "spaces":self.spaces,
                 "startup":self.settings.startup, "language":self.settings.language, "zoom":self.settings.zoom,
                 "version":current_version(), "folder":downloads_dir().display().to_string(),
                 "memorySaver":cfg!(target_os="linux").then_some(self.settings.memory_saver)
             }).to_string()),
+            Some(Panel::History) => ("history", serde_json::json!({"items":self.history,"enabled":self.settings.remember_history}).to_string()),
+            Some(Panel::Bookmarks) => ("bookmarks", serde_json::json!({
+                "items":self.bookmarks, "error":self.library_error, "locked":self.bookmarks_locked,
+                "current":active.and_then(|t|page_link(&t.record)).map(|p|p.url),
+            }).to_string()),
+            #[cfg(target_os="linux")]
+            Some(Panel::Find) => ("find", String::new()),
             Some(Panel::Adblock) => {
                 let rules = adblock::rules();
                 let host = active
@@ -1792,6 +1902,57 @@ impl App {
         self.favicon_cache.insert(origin, icon);
     }
 
+    fn remember_page(&mut self, tab_id: u64, url: &str) {
+        if !self.settings.remember_history {
+            return;
+        }
+        let Some(link) = self
+            .tabs
+            .iter()
+            .find(|t| t.record.id.0 == tab_id && t.record.url == url)
+            .and_then(|t| page_link(&t.record))
+        else {
+            return;
+        };
+        self.history.retain(|p| p.url != url);
+        self.history.insert(0, link);
+        self.history.truncate(100);
+        if self.panel == Some(Panel::History) {
+            self.sync_chrome();
+        }
+    }
+
+    fn edit_bookmark(&mut self, remove: Option<String>) {
+        if self.bookmarks_locked {
+            return;
+        }
+        self.library_error = "";
+        let removed = if let Some(url) = remove {
+            let Some(index) = self.bookmarks.iter().position(|p| p.url == url) else {
+                return;
+            };
+            Some((index, self.bookmarks.remove(index)))
+        } else {
+            let Some(page) = self.active_record().and_then(|t| page_link(&t.record)) else {
+                return;
+            };
+            if self.bookmarks.iter().any(|p| p.url == page.url) {
+                return;
+            }
+            self.bookmarks.insert(0, page);
+            None
+        };
+        if let Err(err) = save_bookmarks(&self.bookmarks) {
+            if let Some((index, link)) = removed {
+                self.bookmarks.insert(index, link);
+            } else {
+                self.bookmarks.remove(0);
+            }
+            eprintln!("[ruzt] saving bookmarks: {err}");
+            self.library_error = "Could not save bookmarks. No changes were made.";
+        }
+    }
+
     fn record_navigation(&mut self, tab_id: u64, mut url: String, same_document: bool) {
         // Welcome and the local error document are loaded without an engine URL.
         if url.is_empty() || url == "about:blank" {
@@ -1859,6 +2020,17 @@ impl App {
     }
     fn toggle_panel(&mut self, panel: Option<Panel>) {
         let Some(window) = &self.window else { return };
+        #[cfg(target_os = "linux")]
+        if self.panel == Some(Panel::Find) {
+            use webkit2gtk::{FindControllerExt, WebViewExt};
+            use wry::WebViewExtUnix;
+            if let Some(controller) = self
+                .active_view()
+                .and_then(|v| v.webview().find_controller())
+            {
+                controller.search_finish();
+            }
+        }
         if panel == Some(Panel::Settings) {
             self.peek_view = None;
             self.peek_tab = None;
@@ -2133,6 +2305,17 @@ impl App {
             if !manager.register_script_message_handler("ipc") {
                 return Err(wry::Error::InitScriptError.into());
             }
+            if let Some(controller) = raw.find_controller() {
+                use webkit2gtk::FindControllerExt;
+                let found = proxy.clone();
+                controller.connect_found_text(move |_, n| {
+                    let _ = found.send_event(UserEvent::Matches(tab_id, n));
+                });
+                let failed = proxy.clone();
+                controller.connect_failed_to_find_text(move |_| {
+                    let _ = failed.send_event(UserEvent::Matches(tab_id, 0));
+                });
+            }
             raw.set_is_muted(self.tabs[idx].record.muted);
             raw.set_widget_name(&tab_id.to_string());
             let context = raw.context().ok_or(wry::Error::InitScriptError)?;
@@ -2395,7 +2578,13 @@ impl App {
             if removed.view.is_some() {
                 self.last_tab_drop = Some(Instant::now());
             }
-            drop(removed);
+            if self.settings.remember_history && library_url(&removed.record.url) {
+                if self.closed.len() == 20 {
+                    self.closed.remove(0);
+                }
+                self.closed
+                    .push((removed.record.space_id.0, removed.record.url));
+            }
         }
         if self.active_tab == Some(id) {
             self.active_tab = None;
@@ -2941,7 +3130,7 @@ impl App {
     }
 }
 
-fn browser_shortcut(key: &str, command: bool) -> Option<UserEvent> {
+fn browser_shortcut(key: &str, command: bool, shift: bool) -> Option<UserEvent> {
     match key {
         "F11" => return Some(UserEvent::WinFull),
         "Escape" => return Some(UserEvent::ClosePeek),
@@ -2950,8 +3139,17 @@ fn browser_shortcut(key: &str, command: bool) -> Option<UserEvent> {
     if !command {
         return None;
     }
+    if shift {
+        return key.eq_ignore_ascii_case("t").then_some(UserEvent::Reopen);
+    }
     Some(match key {
         "l" | "L" => UserEvent::FocusAddress,
+        "d" | "D" => UserEvent::Bookmark,
+        #[cfg(not(target_os = "macos"))]
+        "h" | "H" => UserEvent::ShowLibrary(Panel::History),
+        #[cfg(target_os = "linux")]
+        "f" | "F" => UserEvent::ShowLibrary(Panel::Find),
+        "," => UserEvent::ShowSettings("start"),
         "j" | "J" => UserEvent::ShowDownloads,
         "p" | "P" => UserEvent::Print,
         #[cfg(target_os = "linux")]
@@ -2977,6 +3175,19 @@ impl App {
 
     fn handle(&mut self, ev: UserEvent) {
         let app = self;
+        #[cfg(target_os = "linux")]
+        if app.panel == Some(Panel::Find)
+            && (matches!(
+                ev,
+                UserEvent::SwitchTab(_)
+                    | UserEvent::SwitchTabIndex(_)
+                    | UserEvent::SwitchSpace(_)
+                    | UserEvent::FocusPane(_)
+                    | UserEvent::CloseTab(_)
+            ) || matches!(ev,UserEvent::NavigateMain {tab_id,..} if app.active_tab == Some(TabId(tab_id))))
+        {
+            app.toggle_panel(None);
+        }
         if app.panel == Some(Panel::Settings)
             && matches!(
                 ev,
@@ -2998,6 +3209,8 @@ impl App {
                     | UserEvent::Reload
                     | UserEvent::OpenUpdate
                     | UserEvent::OpenSetup
+                    | UserEvent::Reopen
+                    | UserEvent::CloseActiveTab
                     | UserEvent::ToggleSplit
                     | UserEvent::ToggleLayout
                     | UserEvent::WinFull
@@ -3200,6 +3413,7 @@ impl App {
             UserEvent::CloseTab(id) => app.close_tab(TabId(id)),
             UserEvent::NavigateMain { tab_id, url } => app.record_navigation(tab_id, url, false),
             UserEvent::PageFinished(tab_id, url) => {
+                app.remember_page(tab_id, &url);
                 #[cfg(target_os = "linux")]
                 if url == NEW_TAB_DOCUMENT {
                     if let Some(tab) = app.tabs.iter().find(|t| t.record.id.0 == tab_id) {
@@ -3451,6 +3665,7 @@ impl App {
                     ("controls", "windows" | "macos") => settings.controls = value,
                     ("layout", "sidebar" | "tabstrip") => settings.layout = value,
                     ("updates", "true" | "false") => settings.update_check = value == "true",
+                    ("history", "true" | "false") => settings.remember_history = value == "true",
                     #[cfg(target_os = "linux")]
                     ("memorySaver", "true" | "false") => settings.memory_saver = value == "true",
                     ("startup", "restore" | "newtab" | "home") => settings.startup = value,
@@ -3482,6 +3697,10 @@ impl App {
                 }
                 if settings.layout != app.settings.layout {
                     app.sidebar_mode = SidebarMode::Full;
+                }
+                if !settings.remember_history {
+                    app.history.clear();
+                    app.closed.clear();
                 }
                 if !settings.update_check {
                     app.update_version = None;
@@ -3659,7 +3878,87 @@ impl App {
             UserEvent::TaskToggle => app.toggle_panel(Some(Panel::Tasks)),
             UserEvent::ShowMenu => app.toggle_panel(Some(Panel::Menu)),
             UserEvent::ShowAdblock => app.toggle_panel(Some(Panel::Adblock)),
-            UserEvent::ShowSettings => app.toggle_panel(Some(Panel::Settings)),
+            UserEvent::ShowSettings(section) => {
+                app.settings_section = section;
+                if app.panel == Some(Panel::Settings) {
+                    if let Some(view) = &app.panel_view {
+                        let _ = view.evaluate_script(&format!("openCategory({})", js_str(section)));
+                    }
+                } else {
+                    app.toggle_panel(Some(Panel::Settings));
+                }
+            }
+            UserEvent::ShowLibrary(panel) => app.toggle_panel(Some(panel)),
+            UserEvent::Bookmark => {
+                app.edit_bookmark(None);
+                if app.panel == Some(Panel::Bookmarks) {
+                    app.sync_chrome();
+                } else {
+                    app.toggle_panel(Some(Panel::Bookmarks));
+                }
+            }
+            UserEvent::RemoveBookmark(url) => {
+                app.edit_bookmark(Some(url));
+                app.sync_chrome();
+            }
+            UserEvent::ClearHistory => {
+                app.history.clear();
+                app.closed.clear();
+                app.sync_chrome();
+            }
+            UserEvent::Reopen => {
+                if let Some(index) = app
+                    .closed
+                    .iter()
+                    .rposition(|(space, _)| *space == app.active_space)
+                {
+                    match app.add_tab(Some(app.closed[index].1.clone())) {
+                        Ok(()) => {
+                            app.closed.remove(index);
+                        }
+                        Err(err) => {
+                            app.tool_status = format!("Unable to reopen tab: {err}");
+                            app.toggle_panel(Some(Panel::Menu));
+                        }
+                    }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            UserEvent::Find(query) => {
+                use webkit2gtk::{FindControllerExt, FindOptions, WebViewExt};
+                use wry::WebViewExtUnix;
+                if app.panel != Some(Panel::Find) || query.contains('\0') {
+                    return;
+                }
+                if let Some(controller) = app
+                    .active_view()
+                    .and_then(|v| v.webview().find_controller())
+                {
+                    match query.as_str() {
+                        "" => controller.search_finish(),
+                        "+" => controller.search_next(),
+                        "-" => controller.search_previous(),
+                        other => {
+                            if let Some(text) = other.strip_prefix('=') {
+                                controller.search(
+                                    text,
+                                    (FindOptions::CASE_INSENSITIVE | FindOptions::WRAP_AROUND)
+                                        .bits(),
+                                    1000,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            UserEvent::Matches(id, count) => {
+                if app.panel == Some(Panel::Find) && app.active_tab == Some(TabId(id)) {
+                    if let Some(view) = &app.panel_view {
+                        let _ = view.evaluate_script(&format!("showMatches({count})"));
+                    }
+                }
+            }
             UserEvent::ShowDownloads => app.toggle_panel(Some(Panel::Downloads)),
             UserEvent::ShowExtensions => {
                 if app.panel != Some(Panel::Extensions) {
@@ -3685,6 +3984,7 @@ impl App {
                     }
                 }
                 app.sync_chrome();
+                app.save_session_if_changed();
             }
             UserEvent::SwitchSpace(id) => {
                 if let Err(err) = app.switch_space(id) {
@@ -3814,6 +4114,14 @@ impl App {
             extensions_list: extensions::init_extensions(),
             ..Self::default()
         };
+        match read_bookmarks() {
+            Ok(items) => app.bookmarks = items,
+            Err(err) => {
+                eprintln!("[ruzt] reading bookmarks: {err}");
+                app.bookmarks_locked = true;
+                app.library_error = "Cannot read bookmarks. The original file was not changed.";
+            }
+        }
         app.check_for_updates();
         app
     }
@@ -4126,10 +4434,8 @@ impl ApplicationHandler<UserEvent> for App {
                     Key::Character(key) => key.as_str(),
                     _ => return,
                 };
-                let command = self.modifiers.super_key()
-                    && !self.modifiers.alt_key()
-                    && !self.modifiers.shift_key();
-                if let Some(event) = browser_shortcut(key, command) {
+                let command = self.modifiers.super_key() && !self.modifiers.alt_key();
+                if let Some(event) = browser_shortcut(key, command, self.modifiers.shift_key()) {
                     self.handle(event);
                 }
             }
@@ -4201,14 +4507,18 @@ fn connect_windows_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) {
             key if key == u32::from(VK_F11.0) => "F11",
             key if key == u32::from(VK_ESCAPE.0) => "Escape",
             key if key == u32::from(VK_OEM_5.0) => "\\",
+            key if key
+                == u32::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_COMMA.0) =>
+            {
+                ","
+            }
             key @ (48..=57 | 65..=90) => (key as u8 as char).encode_utf8(&mut buffer),
             _ => return Ok(()),
         };
         let down = |key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe {
             GetKeyState(i32::from(key.0)) < 0
         };
-        let Some(event) =
-            browser_shortcut(key, down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_MENU))
+        let Some(event) = browser_shortcut(key, down(VK_CONTROL) && !down(VK_MENU), down(VK_SHIFT))
         else {
             return Ok(());
         };
@@ -4255,10 +4565,9 @@ fn connect_linux_shortcuts(window: &gtk::ApplicationWindow, proxy: EventLoopProx
         };
         let state = event.state();
         let command = state.contains(ModifierType::CONTROL_MASK)
-            && !state.intersects(
-                ModifierType::MOD1_MASK | ModifierType::MOD5_MASK | ModifierType::SHIFT_MASK,
-            );
-        let Some(action) = browser_shortcut(key, command) else {
+            && !state.intersects(ModifierType::MOD1_MASK | ModifierType::MOD5_MASK);
+        let Some(action) = browser_shortcut(key, command, state.contains(ModifierType::SHIFT_MASK))
+        else {
             return Propagation::Proceed;
         };
         // Do not enqueue a delayed select-all after typing has already begun.
@@ -4457,6 +4766,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn library_excludes_internal_and_credentialed_pages() {
+        for address in [
+            NEW_TAB_URL,
+            WELCOME_SENTINEL,
+            "file:///tmp/local",
+            "https://alice:password@example.org/",
+            "javascript:alert(1)",
+        ] {
+            assert!(!library_url(address));
+        }
+        assert!(library_url("https://example.org/path?q=rust#intro"));
+    }
+
+    #[test]
     fn idle_session_detects_pin_title_and_workspace_edits() {
         let mut app = App {
             spaces: default_spaces(),
@@ -4527,6 +4850,10 @@ mod tests {
                         Panel::Adblock,
                         Panel::Extensions,
                         Panel::Tasks,
+                        Panel::Bookmarks,
+                        Panel::History,
+                        #[cfg(target_os = "linux")]
+                        Panel::Find,
                     ] {
                         app.panel = Some(panel);
                         let (_, rail, page, right) = app.regions(size);

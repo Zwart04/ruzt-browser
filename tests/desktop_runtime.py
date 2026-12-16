@@ -775,6 +775,20 @@ def assert_x11_navigation(browser, root, url, events):
         time.sleep(0.2)
     print("New tab kept the complete address during immediate typing")
 
+    xdo('key', 'ctrl+shift+t')
+    assert_paint(events, 'second')
+    assert_saved_address(root, url + '/second', tab_count=2)
+    xdo('key', 'ctrl+d')
+    bookmarks = root / 'config' / 'ruzt' / 'bookmarks.json'
+    deadline = time.monotonic() + 8
+    while not bookmarks.exists():
+        assert time.monotonic() < deadline, 'Bookmark was not saved'
+        time.sleep(0.1)
+    assert url not in bookmarks.read_text(), 'Bookmark stored in plaintext'
+    xdo('key', 'Escape', 'sleep', '0.3', 'key', 'ctrl+w')
+    assert_saved_address(root, url + '/filters')
+    print('Reopened the last closed URL and saved an encrypted bookmark')
+
     # Empty background New Tabs should not each retain a WebKit process.
     # A draft and a New Tab with Forward history must survive the same switch.
     def wait_for_views(count):

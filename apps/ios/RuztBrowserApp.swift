@@ -50,6 +50,7 @@ private final class Tab: NSObject, ObservableObject, WKNavigationDelegate {
         address = url.absoluteString
         super.init()
         webView.navigationDelegate = self
+        webView.isFindInteractionEnabled = true
         urlObservation = webView.observe(\.url) { [weak self] _, _ in
             Task { @MainActor in self?.syncAddress() }
         }
@@ -86,6 +87,7 @@ private struct BrowserPage: View {
     @ObservedObject var tab: Tab
     @Binding var provider: SearchProvider
     @State private var input = ""
+    @AppStorage("pageZoom") private var zoom = 100
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -108,6 +110,20 @@ private struct BrowserPage: View {
                     .onChange(of: editing) { _, focused in if !focused { input = tab.address } }
                 Button("Reload", systemImage: "arrow.clockwise") { tab.webView.reload() }
                 Menu("Settings", systemImage: "ellipsis.circle") {
+                    Button("Home", systemImage: "house") {
+                        editing = false
+                        tab.webView.load(URLRequest(url: provider.home))
+                    }
+                    if let url = tab.webView.url, ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
+                        ShareLink(item: url) { Label("Share page", systemImage: "square.and.arrow.up") }
+                    }
+                    Button("Find in page", systemImage: "magnifyingglass") {
+                        editing = false
+                        tab.webView.findInteraction?.presentFindNavigator(showingReplace: false)
+                    }
+                    Picker("Page zoom", selection: $zoom) {
+                        ForEach([75, 90, 100, 110, 125, 150, 175, 200], id: \.self) { Text("\($0)%") }
+                    }
                     Picker("Default search engine", selection: $provider) {
                         ForEach(SearchProvider.allCases, id: \.self) { Text($0.rawValue) }
                     }
@@ -115,6 +131,7 @@ private struct BrowserPage: View {
             }.labelStyle(.iconOnly).padding(.horizontal, 8).frame(minHeight: 44)
             if let error = tab.error { Text(error).font(.footnote).padding(6) }
             WebViewContainer(webView: tab.webView)
+                .onChange(of: zoom, initial: true) { _, value in tab.webView.pageZoom = CGFloat(value) / 100 }
         }
     }
 }

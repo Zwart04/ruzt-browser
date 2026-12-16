@@ -920,6 +920,7 @@ def main():
                       help="Linux/X11 soak hours including initial idle, followed by five minutes recovery")
     mode.add_argument("--media", action="store_true")
     mode.add_argument("--restore", action="store_true")
+    mode.add_argument("--private", action="store_true")
     mode.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
     exe = args.browser.resolve(strict=True)
@@ -983,9 +984,15 @@ def main():
             env.pop("RUZT_START_URL")
             fixture = restore_fixture(root, url)
         with (root / "browser.log").open("w+") as log:
-            browser = subprocess.Popen([launch], cwd=root, env=env, stdout=log, stderr=log)
+            command = [launch, '--private'] if args.private else [launch]
+            browser = subprocess.Popen(command, cwd=root, env=env, stdout=log, stderr=log)
             try:
-                if args.restore:
+                if args.private:
+                    assert_paint(events, 'first')
+                    for path in root.rglob('session.json'):
+                        assert not json.loads(path.read_text(encoding='utf-8'))['tabs'], 'private startup leaked to session'
+                    print('Private launch rendered redirect without restoring a private address')
+                elif args.restore:
                     assert_navigation_cycle(events)
                     assert_workspace_restored(fixture, url)
                 elif args.media:

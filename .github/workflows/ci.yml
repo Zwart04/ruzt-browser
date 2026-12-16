@@ -60,6 +60,8 @@ jobs:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '1'
         run: xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --restore
+      - name: Verify private WebKitGTK startup
+        run: xvfb-run -a dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --private
       - name: Test H.264 playback in WebKitGTK
         env:
           GDK_BACKEND: x11
@@ -149,6 +151,8 @@ jobs:
         run: cargo build --locked --release -p ruzt-desktop --target x86_64-pc-windows-msvc
       - name: Test WebView2 startup and redirect with a legacy adblock cache
         run: python -X utf8 -Bu tests/desktop_runtime.py target/x86_64-pc-windows-msvc/release/ruzt-browser.exe
+      - name: Verify WebView2 InPrivate startup
+        run: python -X utf8 -Bu tests/desktop_runtime.py target/x86_64-pc-windows-msvc/release/ruzt-browser.exe --private
       - name: Test H.264 playback in WebView2
         run: python -X utf8 -Bu tests/desktop_runtime.py target/x86_64-pc-windows-msvc/release/ruzt-browser.exe --media
       - name: Restore 100 tabs and navigate in a custom workspace
@@ -171,6 +175,8 @@ jobs:
         run: cargo build --locked --release -p ruzt-desktop
       - name: Test WKWebView startup and redirect
         run: python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser
+      - name: Verify non-persistent WKWebView startup
+        run: python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --private
       - name: Test H.264 playback in macOS WKWebView
         run: python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --media
       - name: Restore 100 tabs and navigate in a custom workspace

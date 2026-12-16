@@ -239,6 +239,18 @@ enum UserEvent {
 
 const PRIVATE: ProfileId = ProfileId(2);
 
+impl TabView {
+    // Wry exposes the permission kind, not the requesting frame. This is a
+    // top-level site veto only; never grant on behalf of an embedded frame.
+    fn update_capture(&self, settings: &Settings, origin: Option<&str>) {
+        self.block_capture.store(
+            self.record.profile_id == PRIVATE
+                || origin.is_some_and(|site| settings.blocked_capture.contains(site)),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+
 struct TabView {
     block_capture: std::sync::Arc<std::sync::atomic::AtomicBool>,
     record: TabRecord,
@@ -1990,13 +2002,9 @@ impl App {
         };
         let origin = favicon_origin(&url);
         let changed_origin = favicon_origin(&tab.record.url) != origin;
-        tab.block_capture.store(
-            tab.record.profile_id == PRIVATE
-                || origin
-                    .as_ref()
-                    .is_some_and(|site| self.settings.blocked_capture.contains(site)),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        if changed_origin {
+            tab.update_capture(&self.settings, origin.as_deref());
+        }
         if changed_origin || !same_document && tab.icon.is_none() {
             tab.icon = None;
             if let Some(origin) = origin.filter(|_| tab.record.profile_id != PRIVATE) {
@@ -2162,11 +2170,12 @@ impl App {
             }
         };
         #[cfg(target_os = "windows")]
-        let mut private_context =
-            wry::WebContext::new(Some(config_dir_path().join("private-webview")));
+        let mut private_context;
         #[cfg(target_os = "windows")]
         let builder = tab_builder(
             if private {
+                private_context =
+                    wry::WebContext::new(Some(config_dir_path().join("private-webview")));
                 WebViewBuilder::new_with_web_context(&mut private_context)
             } else {
                 WebViewBuilder::new()
@@ -2175,13 +2184,8 @@ impl App {
         );
         #[cfg(target_os = "macos")]
         let builder = tab_builder(WebViewBuilder::new(), &search_key);
+        self.tabs[idx].update_capture(&self.settings, favicon_origin(url).as_deref());
         let blocked = self.tabs[idx].block_capture.clone();
-        blocked.store(
-            private
-                || favicon_origin(url)
-                    .is_some_and(|site| self.settings.blocked_capture.contains(&site)),
-            std::sync::atomic::Ordering::Relaxed,
-        );
         let builder = builder
             .with_incognito(private)
             .with_permission_handler(move |kind| {
@@ -3903,12 +3907,7 @@ impl App {
                 }
                 if settings.blocked_capture != app.settings.blocked_capture {
                     for tab in &app.tabs {
-                        tab.block_capture.store(
-                            tab.record.profile_id == PRIVATE
-                                || favicon_origin(&tab.record.url)
-                                    .is_some_and(|site| settings.blocked_capture.contains(&site)),
-                            std::sync::atomic::Ordering::Relaxed,
-                        );
+                        tab.update_capture(&settings, favicon_origin(&tab.record.url).as_deref());
                     }
                 }
                 if settings.zoom != app.settings.zoom {
@@ -4487,13 +4486,14 @@ impl App {
         )?);
         self.sidebar_shown.set(sidebar.is_some());
 
-        let start = start_url_override().or_else(|| {
-            std::env::args_os()
-                .nth(1)
-                .and_then(|arg| launch_url(arg.to_str()?))
-        });
+        let mut args = std::env::args_os().skip(1).peekable();
+        let private = args.next_if(|arg| arg == "--private").is_some();
+        let start =
+            start_url_override().or_else(|| args.next().and_then(|arg| launch_url(arg.to_str()?)));
         let saved = self.restore_session_data();
-        if let Some(start) = start {
+        if private {
+            self.open_tab(start.filter(|s| web_url(s).is_some()), PRIVATE)?;
+        } else if let Some(start) = start {
             let url = normalize_with(&start, &self.settings.search_engine)
                 .ok_or("RUZT_START_URL is not a valid web address")?;
             if let Some(id) = saved.filter(|id| {
@@ -5053,6 +5053,22 @@ mod tests {
                 #[cfg(target_os = "linux")]
                 load_failed: false,
             });
+        }
+        app.settings
+            .blocked_capture
+            .insert("https://public.example".into());
+        let tab = &app.tabs[0];
+        for (address, blocked) in [
+            ("https://public.example:443/a", true),
+            ("https://public.example:444", false),
+            ("https://sub.public.example", false),
+            ("http://public.example", false),
+        ] {
+            tab.update_capture(&app.settings, favicon_origin(address).as_deref());
+            assert_eq!(
+                tab.block_capture.load(std::sync::atomic::Ordering::Relaxed),
+                blocked
+            );
         }
         app.remember_page(2, "https://private.example/");
         assert!(app.history.is_empty());

@@ -293,7 +293,6 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
   for (const b of $('bar').querySelectorAll('[aria-expanded]')) {
     b.setAttribute('aria-expanded', String(!!panel && b === panelButton));
   }
-  $('menu-button').title = panel ? '' : 'Browser menu';
   if (panel === 'downloads') seenDownloads = downloads;
   $('downloads-button').classList.toggle('unseen', downloads > seenDownloads);
   $('downloads-button').title = `Downloads (${downloads})`;
@@ -406,7 +405,10 @@ let activePanel = '';
 function updatePanel(theme, panel, data, extStatus, full) {
   document.documentElement.classList.toggle('dark', theme === 'dark');
   if (panel !== activePanel) {
-    if (activePanel) $(activePanel).hidden = true;
+    if (activePanel) {
+      document.activeElement?.blur();
+      $(activePanel).hidden = true;
+    }
     if (activePanel === 'bookmarks' || activePanel === 'history') {
       const list = $(activePanel + '-list');
       list.replaceChildren();
@@ -591,6 +593,15 @@ if ($('panel')) {
     if (e.key === 'Enter' && !e.isComposing && !$('find').querySelector('button').disabled) post(e.shiftKey ? 'find:-' : 'find:+');
   };
   $('panel').onkeydown = e => {
+    if (activePanel === 'settings' && e.target === $('settings-search') && e.key === 'Enter' && !e.isComposing) {
+      const first = $('settings-content').querySelector('section:not([hidden])');
+      if (first) {
+        openCategory(first.id);
+        first.querySelector('input,select,button')?.focus();
+      }
+      e.preventDefault();
+      return;
+    }
     if (activePanel !== 'menu' || !['ArrowDown','ArrowUp','Home','End'].includes(e.key)) return;
     const items = [...$('menu').querySelectorAll('button:enabled,summary')].filter(b => b.getClientRects().length);
     const index = items.indexOf(document.activeElement);

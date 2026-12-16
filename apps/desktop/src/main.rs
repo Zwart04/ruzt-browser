@@ -2058,12 +2058,13 @@ impl App {
             let _ = view.set_visible(self.panel.is_some());
         }
         self.layout_all();
-        self.sync_chrome();
+        // Give the native view focus before its document selects the input.
         if let Some(view) = &self.panel_view {
             if self.panel.is_some() && self.panel_ready {
                 window.focus_view(view);
             }
         }
+        self.sync_chrome();
         if self.panel.is_none() {
             if let Some(view) = &self.topbar {
                 window.focus_view(view);
@@ -3746,12 +3747,12 @@ impl App {
             }
             UserEvent::PanelReady => {
                 app.panel_ready = true;
-                app.sync_chrome();
                 if let (Some(window), Some(view), Some(_)) =
                     (&app.window, &app.panel_view, app.panel)
                 {
                     window.focus_view(view);
                 }
+                app.sync_chrome();
             }
             UserEvent::FocusAddress => app.focus_address(),
             #[cfg(target_os = "linux")]

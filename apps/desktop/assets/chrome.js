@@ -432,7 +432,9 @@ function updatePanel(theme, panel, data, extStatus, full) {
     if (panel === 'history') $('clear-confirm').open = false;
     if (panel === 'find') showMatches(0);
     const targets = {settings:'settings-search', downloads:'magnet', extensions:'extid'};
-    ($(targets[panel] || panel + '-query') || $('panel-close')).focus({preventScroll:true});
+    const target = $(targets[panel] || panel + '-query') || $('panel-close');
+    target.focus({preventScroll:true});
+    if (target.type === 'search') target.select();
   }
   if (!panel) return;
   if (panel === 'find') return;
@@ -442,7 +444,11 @@ function updatePanel(theme, panel, data, extStatus, full) {
     if (panel === 'history') {
       $('history-note').textContent = state.enabled ? 'Last 100 pages in this session.' : 'History is off in Privacy and security.';
       $('clear-confirm').hidden = !state.enabled;
-      if (!links.length) $('clear-confirm').open = false;
+      if (!links.length && $('clear-confirm').open) {
+        $('history-query').value = '';
+        $('history-query').focus();
+        $('clear-confirm').open = false;
+      }
     } else {
       const saved = links.some(item => item.url === state.current);
       $('save-page').textContent = saved ? 'Page saved' : 'Save this page';

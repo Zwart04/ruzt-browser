@@ -2889,9 +2889,10 @@ impl App {
                 // Allocate the native surface while typing. Keep it hidden and
                 // load only the local Back entry until the user submits.
                 if _prepare {
-                    let (width, height) = page.size.to_logical::<i32>(1.0).into();
+                    let size = page.size.to_logical::<i32>(1.0);
                     raw.set_sensitive(false);
-                    window.set_view_bounds(&view, view_rect(-width, 0, width, height));
+                    let offscreen = view_rect(-size.width, 0, size.width, size.height);
+                    window.set_view_bounds(&view, offscreen);
                     view.set_visible(true)?;
                 }
                 view.load_url(NEW_TAB_DOCUMENT)?;
@@ -2945,7 +2946,11 @@ impl App {
         url: Option<String>,
         profile: ProfileId,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let profile = if self.private_window { PRIVATE } else { profile };
+        let profile = if self.private_window {
+            PRIVATE
+        } else {
+            profile
+        };
         let previous = self.active_tab;
         let id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
@@ -5094,7 +5099,11 @@ impl App {
         let start =
             start_url_override().or_else(|| args.next().and_then(|arg| launch_url(arg.to_str()?)));
         self.private_window = private;
-        let saved = (!private).then(|| self.restore_session_data()).flatten();
+        let saved = if private {
+            None
+        } else {
+            self.restore_session_data()
+        };
         if private {
             self.open_tab(start.filter(|s| web_url(s).is_some()), PRIVATE)?;
         } else if let Some(start) = start {

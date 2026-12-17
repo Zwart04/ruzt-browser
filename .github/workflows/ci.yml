@@ -83,7 +83,7 @@ jobs:
           for i in {1..50}; do test -S "$XDG_RUNTIME_DIR/ruzt-test" && break; sleep .1; done
           env -u DISPLAY GDK_BACKEND=wayland WAYLAND_DISPLAY=ruzt-test dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --restore
       - name: Download Beta 9 for the memory comparison
-        if: github.ref == 'refs/heads/verify/ram-beta9'
+        if: github.ref == 'refs/heads/verify/ram-beta9' || github.ref == 'refs/heads/verify/beta10'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
@@ -92,7 +92,7 @@ jobs:
           merge-multiple: true
           path: baseline
       - name: Compare graphics tabs and large workspaces against Beta 9
-        if: github.ref == 'refs/heads/verify/ram-beta9'
+        if: github.ref == 'refs/heads/verify/ram-beta9' || github.ref == 'refs/heads/verify/beta10'
         env:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '1'
@@ -115,7 +115,7 @@ jobs:
           path: target/release/ruzt-browser
 
   beta-installers:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/verify/installers'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/verify/installers' || github.ref == 'refs/heads/verify/beta10')
     needs: [desktop-linux, desktop-windows, desktop-macos]
     uses: ./.github/workflows/beta-installers.yml
 

@@ -32,6 +32,7 @@ function frame(_, info) {
     }
 }
 video.addEventListener('error', () => report('error/' + video.error.code));
+setTimeout(() => report(`status/${video.readyState}/${video.currentTime}/${video.paused}/${document.visibilityState}`), 12000);
 video.requestVideoFrameCallback(frame);
 video.src = '/playback.mp4';
 video.play().catch(error => report('error/' + error.name));
@@ -357,6 +358,7 @@ def assert_workspace_restored(fixture, url):
 
 def assert_media(events):
     deadline = time.monotonic() + 20
+    status = 'no playback diagnostics received'
     while (remaining := deadline - time.monotonic()) > 0:
         try:
             event = events.get(timeout=remaining)
@@ -365,11 +367,14 @@ def assert_media(events):
         if event.startswith("media/"):
             _, kind, *fields = event.split("/")
             assert kind != "error", f"Native media error: {'/'.join(fields)}"
+            if kind == 'status':
+                status = event
+                continue
             seconds, frames = float(fields[0]), int(fields[1])
             assert seconds >= 1 and frames > 1, (seconds, frames)
             print(f"Native H.264: {seconds:.2f}s, {frames} presented frames")
             return
-    raise AssertionError("Native H.264 never presented one second of video")
+    raise AssertionError(f"Native H.264 never presented one second of video: {status}")
 
 
 def assert_youtube_report(events):

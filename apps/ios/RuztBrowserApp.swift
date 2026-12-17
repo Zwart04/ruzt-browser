@@ -33,6 +33,7 @@ private enum SearchProvider: String, CaseIterable {
 @MainActor
 private final class Tab: NSObject, ObservableObject, WKNavigationDelegate {
     let webView: WKWebView
+    private var initialURL: URL?
     @Published var address: String
     @Published private(set) var title = ""
     @Published var error: String?
@@ -52,6 +53,7 @@ private final class Tab: NSObject, ObservableObject, WKNavigationDelegate {
         if !isPrivate { installYouTubeProbe(config.userContentController) }
         #endif
         webView = WKWebView(frame: .zero, configuration: config)
+        initialURL = url
         address = url.absoluteString
         super.init()
         webView.navigationDelegate = self
@@ -65,6 +67,12 @@ private final class Tab: NSObject, ObservableObject, WKNavigationDelegate {
                 self.title = String((self.webView.title ?? "").prefix(160))
             }
         }
+    }
+
+    // Inline video and viewport scripts need a visible, laid-out web view.
+    func startIfNeeded() {
+        guard let url = initialURL else { return }
+        initialURL = nil
         webView.load(URLRequest(url: url))
     }
 
@@ -143,6 +151,7 @@ private struct BrowserPage: View {
             if let error = tab.error { Text(error).font(.footnote).padding(6) }
             WebViewContainer(webView: tab.webView)
                 .onChange(of: zoom, initial: true) { _, value in tab.webView.pageZoom = CGFloat(value) / 100 }
+                .onAppear { tab.startIfNeeded() }
         }
     }
 }

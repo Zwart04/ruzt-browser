@@ -2188,14 +2188,6 @@ impl App {
                 }
             }
         }
-        // Hiding the focused GTK child can transfer focus to the sidebar
-        // before WebKit finishes deactivating the panel's input method.
-        if self.panel.is_none() {
-            if let Some(view) = &self.topbar {
-                window.focus_view(view);
-                let _ = view.evaluate_script("focusPanelButton()");
-            }
-        }
         // GTK ignores size allocations on hidden widgets. Show the reused
         // settings view before shrinking it back to the narrow tools panel.
         if let Some(view) = &self.panel_view {
@@ -2209,6 +2201,12 @@ impl App {
             }
         }
         self.sync_chrome();
+        if self.panel.is_none() {
+            if let Some(view) = &self.topbar {
+                window.focus_view(view);
+                let _ = view.evaluate_script("focusPanelButton()");
+            }
+        }
     }
 
     fn persist_settings(&self) {
@@ -4582,6 +4580,10 @@ impl App {
             // Bundled controls have no browsing history, media or 3D content.
             // Configure them before first paint; never apply this to site views.
             let raw = view.webview();
+            if template == PANEL_HTML {
+                use gtk::prelude::WidgetExt;
+                raw.set_widget_name("ruzt-tools");
+            }
             if self.topbar.is_none() {
                 if let Some(context) = raw.context() {
                     context.set_cache_model(CacheModel::DocumentViewer);
@@ -4936,8 +4938,17 @@ fn connect_linux_shortcuts(window: &gtk::ApplicationWindow, proxy: EventLoopProx
             return Propagation::Proceed;
         }
         if key == "Escape" {
+            // Do not deliver the same Escape to an input as its panel is hidden.
+            // Sites still receive Escape for their own dialogs and full screen.
+            let tools = window
+                .focused_widget()
+                .is_some_and(|w| w.widget_name() == "ruzt-tools");
             let _ = proxy.send_event(action);
-            return Propagation::Proceed;
+            return if tools {
+                Propagation::Stop
+            } else {
+                Propagation::Proceed
+            };
         }
         if pressed.borrow_mut().insert(event.hardware_keycode()) {
             let _ = proxy.send_event(action);

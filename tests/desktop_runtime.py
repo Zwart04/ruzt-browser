@@ -691,6 +691,13 @@ def assert_x11_navigation(browser, root, url, events):
     assert web_processes() == initial, "Downloads started a separate renderer"
     xdo("key", "Escape")
     assert_paint(events, "first")
+    # Escape from a different panel used to swallow the first letter in Settings.
+    xdo('key', 'ctrl+comma', 'sleep', '0.5', 'type', '--delay', '70', 'bahasa')
+    xdo('key', 'ctrl+a', 'ctrl+c', 'sleep', '0.2')
+    query = subprocess.check_output(['xclip', '-selection', 'clipboard', '-o'], text=True, timeout=5)
+    assert query == 'bahasa', f'Settings lost input after Escape: {query!r}'
+    xdo('key', 'Escape')
+    print('Settings kept first keystroke after closing Downloads')
     def download(filename):
         navigate(url + "/attachment")
         target = root / "downloads" / filename

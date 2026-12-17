@@ -2903,12 +2903,10 @@ impl App {
                     .rfind(|t| t.record.space_id.0 == self.active_space)
                     .map(|t| t.record.id)
             });
-            let result = if let Some(next) = next {
-                self.switch_tab(next)
-            } else {
-                self.add_tab(None)
-            };
-            if let Err(err) = result {
+            if let Some(next) = next {
+                // Use the same native focus handoff as a sidebar or Ctrl+number switch.
+                self.handle(UserEvent::SwitchTab(next.0));
+            } else if let Err(err) = self.add_tab(None) {
                 eprintln!("failed to open next tab: {err}");
             }
         }

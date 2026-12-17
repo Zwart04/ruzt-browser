@@ -98,7 +98,9 @@ video.src ='''))
             self.end_headers()
             self.wfile.write(b'''<!doctype html><input autofocus><script>
                 const input = document.querySelector('input');
-                input.addEventListener('focus', () => fetch('/probe/form-focused'), {once:true});
+                input.addEventListener('focus', () => requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (document.hasFocus() && document.activeElement === input) fetch('/probe/form-focused');
+                })), {once:true});
                 input.onkeydown = e => {
                     if (e.key === 'Enter') fetch('/probe/draft-' + input.value);
                 };
@@ -687,7 +689,7 @@ def measure_tabs(exe, idle, verify):
                 xdo('key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/draft-check')
                 xdo('key', 'Return')
                 assert events.get(timeout=20) == 'form-focused'
-                xdo('type', '--delay', '60', 'unsaved')
+                xdo('key', '--delay', '60', 'u', 'n', 's', 'a', 'v', 'e', 'd')
                 xdo('key', 'Return')
                 before = events.get(timeout=10)
                 assert before == 'draft-unsaved', before

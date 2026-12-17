@@ -2,11 +2,11 @@
 //!
 //! Rules: a compact bundled seed list plus downloadable EasyList /
 //! EasyPrivacy (cached on disk, refreshed weekly in a background thread).
-//! Only unconditional network domain rules (`||domain^`) and cosmetic rules
-//! are parsed; network exceptions (`@@`) are not supported.
+//! Only whole-host network rules are imported. Skip downloaded domain blocks
+//! that overlap a hostname exception rather than stripping its conditions.
 //!
 //! Application per platform:
-//! Windows uses WebView2. Linux compiles bundled third-party network rules
+//! Windows uses WebView2. Linux compiles third-party network rules
 //! with WebKitGTK. Linux and macOS also apply cosmetic selectors.
 
 use std::collections::{HashMap, HashSet};
@@ -76,6 +76,8 @@ struct RuleSource {
     hosts: HashSet<String>,
     cosmetic_global: Vec<String>,
     cosmetic_by_host: HashMap<String, Vec<String>>,
+    exceptions: HashSet<String>,
+    unhide: Vec<String>,
 }
 
 impl RuleSource {
@@ -87,7 +89,7 @@ impl RuleSource {
                 HashSet::new()
             },
             cosmetic_global: SEED_COSMETIC.iter().map(|s| s.to_string()).collect(),
-            cosmetic_by_host: HashMap::new(),
+            ..Self::default()
         }
     }
 
@@ -97,6 +99,9 @@ impl RuleSource {
         let mut text = String::new();
         for host in self.hosts {
             let _ = writeln!(text, "||{host}^");
+        }
+        for rule in self.unhide {
+            let _ = writeln!(text, "{rule}");
         }
         for (host, selectors) in self.cosmetic_by_host {
             for selector in selectors {
@@ -121,13 +126,53 @@ impl RuleSet {
     }
 
     #[cfg(not(target_os = "windows"))]
-    pub fn site_selectors(&self, url: &str) -> HashSet<String> {
-        self.engine.url_cosmetic_resources(url).hide_selectors
+    pub fn selectors(&self, url: &str) -> Vec<std::borrow::Cow<'_, str>> {
+        use std::borrow::Cow;
+        let site = self.engine.url_cosmetic_resources(url);
+        self.cosmetic_global
+            .iter()
+            .filter(|s| !site.exceptions.contains(*s))
+            .map(|s| Cow::Borrowed(s.as_str()))
+            .chain(site.hide_selectors.into_iter().take(200).map(Cow::Owned))
+            .collect()
+    }
+}
+
+fn valid_host(host: &str) -> bool {
+    host.len() <= 253
+        && host.contains('.')
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+impl RuleSource {
+    fn respect_exceptions(&mut self) {
+        // Also exempt a parent block if the exception is for one subdomain.
+        let mut parents = HashSet::new();
+        for domain in &self.exceptions {
+            parents.insert(domain.as_str());
+            parents.extend(domain.match_indices('.').map(|(i, _)| &domain[i + 1..]));
+        }
+        self.hosts.retain(|h| {
+            !parents.contains(h.as_str())
+                && !h
+                    .match_indices('.')
+                    .any(|(i, _)| self.exceptions.contains(&h[i + 1..]))
+        });
     }
 }
 
 /// Parse only rules supported by this engine, without retaining the source list.
-fn parse_list(reader: impl Read, into: &mut RuleSource, network: bool) -> std::io::Result<()> {
+fn parse_list(
+    reader: impl Read,
+    into: &mut RuleSource,
+    network: Option<&str>,
+) -> std::io::Result<()> {
     const LIMIT: u64 = 16 * 1024 * 1024;
     let mut reader = BufReader::new(reader.take(LIMIT + 1));
     let mut raw = String::new();
@@ -141,21 +186,35 @@ fn parse_list(reader: impl Read, into: &mut RuleSource, network: bool) -> std::i
             continue;
         }
         if let Some(rule) = line.strip_prefix("||") {
-            if !network {
-                continue;
-            }
-            // ponytail: exact domain rules only until the matcher understands paths and options.
-            if let Some(host) = rule.strip_suffix('^').filter(|host| {
-                !host.is_empty()
-                    && host
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-            }) {
+            let Some(suffix) = network else { continue };
+            let domain = rule
+                .strip_suffix(suffix)
+                .filter(|_| suffix == "^" || into.hosts.len() < 8192);
+            if let Some(host) = domain.filter(|h| valid_host(h)) {
                 into.hosts.insert(host.to_ascii_lowercase());
             }
             continue;
         }
+        if let Some(rule) = line.strip_prefix("@@||") {
+            let host = rule
+                .split(['^', '/', '$', '|', ':'])
+                .next()
+                .unwrap_or_default();
+            if network.is_some() && valid_host(host) {
+                into.exceptions.insert(host.to_ascii_lowercase());
+            }
+            continue;
+        }
         if line.starts_with("@@") {
+            continue;
+        }
+        if let Some((domains, selector)) = line.split_once("#@#") {
+            if domains.split(',').all(valid_host)
+                && valid_selector(selector)
+                && into.unhide.len() < 2048
+            {
+                into.unhide.push(line.to_owned());
+            }
             continue;
         }
         if let Some((domains, selector)) = line.split_once("##") {
@@ -226,7 +285,13 @@ fn cache_path() -> PathBuf {
 
 // Unversioned caches may contain scoped rules misparsed as global blocks.
 // Never accept a cosmetic-only cache as a Windows network blocklist.
-const CACHE_VERSION: u32 = if cfg!(target_os = "windows") { 1 } else { 2 };
+const CACHE_VERSION: u32 = if cfg!(target_os = "windows") {
+    3
+} else if cfg!(target_os = "linux") {
+    4
+} else {
+    5
+};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CacheFile<H = HashSet<String>, G = Vec<String>, S = HashMap<String, Vec<String>>> {
@@ -235,6 +300,8 @@ struct CacheFile<H = HashSet<String>, G = Vec<String>, S = HashMap<String, Vec<S
     hosts: H,
     cosmetic_global: G,
     cosmetic_by_host: S,
+    #[serde(default)]
+    unhide: G,
 }
 
 fn now_epoch() -> u64 {
@@ -247,12 +314,13 @@ fn now_epoch() -> u64 {
 fn load_cache(path: &Path) -> Option<(RuleSource, u64)> {
     let file = std::fs::File::open(path).ok()?;
     let mut cache: CacheFile = serde_json::from_reader(BufReader::new(file)).ok()?;
-    if cache.version != CACHE_VERSION && cache.version != 1 {
+    if cache.version != CACHE_VERSION {
         return None;
     }
-    if !cfg!(target_os = "windows") {
-        cache.hosts = HashSet::new();
+    if cfg!(target_os = "linux") && cache.hosts.len() > 8192 {
+        return None;
     }
+    cache.hosts.retain(|host| valid_host(host));
     cache.cosmetic_global.truncate(400);
     for selectors in cache.cosmetic_by_host.values_mut() {
         selectors.truncate(200);
@@ -262,6 +330,8 @@ fn load_cache(path: &Path) -> Option<(RuleSource, u64)> {
             hosts: cache.hosts,
             cosmetic_global: cache.cosmetic_global,
             cosmetic_by_host: cache.cosmetic_by_host,
+            unhide: cache.unhide,
+            exceptions: HashSet::new(),
         },
         cache.fetched_at,
     ))
@@ -274,6 +344,7 @@ fn save_cache(rules: &RuleSource) {
         hosts: &rules.hosts,
         cosmetic_global: &rules.cosmetic_global,
         cosmetic_by_host: &rules.cosmetic_by_host,
+        unhide: &rules.unhide,
     };
     if let Ok(text) = serde_json::to_string(&cache) {
         let path = cache_path();
@@ -295,9 +366,15 @@ pub fn rules() -> Arc<RuleSet> {
 }
 
 /// Init at startup: load cache (or seed), spawn refresh if stale (>7d).
-pub fn init() {
+pub fn init() -> HashSet<String> {
     let (source, fetched_at) = load_cache(&cache_path()).unwrap_or_else(|| (RuleSource::seed(), 0));
     let stale = now_epoch().saturating_sub(fetched_at) > 7 * 24 * 3600;
+    let mut source = source;
+    let domains = if cfg!(target_os = "linux") {
+        std::mem::take(&mut source.hosts)
+    } else {
+        HashSet::new()
+    };
     let initial = source.compile();
     eprintln!(
         "[ruzt] adblock: {} domain rules (stale={stale})",
@@ -328,7 +405,13 @@ pub fn init() {
                         if let Err(err) = parse_list(
                             resp.into_body().into_reader(),
                             &mut merged,
-                            cfg!(target_os = "windows"),
+                            if cfg!(target_os = "linux") {
+                                Some("^$third-party")
+                            } else if cfg!(target_os = "windows") {
+                                Some("^")
+                            } else {
+                                None
+                            },
                         ) {
                             eprintln!("[ruzt] adblock: invalid list {url}: {err}");
                             return;
@@ -340,7 +423,12 @@ pub fn init() {
                     }
                 }
             }
+            merged.respect_exceptions();
             save_cache(&merged);
+            #[cfg(target_os = "linux")]
+            {
+                merged.hosts = HashSet::new();
+            }
             let merged = merged.compile();
             if let Ok(mut guard) = RULES.get().unwrap().write() {
                 *guard = Arc::new(merged);
@@ -351,6 +439,7 @@ pub fn init() {
             eprintln!("[ruzt] adblock: refreshed lists");
         });
     }
+    domains
 }
 
 /// Select at document completion, not at tab creation. Check hostname again
@@ -359,12 +448,7 @@ pub fn init() {
 pub fn cosmetic_script_for(url: &str, rules: &RuleSet) -> Option<String> {
     let url = crate::web_url(url)?;
     let host = url.host_str()?;
-    let site = rules.site_selectors(url.as_str());
-    let selectors: Vec<_> = rules
-        .cosmetic_global
-        .iter()
-        .chain(site.iter().take(200))
-        .collect();
+    let selectors = rules.selectors(url.as_str());
     if selectors.is_empty() {
         return None;
     }
@@ -422,14 +506,19 @@ pub(crate) mod linux {
         }
     }
 
-    pub fn compile() -> ResultFilter {
+    pub fn compile(domains: super::HashSet<String>) -> ResultFilter {
         // Brave translates ABP syntax; WebKit enforces the compiled rules before dispatch.
         use brave_adblock::content_blocking::{CbResourceType, CbType};
         use std::fmt::Write;
         let mut list = String::from("/pagead/js/adsbygoogle.js$script,third-party\n");
-        for host in super::SEED_HOSTS {
+        for host in super::SEED_HOSTS
+            .iter()
+            .copied()
+            .chain(domains.iter().map(String::as_str))
+        {
             let _ = writeln!(list, "||{host}^$third-party");
         }
+        drop(domains);
         let mut set = brave_adblock::FilterSet::new(true);
         set.add_filter_list(list, Default::default());
         let (mut rules, _) = set.into_content_blocking().expect("debug filter set");
@@ -446,6 +535,7 @@ pub(crate) mod linux {
             }
         }
         let source = glib::Bytes::from_owned(serde_json::to_vec(&rules).expect("static rules"));
+        drop(rules);
         let folder = glib::user_cache_dir().join("ruzt/content-filters");
         // Run once before Tao enters its event loop, not inside a navigation callback.
         glib::MainContext::default().block_on(gio::GioFuture::new(
@@ -473,7 +563,9 @@ pub(crate) mod linux {
 
 #[cfg(target_os = "windows")]
 pub fn apply_windows(webview: &wry::WebView) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+    };
     use webview2_com::{take_pwstr, WebResourceRequestedEventHandler};
     use windows::core::{HSTRING, PWSTR};
     use wry::WebViewExtWindows;
@@ -489,6 +581,11 @@ pub fn apply_windows(webview: &wry::WebView) {
     let env = webview.environment();
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
         let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+        unsafe { args.ResourceContext(&mut kind)? };
+        if kind == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
+            return Ok(());
+        }
         let request = unsafe { args.Request()? };
         let mut uri = PWSTR::null();
         unsafe { request.Uri(&mut uri)? };
@@ -524,15 +621,16 @@ mod tests {
         let mut rules = RuleSource::default();
         parse_list(
             "||doubleclick.net^\n||127.0.0.1^$third-party,domain=example.com\n||ads.example.com/banner\n##.global-ad\nnews-site.com##.sponsored\n".as_bytes(),
-            &mut rules, true,
+            &mut rules, Some("^"),
         ).unwrap();
         assert!(rules.cosmetic_by_host.contains_key("news-site.com"));
         let rules = rules.compile();
         assert_eq!(rules.host_count, 1);
         #[cfg(not(target_os = "windows"))]
         assert!(rules
-            .site_selectors("https://www.news-site.com/story")
-            .contains(".sponsored"));
+            .selectors("https://www.news-site.com/story")
+            .iter()
+            .any(|s| s == ".sponsored"));
         assert!(!rules.should_block_url("http://127.0.0.1:8080/probe/first"));
         assert!(!rules.should_block_url("https://ads.example.com/index.html"));
         assert!(rules.cosmetic_global.contains(&".global-ad".to_string()));
@@ -544,13 +642,27 @@ mod tests {
     }
 
     #[test]
+    fn third_party_import_keeps_exceptions_and_never_broadens_scoped_rules() {
+        let mut rules = RuleSource::default();
+        parse_list(b"||track.example^$third-party\n||cdn.example^$third-party\n||news.example^$third-party,domain=a.org\n@@||img.cdn.example/logo.png\n##.advert\nnews.example#@#.advert".as_slice(), &mut rules, Some("^$third-party")).unwrap();
+        rules.respect_exceptions();
+        assert_eq!(rules.hosts, HashSet::from(["track.example".to_owned()]));
+        #[cfg(not(target_os = "windows"))]
+        {
+            let compiled = rules.compile();
+            assert!(compiled.selectors("https://news.example/").is_empty());
+            assert_eq!(compiled.selectors("https://other.example/"), [".advert"]);
+        }
+    }
+
+    #[test]
     fn cached_filters_keep_the_first_applicable_rules() {
         let mut rules = RuleSource::default();
         let list: String = (0..405)
             .map(|i| format!("##.global{i}\nexample.com##.local{i}\n"))
             .collect();
-        parse_list(list.as_bytes(), &mut rules, false).unwrap();
-        parse_list("||ads.example^\n##.hidden".as_bytes(), &mut rules, false).unwrap();
+        parse_list(list.as_bytes(), &mut rules, None).unwrap();
+        parse_list("||ads.example^\n##.hidden".as_bytes(), &mut rules, None).unwrap();
         assert!(rules.hosts.is_empty());
         assert_eq!(rules.cosmetic_global.last().unwrap(), ".global399");
         assert_eq!(
@@ -562,9 +674,9 @@ mod tests {
     #[test]
     fn incomplete_filter_input_fails_refresh() {
         let mut rules = RuleSource::default();
-        assert!(parse_list(&b"##.ad\n\xff"[..], &mut rules, false).is_err());
+        assert!(parse_list(&b"##.ad\n\xff"[..], &mut rules, None).is_err());
         let oversized = std::io::repeat(b'!').take(16 * 1024 * 1024 + 1);
-        assert!(parse_list(oversized, &mut rules, true).is_err());
+        assert!(parse_list(oversized, &mut rules, Some("^")).is_err());
     }
 
     #[test]

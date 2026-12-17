@@ -1935,12 +1935,12 @@ impl App {
                 let mode = format!("Brave adblock-rust · {} domain rules via WebView2.", rules.host_count);
                 #[cfg(not(target_os = "windows"))]
                 let mode = {
-                    let site = active.map_or(0, |t| rules.site_selectors(&t.record.url).len().min(200));
+                    let site = active.map_or(0, |t| rules.selectors(&t.record.url).len());
                     #[cfg(target_os = "linux")]
                     let network = if self.network_filter.is_some() { "WebKit blocks selected third-party ad and tracking requests." } else { "Network filter unavailable." };
                     #[cfg(not(target_os = "linux"))]
                     let network = "Network requests are not blocked.";
-                    format!("Brave adblock-rust · {network} Cosmetic selectors: {}.", rules.cosmetic_global.len() + site)
+                    format!("Brave adblock-rust · {network} Cosmetic selectors: {site}.")
                 };
                 ("adblock", format!("{},{}", js_str(host.as_deref().unwrap_or("Internal page")), js_str(&mode)))
             }
@@ -2564,7 +2564,7 @@ impl App {
             }
             if !private {
                 manager.add_script(&webkit2gtk::UserScript::for_world(
-                    "window.ruztUntouched = true; for (const type of ['input','pointerdown','keydown','drop','submit']) addEventListener(type, () => { window.ruztUntouched = false; }, {capture:true, once:true});",
+                    "window.ruztUntouched = true; for (const type of ['input','pointerdown','drop','submit']) addEventListener(type, () => { window.ruztUntouched = false; }, {capture:true, once:true}); addEventListener('keydown', e => { if (!['Control','Shift','Alt','Meta'].includes(e.key)) window.ruztUntouched = false; }, true);",
                     webkit2gtk::UserContentInjectedFrames::TopFrame,
                     webkit2gtk::UserScriptInjectionTime::Start,
                     "ruzt-idle", &["https://*/*", "http://*/*"], &[],
@@ -3450,6 +3450,10 @@ impl App {
         let live = self.tabs.iter().filter(|t| t.record.state.holds_renderer());
         let now = now_s();
         if !live.clone().any(|t| {
+            #[cfg(target_os = "linux")]
+            if t.idle_checked.get() {
+                return false;
+            }
             !t.record.pinned
                 && !matches!(t.record.url.as_str(), NEW_TAB_URL | WELCOME_SENTINEL)
                 && now.saturating_sub(t.record.last_activity_s) >= budget.discard_after_s
@@ -4569,6 +4573,7 @@ fn set_history_cache(view: &WebView, enabled: bool) {
 
 impl App {
     fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
+        #[cfg(not(target_os = "linux"))]
         adblock::init();
         let settings = load_settings();
         #[cfg(target_os = "linux")]
@@ -5168,7 +5173,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ));
     }
     startup_log("starting (linux, gtk)");
-    let network_filter = adblock::linux::compile()
+    let network_filter = adblock::linux::compile(adblock::init())
         .map_err(|err| eprintln!("[ruzt] network filter unavailable: {err}"))
         .ok();
     if let Some(display) = gtk::gdk::Display::default() {

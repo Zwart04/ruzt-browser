@@ -26,13 +26,14 @@ const video = document.querySelector('video');
 const report = event => fetch('/probe/media/' + event);
 function frame(_, info) {
     if (info.mediaTime >= 1 && info.presentedFrames > 1) {
+        clearTimeout(diagnostics);
         report(`frames/${info.mediaTime}/${info.presentedFrames}`);
     } else {
         video.requestVideoFrameCallback(frame);
     }
 }
 video.addEventListener('error', () => report('error/' + video.error.code));
-setTimeout(() => report(`status/${video.readyState}/${video.currentTime}/${video.paused}/${document.visibilityState}`), 12000);
+const diagnostics = setTimeout(() => report(`status/${video.readyState}/${video.currentTime}/${video.paused}/${document.visibilityState}`), 12000);
 video.requestVideoFrameCallback(frame);
 video.src = '/playback.mp4';
 video.play().catch(error => report('error/' + error.name));
@@ -148,6 +149,14 @@ addEventListener('pageshow', event => requestAnimationFrame(() => requestAnimati
             self.wfile.write(b'''<!doctype html><title>Full document</title>
                 <body style="margin:0;height:2400px;background:#789"><footer style="position:absolute;top:2300px">Bottom</footer>
                 <script>onload=()=>fetch('/probe/long-page/'+innerWidth+'/'+innerHeight+'/255')</script>''')
+            return
+        if self.path == '/third-party-check':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><script src="/normal.js"></script>
+              <script src="http://127.0.0.1:PORT/normal.js"></script>
+              <script>onload=()=>fetch('/probe/third-party/'+window.loaded.join('-'))</script>'''.replace(b'PORT', str(self.server.server_port).encode()))
             return
         if self.path == '/filters':
             self.send_response(200)
@@ -323,7 +332,10 @@ def assert_paint(events, page):
     deadline = time.monotonic() + 20
     while (remaining := deadline - time.monotonic()) > 0:
         try:
-            name, width, height, alpha = events.get(timeout=remaining).split("/")
+            event = events.get(timeout=remaining)
+            if event.startswith('media/status/'):
+                continue
+            name, width, height, alpha = event.split('/')
         except queue.Empty:
             break
         assert not name.startswith("idle-"), f"background tab rendered during restore: {name}"
@@ -562,7 +574,7 @@ def measure_tabs(exe, idle, verify):
         if idle:
             (config / 'settings.json').write_text(json.dumps({'memory_saver': True}))
         (config / 'adblock-cache.json').write_text(json.dumps({
-            'version': 2, 'fetched_at': int(time.time()), 'hosts': [],
+            'version': 2 if idle and not verify else 4, 'fetched_at': int(time.time()), 'hosts': [],
             'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
         }))
         browser = subprocess.Popen([exe], cwd=root, env=env)
@@ -628,7 +640,7 @@ def compare_history_cache(exe):
             config.mkdir()
             (config / 'settings.json').write_text(json.dumps({'memory_saver': saver}))
             (config / 'adblock-cache.json').write_text(json.dumps({
-                'version': 2, 'fetched_at': int(time.time()), 'hosts': [],
+                'version': 4, 'fetched_at': int(time.time()), 'hosts': [],
                 'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
             }))
             browser = subprocess.Popen([exe], cwd=root, env=env)
@@ -821,6 +833,14 @@ def assert_x11_navigation(browser, root, url, events):
     assert reports == {"page/isolated", "addon/alpha/alpha", "addon/beta/beta"}, reports
     print("Two content scripts have independent storage; page has no extension storage API")
 
+    navigate(url.replace('127.0.0.1', 'localhost') + '/third-party-check')
+    while True:
+        event = events.get(timeout=15)
+        assert event != 'request/normal.js/127.0.0.1', event
+        if event.startswith('third-party/'):
+            assert event == 'third-party/localhost', event
+            break
+    print('Cached third-party host blocked; same-site control loaded')
     navigate(url + '/filters')
     requests = []
     deadline = time.monotonic() + 15
@@ -1019,7 +1039,7 @@ def main():
             config = root / 'config' / 'ruzt'
             config.mkdir()
             (config / 'adblock-cache.json').write_text(json.dumps({
-                'version': 2, 'fetched_at': int(time.time()), 'hosts': [],
+                'version': 4, 'fetched_at': int(time.time()), 'hosts': ['127.0.0.1'],
                 'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
             }))
             css = root / 'extensions' / 'styles'

@@ -10,7 +10,7 @@ main { width: min(100%, 552px); min-width: 0; text-align: center; margin-bottom:
 .crab { display: block; width: clamp(76px, 14vh, 104px); height: auto; margin: 0 auto 22px; }
 .crab .bob { transform-origin: center; }
 form { background: #fff; border: 1px solid #d9d9d9; border-radius: 16px; display: flex;
-  padding: 7px 8px 7px 17px; align-items: center; gap: 12px; box-shadow: 0 2px 5px #00000006; }
+  padding: 7px 8px 7px 17px; align-items: center; gap: 12px; }
 form > svg { opacity: .6; }
 form svg { width: 19px; height: 19px; flex: none; }
 input::placeholder { color: #676767; opacity: 1; }
@@ -28,14 +28,15 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 form:focus-within { border-color: currentColor; }
 @media (prefers-reduced-motion: no-preference) {
   form, button { transition: background-color .14s, border-color .14s; }
-  main { animation: enter .18s ease-out; }
-  .crab .bob { animation: greet .65s ease-in-out; }
   .crab:hover .bob { animation: wave .55s ease-in-out; }
-  @keyframes greet { 45% { transform: translateY(-5px); } }
   @keyframes wave { 50% { transform: rotate(-4deg) translateY(2px); } }
-  @keyframes enter { from { opacity: .3; transform: translateY(4px); } }
 }
-@media (max-width: 280px) { body { padding: 8px; } form { padding: 4px; gap: 0; } form > svg { display: none; } }
+@media (max-width: 360px) {
+  body { padding: 10px; }
+  form { padding: 5px 6px 5px 12px; gap: 6px; }
+  input { font-size: 14px; }
+  form > svg { display: none; }
+}
 </style></head><body><main>
 __CRAB__
 <form role="search">

@@ -2088,7 +2088,7 @@ impl App {
         }
         if self.panel == Some(Panel::Translate)
             && self.active_tab == Some(TabId(tab_id))
-            && self.active_record().is_some_and(|t| t.url != url)
+            && self.active_record().is_some_and(|t| t.record.url != url)
         {
             self.toggle_panel(None);
         }

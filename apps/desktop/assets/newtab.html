@@ -53,6 +53,7 @@ query.form.addEventListener('click', event => {
 query.addEventListener('input', () => document.getElementById('error').hidden = true);
 query.form.addEventListener('submit', event => {
   event.preventDefault();
-  window.ipc.postMessage('__SEARCH_KEY__' + query.value);
+  const bridge = window.ipc || window.webkit.messageHandlers.ipc;
+  bridge.postMessage('__SEARCH_KEY__' + query.value);
 });
 </script></body></html>

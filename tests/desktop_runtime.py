@@ -160,6 +160,27 @@ addEventListener('pageshow', event => requestAnimationFrame(() => requestAnimati
                 <body style="margin:0;height:2400px;background:#789"><footer style="position:absolute;top:2300px">Bottom</footer>
                 <script>onload=()=>fetch('/probe/long-page/'+innerWidth+'/'+innerHeight+'/255')</script>''')
             return
+        if self.path == '/article':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><title>Article</title><main>News</main>
+                <iframe src="http://localhost:PORT/widget"></iframe>
+                <iframe src="http://localhost:PORT/pagead/ads?placement=right"></iframe>
+                <script>onload=()=>requestAnimationFrame(()=>fetch('/probe/article/'+document.querySelector('main').offsetHeight))</script>'''.replace(b'PORT', str(self.server.server_port).encode()))
+            return
+        if self.path in ('/widget', '/pagead/ads?placement=right'):
+            ad = self.path != '/widget'
+            self.server.events.put('ad-frame-request' if ad else 'widget-request')
+            self.send_response(200)
+            self.send_header('Content-Type','text/html')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><body><canvas width="1920" height="1080"></canvas><script>
+                const ctx=document.querySelector('canvas').getContext('2d');
+                ctx.fillRect(0,0,1920,1080); const frames=[];
+                for(let i=0;i<4;i++) frames.push(ctx.getImageData(0,0,1920,1080));
+                </script>''' if ad else b'<!doctype html>Weather')
+            return
         if self.path == '/third-party-check':
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
@@ -643,7 +664,7 @@ def measure_tabs(exe, idle, verify):
         if idle:
             (config / 'settings.json').write_text(json.dumps({'memory_saver': True}))
         (config / 'adblock-cache.json').write_text(json.dumps({
-            'version': 2 if idle and not verify else 4, 'fetched_at': int(time.time()), 'hosts': [],
+            'version': 4, 'fetched_at': int(time.time()), 'hosts': [],
             'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
         }))
         browser = subprocess.Popen([exe], cwd=root, env=env)
@@ -652,7 +673,22 @@ def measure_tabs(exe, idle, verify):
             xdo('windowfocus', '--sync', window)
             if idle:
                 measure_tab_latency(browser, window, url, xdo)
-                xdo('key', 'ctrl+w', 'sleep', '0.5', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/gallery-1')
+                xdo('key', 'ctrl+w', 'sleep', '0.4', 'key', 'ctrl+t', 'sleep', '0.7')
+                sample_memory(browser, 'New Tab visible')
+                xdo('key', 'ctrl+w', 'sleep', '0.4')
+                xdo('key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/article')
+                xdo('key', 'Return')
+                requests = set()
+                while True:
+                    report = events.get(timeout=15)
+                    if report.startswith('article/'):
+                        assert int(report.split('/')[1]) > 0
+                        break
+                    requests.add(report)
+                assert 'widget-request' in requests, requests
+                assert ('ad-frame-request' in requests) == (not verify), requests
+                sample_memory(browser, 'Active article')
+                xdo('key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/gallery-1')
                 xdo('key', 'Return')
             for page in range(1, 5):
                 if page > 1:
@@ -994,8 +1030,8 @@ def assert_x11_navigation(browser, root, url, events):
     xdo('key', 'ctrl+1')
     wait_for_views(len(existing))
     xdo('key', 'ctrl+4')
-    wait_for_views(len(existing) + 1)
     xdo('sleep', '0.6')
+    assert web_processes() == existing, 'local New Tab started a site process'
     navigate(url + '/second')
     assert_paint(events, 'second')
     click(116, 27)

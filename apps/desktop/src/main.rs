@@ -263,6 +263,8 @@ struct TabView {
     #[cfg(target_os = "linux")]
     visibility_epoch: Cell<u64>,
     #[cfg(target_os = "linux")]
+    local_start: bool,
+    #[cfg(target_os = "linux")]
     saved_navigation: Option<webkit2gtk::WebViewSessionState>,
     #[cfg(target_os = "linux")]
     idle_checked: Cell<bool>,
@@ -1707,7 +1709,8 @@ impl App {
             return;
         };
         let raw = view.webview();
-        if raw.is_loading() || raw.uri().as_deref() != Some(NEW_TAB_DOCUMENT) {
+        if raw.is_loading() || (!tab.local_start && raw.uri().as_deref() != Some(NEW_TAB_DOCUMENT))
+        {
             return;
         }
         let id = tab.record.id;
@@ -2297,7 +2300,84 @@ impl App {
         }
     }
 
+    // A blank tab can share the trusted UI process, never its IPC commands.
+    // It cannot navigate: the first address gets a separate site view below.
+    #[cfg(target_os = "linux")]
+    fn create_start_view(&mut self, idx: usize) -> Result<(), Box<dyn std::error::Error>> {
+        use gtk::prelude::WidgetExt;
+        use webkit2gtk::{
+            HardwareAccelerationPolicy, SettingsExt, UserContentManagerExt, WebViewExt,
+        };
+        use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
+        let window = self.window.as_ref().expect("window before views");
+        let bar = self.topbar.as_ref().expect("toolbar before tabs");
+        let proxy = self.proxy.clone().expect("event loop before views");
+        let tab = &mut self.tabs[idx];
+        let id = tab.record.id;
+        let builder = WebViewBuilder::new()
+            .with_related_view(bar.webview())
+            .with_incognito(true)
+            .with_visible(false)
+            .with_focused(false)
+            .with_navigation_handler(|url| url == "about:blank")
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+            .with_permission_handler(|_| wry::PermissionResponse::Deny);
+        let view = window.build_view(builder, view_rect(0, 0, 1, 1))?;
+        let raw = view.webview();
+        if let Some(settings) = raw.settings() {
+            settings.set_enable_page_cache(false);
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+        }
+        let manager = raw
+            .user_content_manager()
+            .ok_or(wry::Error::InitScriptError)?;
+        let search = proxy.clone();
+        manager.connect_script_message_received(Some("ipc"), move |_, message| {
+            if let Some(value) = message.js_value() {
+                let text = value.to_string();
+                if text.len() <= 8192 {
+                    let _ = search.send_event(UserEvent::NewTabSearch(id.0, text));
+                }
+            }
+        });
+        if !manager.register_script_message_handler("ipc") {
+            return Err(wry::Error::InitScriptError.into());
+        }
+        let ready = proxy.clone();
+        raw.connect_load_changed(move |_, event| {
+            if event == webkit2gtk::LoadEvent::Finished {
+                let _ = ready.send_event(UserEvent::PageFinished(id.0, NEW_TAB_DOCUMENT.into()));
+            }
+        });
+        raw.connect_focus_in_event(move |_, _| {
+            let _ = proxy.send_event(UserEvent::FocusPane(id));
+            gtk::glib::Propagation::Proceed
+        });
+        if self.settings.zoom != 100 {
+            view.zoom(self.settings.zoom.clamp(50, 200) as f64 / 100.0)?;
+        }
+        view.load_html(
+            &NEW_TAB_HTML
+                .replace("__CRAB__", CRAB)
+                .replace("__SEARCH_KEY__", ""),
+        )?;
+        tab.record
+            .attach_renderer(RendererHandle(self.next_handle), now_s())?;
+        self.next_handle += 1;
+        tab.local_start = true;
+        tab.shown.set(false);
+        tab.view = Some(view);
+        Ok(())
+    }
+
     fn create_tab_view(&mut self, idx: usize, url: &str) -> Result<(), Box<dyn std::error::Error>> {
+        #[cfg(target_os = "linux")]
+        if url == NEW_TAB_URL
+            && self.tabs[idx].saved_navigation.is_none()
+            && self.tabs[idx].record.profile_id != PRIVATE
+        {
+            return self.create_start_view(idx);
+        }
         let window = self.window.as_ref().expect("window before views");
         let proxy = self
             .proxy
@@ -2675,6 +2755,7 @@ impl App {
             }
             let initial = Cell::new(true);
             let load_proxy = proxy.clone();
+            let first_address = Cell::new(self.tabs[idx].local_start.then(|| url.to_owned()));
             raw.connect_load_changed(move |view, event| match event {
                 LoadEvent::Started => provisional.set(true),
                 LoadEvent::Committed => {
@@ -2692,6 +2773,12 @@ impl App {
                 }
                 LoadEvent::Finished => {
                     provisional.set(false);
+                    if let Some(address) = first_address.take() {
+                        if view.uri().as_deref() == Some(NEW_TAB_DOCUMENT) {
+                            view.load_uri(&address);
+                            return;
+                        }
+                    }
                     if let Some(uri) = view.uri() {
                         let _ =
                             load_proxy.send_event(UserEvent::PageFinished(tab_id, uri.to_string()));
@@ -2734,6 +2821,9 @@ impl App {
                     .ok_or("Cannot restore tab navigation")?;
                 raw.go_to_back_forward_list_item(&item);
                 self.tabs[idx].saved_navigation = None;
+            } else if self.tabs[idx].local_start {
+                // Preserve a real Back entry, without loading a site in the UI process.
+                view.load_url(NEW_TAB_DOCUMENT)?;
             } else if url != WELCOME_SENTINEL {
                 // Install error handlers before starting the first request.
                 view.load_url(tab_document(url))?;
@@ -2743,6 +2833,10 @@ impl App {
         self.next_handle += 1;
         let tab = &mut self.tabs[idx];
         tab.record.attach_renderer(handle, now_s())?;
+        #[cfg(target_os = "linux")]
+        if std::mem::take(&mut tab.local_start) {
+            tab.record.mark_active(now_s())?;
+        }
         tab.shown.set(false);
         tab.view = Some(view);
         Ok(())
@@ -2775,6 +2869,8 @@ impl App {
             shown: Cell::new(false),
             #[cfg(target_os = "linux")]
             visibility_epoch: Cell::new(0),
+            #[cfg(target_os = "linux")]
+            local_start: false,
             #[cfg(target_os = "linux")]
             saved_navigation: None,
             #[cfg(target_os = "linux")]
@@ -3308,6 +3404,8 @@ impl App {
                 #[cfg(target_os = "linux")]
                 visibility_epoch: Cell::new(0),
                 #[cfg(target_os = "linux")]
+                local_start: false,
+                #[cfg(target_os = "linux")]
                 saved_navigation: None,
                 #[cfg(target_os = "linux")]
                 idle_checked: Cell::new(false),
@@ -3724,7 +3822,7 @@ impl App {
                 }
                 if let Some(view) = &tab.view {
                     let raw = view.webview();
-                    if raw.uri().as_deref() == Some(NEW_TAB_DOCUMENT)
+                    if (tab.local_start || raw.uri().as_deref() == Some(NEW_TAB_DOCUMENT))
                         && !raw.is_loading()
                         && !raw.can_go_back()
                         && !raw.can_go_forward()
@@ -3741,7 +3839,11 @@ impl App {
                     return;
                 };
                 let Some(view) = &tab.view else { return };
-                if view.url().as_deref().ok() != Some(NEW_TAB_DOCUMENT) {
+                #[cfg(target_os = "linux")]
+                let internal = tab.local_start;
+                #[cfg(not(target_os = "linux"))]
+                let internal = false;
+                if !internal && view.url().as_deref().ok() != Some(NEW_TAB_DOCUMENT) {
                     return;
                 }
                 let target = normalize_with(&input, &app.settings.search_engine)
@@ -3773,6 +3875,27 @@ impl App {
                     return;
                 };
                 app.close_peek();
+                #[cfg(target_os = "linux")]
+                if let Some(index) = app
+                    .tabs
+                    .iter()
+                    .position(|tab| Some(tab.record.id) == app.active_tab && tab.local_start)
+                {
+                    if url == NEW_TAB_URL {
+                        app.focus_address();
+                        return;
+                    }
+                    if let Err(err) = app.create_tab_view(index, &url) {
+                        eprintln!("[ruzt] site view unavailable: {err}");
+                        app.show_invalid_address(&u);
+                        return;
+                    }
+                    app.layout_all();
+                    if let (Some(window), Some(view)) = (&app.window, app.active_view()) {
+                        window.focus_view(view);
+                    }
+                    return;
+                }
                 if let (Some(window), Some(view)) = (&app.window, app.active_view()) {
                     if let Err(err) = view.load_url(tab_document(&url)) {
                         eprintln!("[ruzt] navigation failed: {err}");
@@ -5308,6 +5431,8 @@ mod tests {
             #[cfg(target_os = "linux")]
             visibility_epoch: Cell::new(0),
             #[cfg(target_os = "linux")]
+            local_start: false,
+            #[cfg(target_os = "linux")]
             saved_navigation: None,
             #[cfg(target_os = "linux")]
             idle_checked: Cell::new(false),
@@ -5347,6 +5472,8 @@ mod tests {
                 block_capture: Default::default(),
                 #[cfg(target_os = "linux")]
                 visibility_epoch: Cell::new(0),
+                #[cfg(target_os = "linux")]
+                local_start: false,
                 #[cfg(target_os = "linux")]
                 saved_navigation: None,
                 #[cfg(target_os = "linux")]
@@ -5392,6 +5519,8 @@ mod tests {
             #[cfg(target_os = "linux")]
             visibility_epoch: Cell::new(0),
             #[cfg(target_os = "linux")]
+            local_start: false,
+            #[cfg(target_os = "linux")]
             saved_navigation: None,
             #[cfg(target_os = "linux")]
             idle_checked: Cell::new(false),
@@ -5429,6 +5558,8 @@ mod tests {
                 block_capture: Default::default(),
                 #[cfg(target_os = "linux")]
                 visibility_epoch: Cell::new(0),
+                #[cfg(target_os = "linux")]
+                local_start: false,
                 #[cfg(target_os = "linux")]
                 saved_navigation: None,
                 #[cfg(target_os = "linux")]

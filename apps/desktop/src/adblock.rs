@@ -521,7 +521,15 @@ pub(crate) mod linux {
         // Brave translates ABP syntax; WebKit enforces the compiled rules before dispatch.
         use brave_adblock::content_blocking::{CbResourceType, CbType};
         use std::fmt::Write;
-        let mut list = String::from("/pagead/js/adsbygoogle.js$script,third-party\n");
+        // Dedicated ad frames can allocate a complete media player even when
+        // their scripts are blocked. Never apply this to general CDN hosts.
+        let mut list = String::from(
+            "/pagead/js/adsbygoogle.js$script,third-party\n\
+             /pagead/ads?$subdocument,third-party\n\
+             /gampad/ads?$subdocument,third-party\n\
+             ||doubleclick.net^$subdocument,third-party\n\
+             ||googlesyndication.com^$subdocument,third-party\n",
+        );
         for host in super::SEED_HOSTS
             .iter()
             .copied()
@@ -534,9 +542,14 @@ pub(crate) mod linux {
         set.add_filter_list(list, Default::default());
         let (mut rules, _) = set.into_content_blocking().expect("debug filter set");
         for rule in &mut rules {
-            if rule.action.typ == CbType::Block && rule.trigger.resource_type.is_none() {
-                // Preserve hostname boundaries and never block a main document.
+            if rule.action.typ != CbType::Block {
+                continue;
+            }
+            // Brave's converter drops the trailing ABP hostname separator.
+            if rule.trigger.url_filter.starts_with("^[^:]+:") {
                 rule.trigger.url_filter.push_str("[:/]");
+            }
+            if rule.trigger.resource_type.is_none() {
                 use CbResourceType::*;
                 rule.trigger.resource_type = Some(
                     [Script, Image, StyleSheet, Font, Raw, Media]
@@ -545,8 +558,28 @@ pub(crate) mod linux {
                 );
             }
         }
-        let source = glib::Bytes::from_owned(serde_json::to_vec(&rules).expect("static rules"));
-        drop(rules);
+        let mut source = vec![b'['];
+        for (i, rule) in rules.into_iter().enumerate() {
+            if i > 0 {
+                source.push(b',');
+            }
+            if rule.action.typ == CbType::Block
+                && rule
+                    .trigger
+                    .resource_type
+                    .as_ref()
+                    .is_some_and(|types| types.contains(&CbResourceType::Document))
+            {
+                // WebKit's document type alone also includes the main frame.
+                let mut json = serde_json::to_value(rule).expect("static frame rule");
+                json["trigger"]["load-context"] = serde_json::json!(["child-frame"]);
+                serde_json::to_writer(&mut source, &json).expect("static frame rule");
+            } else {
+                serde_json::to_writer(&mut source, &rule).expect("static rule");
+            }
+        }
+        source.push(b']');
+        let source = glib::Bytes::from_owned(source);
         let folder = glib::user_cache_dir().join("ruzt/content-filters");
         // Run once before Tao enters its event loop, not inside a navigation callback.
         glib::MainContext::default().block_on(gio::GioFuture::new(

@@ -85,6 +85,13 @@ video.src ='''))
             self.end_headers()
             self.wfile.write(b'(window.loaded ||= []).push(new URL(document.currentScript.src).hostname);')
             return
+        if self.path in ('/red', '/green'):
+            color = 'ae2538' if self.path == '/red' else '16aa45'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(f'<!doctype html><title>Timing</title><body style="background:#{color}">'.encode())
+            return
         if self.path == '/draft-check':
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
@@ -562,13 +569,72 @@ def measure_workspace(exe):
             browser.terminate()
             browser.wait(timeout=10)
 
+def measure_tab_latency(browser, window, url, xdo):
+    # Sample one pixel of the actual Xvfb surface, not the saved tab metadata.
+    import ctypes as c
+    from statistics import median
+    lib = c.CDLL('libX11.so.6')
+    ptr, xid = c.c_void_p, c.c_ulong
+
+    def bind(name, result, *args):
+        fn = getattr(lib, name)
+        fn.restype, fn.argtypes = result, args
+        return fn
+
+    display = bind('XOpenDisplay', ptr, c.c_char_p)(None)
+    assert display, 'X11 display unavailable'
+    root = bind('XDefaultRootWindow', xid, ptr)(display)
+    get = bind('XGetImage', ptr, ptr, xid, c.c_int, c.c_int, c.c_uint, c.c_uint, xid, c.c_int)
+    pixel = bind('XGetPixel', xid, ptr, c.c_int, c.c_int)
+    destroy = bind('XDestroyImage', c.c_int, ptr)
+    red, green = 0xae2538, 0x16aa45
+
+    def painted(colors):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            image = get(display, root, 600, 200, 1, 1, 0xffffffff, 2)
+            assert image, 'Cannot sample test surface'
+            value = pixel(image, 0, 0)
+            destroy(image)
+            if value in colors:
+                return
+            time.sleep(.004)
+        raise AssertionError((browser.poll(), hex(value), colors))
+
+    def measure(key, *colors):
+        start = time.monotonic()
+        xdo('key', '--delay', '1', key)
+        painted(colors)
+        ms = (time.monotonic() - start) * 1000
+        time.sleep(.25)
+        return ms
+
+    try:
+        xdo('windowmove', window, '0', '0')
+        painted([red])
+        time.sleep(.5)
+        opened, closed, switched = [], [], []
+        for _ in range(7):
+            opened.append(measure('ctrl+t', 0xfafafa, 0x161616))
+            closed.append(measure('ctrl+w', red))
+        xdo('key', 'ctrl+t', 'sleep', '0.6', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/green')
+        xdo('key', 'Return')
+        painted([green])
+        time.sleep(.5)
+        for _ in range(6):
+            switched.extend([measure('ctrl+1', red), measure('ctrl+2', green)])
+        for name, values in [('open', opened), ('close', closed), ('switch', switched)]:
+            print(f'Tab latency {name}: n={len(values)} median={median(values):.1f}ms max={max(values):.1f}ms')
+    finally:
+        bind('XCloseDisplay', c.c_int, ptr)(display)
+
 def measure_tabs(exe, idle, verify):
     def xdo(*args):
         return subprocess.check_output(['xdotool', *args], text=True, timeout=10).strip()
 
     with smoke_profile() as folder, web_fixture() as (url, events):
         root = Path(folder)
-        env = profile_env(root, url + '/gallery-1')
+        env = profile_env(root, url + ('/red' if idle else '/gallery-1'))
         config = root / 'config/ruzt'
         config.mkdir()
         if idle:
@@ -581,6 +647,10 @@ def measure_tabs(exe, idle, verify):
         try:
             window = xdo('search', '--sync', '--onlyvisible', '--pid', str(browser.pid), '--name', '^Ruzt Browser$').splitlines()[0]
             xdo('windowfocus', '--sync', window)
+            if idle:
+                measure_tab_latency(browser, window, url, xdo)
+                xdo('key', 'ctrl+w', 'sleep', '0.5', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/gallery-1')
+                xdo('key', 'Return')
             for page in range(1, 5):
                 if page > 1:
                     xdo('key', 'ctrl+t', 'sleep', '0.7', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + f'/gallery-{page}')
@@ -596,10 +666,11 @@ def measure_tabs(exe, idle, verify):
                 sample_memory(browser, 'Gallery idle')
                 assert_saved_address(root, url + '/gallery-4', tab_count=4)
                 if verify:
-                    xdo('key', 'ctrl+1')
-                    assert events.get(timeout=20) == 'editor/gallery-1/false'
-                    xdo('key', 'ctrl+2')
-                    assert events.get(timeout=20) == 'editor/gallery-2/false'
+                    for page in (1, 2):
+                        start = time.monotonic()
+                        xdo('key', '--delay', '1', f'ctrl+{page}')
+                        assert events.get(timeout=20) == f'editor/gallery-{page}/false'
+                        print(f'Tab latency restore {page}: {(time.monotonic()-start)*1000:.1f}ms')
                     xdo('mousemove', '--window', window, '116', '27', 'click', '1')
                     assert_saved_address(root, 'ruzt://newtab', tab_count=4)
                     xdo('sleep', '0.4', 'mousemove', '--window', window, '144', '27', 'click', '1')

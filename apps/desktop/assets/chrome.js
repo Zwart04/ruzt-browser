@@ -365,6 +365,7 @@ if (addr) {
     if (!e.isComposing) submitAddress(suggestions[selected]?.[1] ?? addr.value);
   });
   addr.addEventListener('input', () => {
+    if (!dirty && !address && addr.value) post('prepare_site');
     dirty = true;
     addr.removeAttribute('aria-invalid');
     const q = addr.value.trim();

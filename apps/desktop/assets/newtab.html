@@ -47,6 +47,7 @@ __CRAB__
 <p id="error" role="alert" hidden>Enter a search or a valid HTTP or HTTPS address.</p>
 </main><script>
 const query = document.getElementById('query');
+if (!window.ipc) query.addEventListener('input', () => window.webkit.messageHandlers.ipc.postMessage('prepare'), {once:true});
 query.form.addEventListener('click', event => {
   if (!event.target.closest('button')) query.focus();
 });

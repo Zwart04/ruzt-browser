@@ -90,6 +90,8 @@ enum UserEvent {
     Navigate(String),
     NewTabSearch(u64, String),
     #[cfg(target_os = "linux")]
+    PrepareSite,
+    #[cfg(target_os = "linux")]
     EmptyNewTab(TabId, RendererHandle, u64),
     #[cfg(target_os = "linux")]
     IdlePage(TabId, RendererHandle, u64),
@@ -538,6 +540,14 @@ fn view_rect(x: i32, y: i32, width: i32, height: i32) -> Rect {
     }
 }
 
+#[cfg(target_os = "linux")]
+struct PreparedSite {
+    tab: TabId,
+    view: WebView,
+    started: Instant,
+    destination: Rc<Cell<Option<String>>>,
+}
+
 #[derive(Default)]
 struct App {
     #[cfg(target_os = "linux")]
@@ -545,6 +555,8 @@ struct App {
     // Normal tabs share profile storage, never the privileged chrome context.
     #[cfg(target_os = "linux")]
     tab_context: Option<wry::WebContext>,
+    #[cfg(target_os = "linux")]
+    prepared: Option<PreparedSite>,
     #[cfg(target_os = "linux")]
     download_handler: Option<gtk::glib::SignalHandlerId>,
     sidebar: Option<WebView>,
@@ -1410,6 +1422,15 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
         Some(UserEvent::Reload)
     } else if body == "private" {
         Some(UserEvent::PrivateTab(None))
+    } else if body == "prepare_site" {
+        #[cfg(target_os = "linux")]
+        {
+            Some(UserEvent::PrepareSite)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
     } else if body == "newtab" {
         Some(UserEvent::NewTab(None))
     } else if body == "toggle_sidebar" {
@@ -2335,8 +2356,11 @@ impl App {
         manager.connect_script_message_received(Some("ipc"), move |_, message| {
             if let Some(value) = message.js_value() {
                 let text = value.to_string();
-                if text.len() <= 8192 {
-                    let _ = search.send_event(UserEvent::NewTabSearch(id.0, text));
+                if text == "prepare" {
+                    let _ = search.send_event(UserEvent::PrepareSite);
+                } else if let Some(input) = text.strip_prefix("submit:").filter(|s| s.len() <= 8192)
+                {
+                    let _ = search.send_event(UserEvent::NewTabSearch(id.0, input.to_owned()));
                 }
             }
         });
@@ -2359,7 +2383,7 @@ impl App {
         view.load_html(
             &NEW_TAB_HTML
                 .replace("__CRAB__", CRAB)
-                .replace("__SEARCH_KEY__", ""),
+                .replace("__SEARCH_KEY__", "submit:"),
         )?;
         tab.record
             .attach_renderer(RendererHandle(self.next_handle), now_s())?;
@@ -2378,6 +2402,15 @@ impl App {
         {
             return self.create_start_view(idx);
         }
+        self.build_site_view(idx, url, false)
+    }
+
+    fn build_site_view(
+        &mut self,
+        idx: usize,
+        url: &str,
+        _prepare: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let window = self.window.as_ref().expect("window before views");
         let proxy = self
             .proxy
@@ -2755,7 +2788,10 @@ impl App {
             }
             let initial = Cell::new(true);
             let load_proxy = proxy.clone();
-            let first_address = Cell::new(self.tabs[idx].local_start.then(|| url.to_owned()));
+            let destination = Rc::new(Cell::new(
+                (self.tabs[idx].local_start && !_prepare).then(|| url.to_owned()),
+            ));
+            let first_address = destination.clone();
             raw.connect_load_changed(move |view, event| match event {
                 LoadEvent::Started => provisional.set(true),
                 LoadEvent::Committed => {
@@ -2824,11 +2860,24 @@ impl App {
             } else if self.tabs[idx].local_start {
                 // Preserve a real Back entry, without loading a site in the UI process.
                 view.load_url(NEW_TAB_DOCUMENT)?;
+                if _prepare {
+                    self.prepared = Some(PreparedSite {
+                        tab: TabId(tab_id),
+                        view,
+                        started: Instant::now(),
+                        destination,
+                    });
+                    return Ok(());
+                }
             } else if url != WELCOME_SENTINEL {
                 // Install error handlers before starting the first request.
                 view.load_url(tab_document(url))?;
             }
         }
+        self.attach_site(idx, view)
+    }
+
+    fn attach_site(&mut self, idx: usize, view: WebView) -> Result<(), Box<dyn std::error::Error>> {
         let handle = RendererHandle(self.next_handle);
         self.next_handle += 1;
         let tab = &mut self.tabs[idx];
@@ -2898,6 +2947,10 @@ impl App {
             prev.record.last_activity_s = now_s();
             let _ = prev.record.transition_to(TabLifecycle::Background);
         }
+        #[cfg(target_os = "linux")]
+        {
+            self.prepared = None;
+        }
         self.active_tab = Some(id);
         self.layout_all();
         self.sync_chrome();
@@ -2951,6 +3004,10 @@ impl App {
             self.split = None;
         }
         self.active_space = self.tabs[idx].record.space_id.0;
+        #[cfg(target_os = "linux")]
+        {
+            self.prepared = None;
+        }
         self.active_tab = Some(id);
         self.layout_all();
         self.sync_chrome();
@@ -3831,6 +3888,26 @@ impl App {
                     }
                 }
             }
+            #[cfg(target_os = "linux")]
+            UserEvent::PrepareSite => {
+                // Never speculate on a destination, keep a second renderer under pressure,
+                // or run extension scripts before the user commits a navigation.
+                if app.prepared.is_none()
+                    && app.extensions_list.is_empty()
+                    && linux_memory()
+                        .is_some_and(|(total, free)| keep_history_cache(total, free, true))
+                {
+                    if let Some(idx) = app
+                        .tabs
+                        .iter()
+                        .position(|tab| tab.local_start && Some(tab.record.id) == app.active_tab)
+                    {
+                        if let Err(err) = app.build_site_view(idx, NEW_TAB_URL, true) {
+                            eprintln!("[ruzt] cannot prepare site view: {err}");
+                        }
+                    }
+                }
+            }
             UserEvent::NewTabSearch(id, input) => {
                 let Some(tab) = app
                     .active_record()
@@ -3885,7 +3962,26 @@ impl App {
                         app.focus_address();
                         return;
                     }
-                    if let Err(err) = app.create_tab_view(index, &url) {
+                    let result = if let Some(prepared) = app
+                        .prepared
+                        .take()
+                        .filter(|p| p.tab == app.tabs[index].record.id)
+                    {
+                        use webkit2gtk::WebViewExt;
+                        use wry::WebViewExtUnix;
+                        let raw = prepared.view.webview();
+                        app.tabs[index]
+                            .update_capture(&app.settings, favicon_origin(&url).as_deref());
+                        if raw.is_loading() {
+                            prepared.destination.set(Some(url));
+                        } else {
+                            raw.load_uri(&url);
+                        }
+                        app.attach_site(index, prepared.view)
+                    } else {
+                        app.create_tab_view(index, &url)
+                    };
+                    if let Err(err) = result {
                         eprintln!("[ruzt] site view unavailable: {err}");
                         app.show_invalid_address(&u);
                         return;
@@ -4930,6 +5026,14 @@ impl App {
 
     fn tick(&mut self) {
         self.check_for_updates();
+        #[cfg(target_os = "linux")]
+        if self.prepared.as_ref().is_some_and(|p| {
+            p.started.elapsed().as_secs() >= 10
+                || linux_memory()
+                    .is_some_and(|(total, free)| !keep_history_cache(total, free, true))
+        }) {
+            self.prepared = None;
+        }
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         if self
             .last_tab_drop

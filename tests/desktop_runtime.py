@@ -641,13 +641,16 @@ def measure_tab_latency(browser, window, url, xdo):
         for _ in range(7):
             opened.append(measure('ctrl+t', 0xfafafa, 0x161616))
             closed.append(measure('ctrl+w', red))
-        xdo('key', 'ctrl+t', 'sleep', '0.6', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/green')
-        xdo('key', 'Return')
-        painted([green])
+        first_loads = []
+        for n in range(5):
+            xdo('key', 'ctrl+t', 'sleep', '0.6', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', '--delay', '35', url + '/green')
+            first_loads.append(measure('Return', green))
+            if n < 4:
+                measure('ctrl+w', red)
         time.sleep(.5)
         for _ in range(6):
             switched.extend([measure('ctrl+1', red), measure('ctrl+2', green)])
-        for name, values in [('open', opened), ('close', closed), ('switch', switched)]:
+        for name, values in [('open', opened), ('close', closed), ('switch', switched), ('enter', first_loads)]:
             print(f'Tab latency {name}: n={len(values)} median={median(values):.1f}ms max={max(values):.1f}ms')
     finally:
         bind('XCloseDisplay', c.c_int, ptr)(display)

@@ -85,6 +85,18 @@ video.src ='''))
             self.end_headers()
             self.wfile.write(b'(window.loaded ||= []).push(new URL(document.currentScript.src).hostname);')
             return
+        if self.path.startswith('/immediate-'):
+            self.server.events.put('request' + self.path)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><title>Input check</title><p>Submitted</p>
+                <script>onload=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+                    if (document.querySelector('p').offsetHeight > 0)
+                        fetch('/probe/paint'+location.pathname);
+                }))</script>''')
+            return
         if self.path in ('/red', '/green'):
             color = 'ae2538' if self.path == '/red' else '16aa45'
             self.send_response(200)
@@ -557,20 +569,21 @@ def report_native_memory(browser):
 
 def sample_memory(browser, label):
     time.sleep(2)
-    pss = swap = processes = 0
-    for proc, _ in linux_processes(browser):
+    pss = swap = processes = renderers = 0
+    for proc, name in linux_processes(browser):
         try:
             lines = (proc / 'smaps_rollup').read_text().splitlines()
         except (FileNotFoundError, ProcessLookupError):
             continue
         processes += 1
+        renderers += name.startswith('WebKitWebProces')
         for line in lines:
             if line.startswith('Pss:'):
                 pss += int(line.split()[1])
             elif line.startswith('SwapPss:'):
                 swap += int(line.split()[1])
     assert browser.poll() is None and pss > 0
-    print(f'{label} processes={processes} PSS={pss/1024:.1f} MiB SwapPSS={swap/1024:.1f} MiB')
+    print(f'{label} processes={processes} renderers={renderers} PSS={pss/1024:.1f} MiB SwapPSS={swap/1024:.1f} MiB')
 
 
 def measure_workspace(exe):
@@ -651,11 +664,11 @@ def measure_tab_latency(browser, window, url, xdo):
         for _ in range(6):
             switched.extend([measure('ctrl+1', red), measure('ctrl+2', green)])
         for name, values in [('open', opened), ('close', closed), ('switch', switched), ('enter', first_loads)]:
-            print(f'Tab latency {name}: n={len(values)} median={median(values):.1f}ms max={max(values):.1f}ms')
+            print(f'Tab latency {name}: n={len(values)} median={median(values):.1f}ms max={max(values):.1f}ms samples={[round(v, 1) for v in values]}')
     finally:
         bind('XCloseDisplay', c.c_int, ptr)(display)
 
-def measure_tabs(exe, idle, verify):
+def measure_tabs(exe, idle, verify, *, previous=False):
     def xdo(*args):
         return subprocess.check_output(['xdotool', *args], text=True, timeout=10).strip()
 
@@ -689,7 +702,7 @@ def measure_tabs(exe, idle, verify):
                         break
                     requests.add(report)
                 assert 'widget-request' in requests, requests
-                assert ('ad-frame-request' in requests) == (not verify), requests
+                assert ('ad-frame-request' in requests) == (not (verify or previous)), requests
                 sample_memory(browser, 'Active article')
                 xdo('key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/gallery-1')
                 xdo('key', 'Return')
@@ -840,6 +853,108 @@ def assert_endurance(browser, root, url, events, hours):
         time.sleep(60)
         assert sample('recovery') <= baseline + 2, 'process accumulation after cooldown'
     print(f'Completed one hour idle, {cycle} tab/video/reload cycles and five minutes recovery')
+
+
+def daily_startup(exe):
+    def xdo(*args):
+        return subprocess.check_output(['xdotool', *args], text=True, timeout=12).strip()
+
+    with smoke_profile() as folder, web_fixture() as (url, events):
+        root = Path(folder)
+        env = profile_env(root, url + '/red')
+        config = root / 'config/ruzt'
+        config.mkdir()
+        (config / 'adblock-cache.json').write_text(json.dumps({
+            'version': 4, 'fetched_at': int(time.time()), 'hosts': [],
+            'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
+        }))
+        path = config / 'session.json'
+
+        @contextlib.contextmanager
+        def launch(*args):
+            start = time.monotonic()
+            browser = subprocess.Popen([exe, *args], cwd=root, env=env)
+            try:
+                window = xdo('search', '--sync', '--onlyvisible', '--pid', str(browser.pid), '--name', '^Ruzt Browser$').splitlines()[0]
+                xdo('windowfocus', '--sync', window)
+                yield browser, start
+                assert browser.poll() is None
+            finally:
+                browser.terminate()
+                browser.wait(timeout=10)
+
+        def submitted(page):
+            request = events.get(timeout=12)
+            assert request == 'request/' + page, request
+            paint = events.get(timeout=12)
+            assert paint == 'paint/' + page, paint
+            print(f'{page}: request and visible text confirmed')
+
+        with launch() as (browser, start):
+            xdo('type', '--delay', '1', url + '/immediate-cold')
+            xdo('key', 'Return')
+            submitted('immediate-cold')
+            print(f'Cold launch through immediate typed navigation: {1000*(time.monotonic()-start):.1f}ms')
+            xdo('key', '--delay', '1', 'ctrl+t', 'type', '--delay', '1', url + '/immediate-typed')
+            xdo('key', 'Return')
+            submitted('immediate-typed')
+            xdo('key', '--delay', '1', 'ctrl+l', 'type', '--delay', '2', 'unsent-project')
+            xdo('key', 'ctrl+t', 'sleep', '0.2', 'key', 'ctrl+2', 'sleep', '0.2', 'key', 'ctrl+l', 'ctrl+c', 'sleep', '0.2')
+            draft = subprocess.check_output(['xclip', '-o', '-selection', 'clipboard'], text=True, timeout=5)
+            assert draft == 'unsent-project', draft
+            assert draft not in path.read_text()
+            xdo('key', 'Escape', 'sleep', '0.1', 'key', 'ctrl+w', 'sleep', '0.3')
+            subprocess.run(['xclip', '-selection', 'clipboard'], input=url + '/immediate-paste', text=True, check=True, timeout=5)
+            xdo('key', '--delay', '1', 'ctrl+t', 'ctrl+v')
+            time.sleep(0.6)
+            assert events.empty(), 'Unsubmitted paste made a request'
+            xdo('key', 'Return')
+            submitted('immediate-paste')
+            assert_saved_address(root, url + '/immediate-paste', tab_count=3)
+            assert path.stat().st_mode & 0o077 == 0
+            print('Immediate typing, per-tab address draft and paste without speculative request passed')
+            renderers = {proc for proc, name in linux_processes(browser) if name.startswith('WebKitWebProces')}
+            xdo('key', 'ctrl+t', 'type', '--delay', '3', url + '/immediate-recover')
+            xdo('key', 'Return')
+            submitted('immediate-recover')
+            new = {proc for proc, name in linux_processes(browser) if name.startswith('WebKitWebProces')} - renderers
+            assert len(new) == 1, new
+            # Only the new content renderer of this disposable test instance.
+            import signal
+            os.kill(int(new.pop().name), signal.SIGKILL)
+            assert_saved_address(root, url + '/immediate-recover', title='Page stopped', tab_count=4)
+            assert events.empty(), 'Renderer failure automatically replayed a request'
+            xdo('key', 'ctrl+r')
+            submitted('immediate-recover')
+            print('Renderer failure kept the URL; explicit reload recovered')
+
+        env.pop('RUZT_START_URL')
+        fixture = restore_fixture(root, url)
+        with launch():
+            assert_navigation_cycle(events)
+            assert_workspace_restored(fixture, url)
+        with launch():
+            assert_paint(events, f'cycle-{NAVIGATIONS}')
+            assert_workspace_restored(fixture, url)
+        original = path.read_bytes()
+        env['RUZT_START_URL'] = url + '/red'
+        with launch('--private'):
+            xdo('key', 'ctrl+t', 'type', '--delay', '3', url + '/immediate-private')
+            xdo('key', 'Return')
+            submitted('immediate-private')
+            xdo('key', 'ctrl+w', 'sleep', '0.3')
+        assert path.read_bytes() == original, 'Private window changed the regular session'
+        newer = json.loads(original) | {'version': 2}
+        for broken in [b'{"tabs":[', json.dumps(newer).encode()]:
+            assert broken != original
+            path.write_bytes(broken)
+            with launch():
+                xdo('type', '--delay', '2', url + '/immediate-locked')
+                xdo('key', 'Return')
+                submitted('immediate-locked')
+                xdo('key', 'ctrl+t', 'sleep', '0.3')
+            assert path.read_bytes() == broken, 'Overwrote unreadable session'
+        print('Restart, private Ctrl+T, truncated and newer session protection passed')
 
 
 def assert_x11_navigation(browser, root, url, events):
@@ -1129,7 +1244,8 @@ def main():
     mode.add_argument("--x11-navigation", action="store_true")
     mode.add_argument("--history-memory", action="store_true")
     mode.add_argument("--tab-memory", action="store_true")
-    mode.add_argument('--idle-tabs', choices=['baseline', 'verify'])
+    mode.add_argument('--idle-tabs', choices=['baseline', 'e549583', 'verify'])
+    mode.add_argument('--daily-startup', action='store_true')
     mode.add_argument("--workspace-memory", action="store_true")
     mode.add_argument("--endurance", nargs="?", type=int, const=1, choices=(1, 24, 72),
                       help="Linux/X11 soak hours including initial idle, followed by five minutes recovery")
@@ -1141,8 +1257,10 @@ def main():
     exe = args.browser.resolve(strict=True)
     if args.workspace_memory:
         return measure_workspace(exe)
+    if args.daily_startup:
+        return daily_startup(exe)
     if args.tab_memory or args.idle_tabs:
-        return measure_tabs(exe, args.idle_tabs is not None, args.idle_tabs == 'verify')
+        return measure_tabs(exe, args.idle_tabs is not None, args.idle_tabs == 'verify', previous=args.idle_tabs == 'e549583')
     if args.history_memory:
         return compare_history_cache(exe)
     with smoke_profile() as folder, web_fixture() as (url, events):

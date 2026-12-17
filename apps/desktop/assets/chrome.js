@@ -186,6 +186,23 @@ function resizeHandle(id, vertical, measure, send, done) {
 
 const addr = $('addr');
 let address = '', dirty = false, suggestions = [], selected = -1, request = 0;
+// Never send unsubmitted drafts to session storage, other tabs or the network.
+const drafts = new Map();
+let addressTab;
+function forgetAddress(id) {
+  drafts.delete(id);
+  if (addressTab === id) addressTab = undefined;
+}
+function activateAddress(id, url) {
+  if (addressTab !== undefined && addressTab !== id && dirty) drafts.set(addressTab, addr.value);
+  addressTab = id;
+  setAddressForce(url);
+  if (drafts.has(id)) {
+    addr.value = drafts.get(id);
+    drafts.delete(id);
+    dirty = true;
+  }
+}
 function setAddressForce(url) {
   address = addr.value = url;
   dirty = false;
@@ -358,6 +375,7 @@ if (addr) {
       e.preventDefault();
       addr.focus();
       addr.select();
+      if (!address) post('prepare_site');
     }
   });
   $('location').addEventListener('submit', e => {

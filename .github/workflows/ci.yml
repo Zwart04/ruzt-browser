@@ -50,6 +50,18 @@ jobs:
         run: cargo test --locked --release -p ruzt-desktop
         env:
           RUSTFLAGS: "-L native=/usr/lib/x86_64-linux-gnu -C link-arg=-Wl,--allow-shlib-undefined"
+      - name: Preserve Linux executable for isolated regression checks
+        if: github.ref == 'refs/heads/verify/daily-20261217'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-diagnostic-unverified
+          path: target/release/ruzt-browser
+          retention-days: 2
+      - name: Test cold typing, paste, session recovery and private startup
+        env:
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+        run: xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --daily-startup
       - name: Test WebKitGTK startup, downloads and navigation
         env:
           GDK_BACKEND: x11
@@ -83,22 +95,22 @@ jobs:
           for i in {1..50}; do test -S "$XDG_RUNTIME_DIR/ruzt-test" && break; sleep .1; done
           env -u DISPLAY GDK_BACKEND=wayland WAYLAND_DISPLAY=ruzt-test dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --restore
       - name: Download previous candidate for the memory comparison
-        if: github.ref == 'refs/heads/verify/active-tabs'
+        if: github.ref == 'refs/heads/verify/active-tabs' || github.ref == 'refs/heads/verify/daily-20261217'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: 50012723803
-          artifact-ids: 17097935026
+          run-id: ${{ github.ref == 'refs/heads/verify/daily-20261217' && '50027947122' || '50012723803' }}
+          artifact-ids: ${{ github.ref == 'refs/heads/verify/daily-20261217' && '17104307934' || '17097935026' }}
           merge-multiple: true
           path: baseline
       - name: Compare active and idle graphics tabs with Memory Saver enabled
-        if: github.ref == 'refs/heads/verify/active-tabs'
+        if: github.ref == 'refs/heads/verify/active-tabs' || github.ref == 'refs/heads/verify/daily-20261217'
         env:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '1'
         run: |
           chmod +x baseline/ruzt-browser
-          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py baseline/ruzt-browser --idle-tabs baseline
+          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py baseline/ruzt-browser --idle-tabs ${{ github.ref == 'refs/heads/verify/daily-20261217' && 'e549583' || 'baseline' }}
           xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --idle-tabs verify
       - name: Test live YouTube in WebKitGTK
         if: env.RUZT_LIVE_PLAYBACK == 'true'

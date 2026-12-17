@@ -173,6 +173,8 @@ enum UserEvent {
         title: String,
     },
     #[cfg(target_os = "linux")]
+    RendererStopped(TabId, RendererHandle),
+    #[cfg(target_os = "linux")]
     LoadFailed {
         tab_id: u64,
         tls: bool,
@@ -515,6 +517,23 @@ fn library_url(address: &str) -> bool {
         && web_url(address).is_some_and(|url| url.username().is_empty() && url.password().is_none())
 }
 
+// Session files may come from another machine. Never replay script URLs or
+// persist embedded credentials, including in a fallback title.
+fn session_page<'a>(url: &'a str, title: &'a str) -> (&'a str, &'a str) {
+    if matches!(url, NEW_TAB_URL | WELCOME_SENTINEL)
+        || url::Url::parse(url).is_ok_and(|u| {
+            !url.contains('\0')
+                && matches!(u.scheme(), "http" | "https" | "file")
+                && u.username().is_empty()
+                && u.password().is_none()
+        })
+    {
+        (url, title)
+    } else {
+        (NEW_TAB_URL, "")
+    }
+}
+
 fn page_link(record: &TabRecord) -> Option<PageLink> {
     if !library_url(&record.url) {
         return None;
@@ -547,6 +566,9 @@ struct PreparedSite {
     started: Instant,
     destination: Rc<Cell<Option<String>>>,
 }
+
+#[cfg(target_os = "linux")]
+type StartupKeys = Rc<RefCell<Option<Vec<gtk::gdk::EventKey>>>>;
 
 #[derive(Default)]
 struct App {
@@ -599,6 +621,8 @@ struct App {
     peek_view: Option<WebView>,
     peek_tab: Option<TabId>,
     saved_session: Option<session::SessionData>,
+    private_window: bool,
+    session_locked: bool,
     torrent_tx: Option<tokio::sync::mpsc::UnboundedSender<torrent::TorrentCmd>>,
     tabs: Vec<TabView>,
     active_tab: Option<TabId>,
@@ -613,6 +637,8 @@ struct App {
     budget: Option<MemoryBudget>,
     proxy: Option<EventLoopProxy<UserEvent>>,
     extensions_list: Vec<extensions::ExtensionInfo>,
+    #[cfg(target_os = "linux")]
+    startup_keys: StartupKeys,
     focus_address_pending: bool,
     topbar_ready: bool,
     sidebar_ready: bool,
@@ -2228,9 +2254,7 @@ impl App {
                 && Some(t.record.id) != self.active_tab
         }) {
             let url = &tab.record.url;
-            if !(url.starts_with("https://") || url.starts_with("http://"))
-                || rows.iter().any(|(_, found, _)| found == url)
-            {
+            if !library_url(url) || rows.iter().any(|(_, found, _)| found == url) {
                 continue;
             }
             if url.to_lowercase().contains(&q) || tab.record.title.to_lowercase().contains(&q) {
@@ -2309,13 +2333,17 @@ impl App {
     /// the active tab is still protected by the dirty flag in JS for
     /// ordinary load/title syncs.
     fn force_active_address(&self) {
+        if !self.topbar_ready {
+            return;
+        }
         if let (Some(topbar), Some(active)) = (
             &self.topbar,
             self.active_tab
                 .and_then(|id| self.tabs.iter().find(|t| t.record.id == id)),
         ) {
             let _ = topbar.evaluate_script(&format!(
-                "setAddressForce({})",
+                "activateAddress({}, {})",
+                active.record.id.0,
                 js_str(address_display(&active.record.url))
             ));
         }
@@ -2858,7 +2886,14 @@ impl App {
                 raw.go_to_back_forward_list_item(&item);
                 self.tabs[idx].saved_navigation = None;
             } else if self.tabs[idx].local_start {
-                // Preserve a real Back entry, without loading a site in the UI process.
+                // Allocate the native surface while typing. Keep it hidden and
+                // load only the local Back entry until the user submits.
+                if _prepare {
+                    let (width, height) = page.size.to_logical::<i32>(1.0).into();
+                    raw.set_sensitive(false);
+                    window.set_view_bounds(&view, view_rect(-width, 0, width, height));
+                    view.set_visible(true)?;
+                }
                 view.load_url(NEW_TAB_DOCUMENT)?;
                 if _prepare {
                     self.prepared = Some(PreparedSite {
@@ -2883,6 +2918,16 @@ impl App {
         let tab = &mut self.tabs[idx];
         tab.record.attach_renderer(handle, now_s())?;
         #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt;
+            use wry::WebViewExtUnix;
+            let proxy = self.proxy.clone().expect("event loop before views");
+            let id = tab.record.id;
+            view.webview().connect_web_process_terminated(move |_, _| {
+                let _ = proxy.send_event(UserEvent::RendererStopped(id, handle));
+            });
+        }
+        #[cfg(target_os = "linux")]
         if std::mem::take(&mut tab.local_start) {
             tab.record.mark_active(now_s())?;
         }
@@ -2900,6 +2945,7 @@ impl App {
         url: Option<String>,
         profile: ProfileId,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        let profile = if self.private_window { PRIVATE } else { profile };
         let previous = self.active_tab;
         let id = TabId(self.next_tab_id);
         self.next_tab_id += 1;
@@ -2952,13 +2998,13 @@ impl App {
             self.prepared = None;
         }
         self.active_tab = Some(id);
-        self.layout_all();
-        self.sync_chrome();
         self.force_active_address();
-        self.save_session_if_changed();
         if start == NEW_TAB_URL {
             self.focus_address();
         }
+        self.layout_all();
+        self.sync_chrome();
+        self.save_session_if_changed();
         Ok(())
     }
 
@@ -3031,8 +3077,15 @@ impl App {
         if self.peek_tab == Some(id) {
             self.close_peek();
         }
+        #[cfg(target_os = "linux")]
+        if self.prepared.as_ref().is_some_and(|p| p.tab == id) {
+            self.prepared = None;
+        }
         if let Some(pos) = self.tabs.iter().position(|t| t.record.id == id) {
             let removed = self.tabs.remove(pos);
+            if let Some(bar) = self.topbar.as_ref().filter(|_| self.topbar_ready) {
+                let _ = bar.evaluate_script(&format!("forgetAddress({})", id.0));
+            }
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             if removed.view.is_some() {
                 self.last_tab_drop = Some(Instant::now());
@@ -3112,6 +3165,9 @@ impl App {
     }
 
     fn edit_space(&mut self, id: u64, name: String) -> Result<u64, &'static str> {
+        if self.private_window || self.session_locked {
+            return Err("Workspaces cannot be saved in this window.");
+        }
         if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
             return Err("Use a workspace name of 1 to 40 characters.");
         }
@@ -3349,12 +3405,15 @@ impl App {
             .tabs
             .iter()
             .filter(|t| t.record.profile_id != PRIVATE)
-            .map(|t| session::SessionTab {
-                id: t.record.id.0,
-                url: t.record.url.clone(),
-                title: t.record.title.clone(),
-                pinned: t.record.pinned,
-                space_id: t.record.space_id.0,
+            .map(|t| {
+                let (url, title) = session_page(&t.record.url, &t.record.title);
+                session::SessionTab {
+                    id: t.record.id.0,
+                    url: url.to_owned(),
+                    title: title.to_owned(),
+                    pinned: t.record.pinned,
+                    space_id: t.record.space_id.0,
+                }
             })
             .collect();
         session::SessionData {
@@ -3378,8 +3437,8 @@ impl App {
             || saved.tabs.iter().zip(tabs).any(|(old, tab)| {
                 let t = &tab.record;
                 old.id != t.id.0
-                    || old.url != t.url
-                    || old.title != t.title
+                    || ((old.url != t.url || old.title != t.title)
+                        && (old.url.as_str(), old.title.as_str()) != session_page(&t.url, &t.title))
                     || old.pinned != t.pinned
                     || old.space_id != t.space_id.0
             })
@@ -3387,7 +3446,11 @@ impl App {
 
     fn save_session_if_changed(&mut self) {
         // Compare borrowed metadata before cloning or serializing hundreds of idle tabs.
-        if self.tabs.is_empty() || !self.session_changed() {
+        if self.private_window
+            || self.session_locked
+            || self.tabs.is_empty()
+            || !self.session_changed()
+        {
             return;
         }
         let data = self.session_data();
@@ -3399,7 +3462,14 @@ impl App {
 
     /// Restore metadata only. Startup decides which tab to render first.
     fn restore_session_data(&mut self) -> Option<TabId> {
-        let data = session::load()?;
+        let data = match session::load() {
+            Ok(data) => data?,
+            Err(err) => {
+                self.session_locked = true;
+                eprintln!("[ruzt] session unreadable; saving disabled: {err}");
+                return None;
+            }
+        };
         let mut ids = std::collections::HashSet::new();
         let spaces: Vec<_> = data
             .spaces
@@ -3423,11 +3493,15 @@ impl App {
             self.active_space = data.active_space;
         }
         let mut seen = std::collections::HashSet::new();
-        for st in data.tabs {
+        for mut st in data.tabs {
             if st.id == 0 || st.id >= 1 << 53 || !seen.insert(st.id) {
                 continue;
             }
             let id = TabId(st.id);
+            if session_page(&st.url, &st.title).0 != st.url {
+                st.url = NEW_TAB_URL.to_string();
+                st.title.clear();
+            }
             let mut rec = TabRecord::new_saved(
                 id,
                 ProfileId(1),
@@ -3436,11 +3510,7 @@ impl App {
                 } else {
                     self.active_space
                 }),
-                if st.url == "ruzt://extensions" {
-                    NEW_TAB_URL.to_string()
-                } else {
-                    st.url
-                },
+                st.url,
                 now_s(),
             );
             if st.title != rec.url {
@@ -3967,9 +4037,11 @@ impl App {
                         .take()
                         .filter(|p| p.tab == app.tabs[index].record.id)
                     {
+                        use gtk::prelude::WidgetExt;
                         use webkit2gtk::WebViewExt;
                         use wry::WebViewExtUnix;
                         let raw = prepared.view.webview();
+                        raw.set_sensitive(true);
                         app.tabs[index]
                             .update_capture(&app.settings, favicon_origin(&url).as_deref());
                         if raw.is_loading() {
@@ -4020,7 +4092,7 @@ impl App {
                     if let Some(view) = &tab.view {
                         #[cfg(target_os = "linux")]
                         if tab.load_failed {
-                            if let Err(err) = view.load_url(&tab.record.url) {
+                            if let Err(err) = view.load_url(tab_document(&tab.record.url)) {
                                 eprintln!("[ruzt] retry failed: {err}");
                             }
                             return;
@@ -4218,6 +4290,26 @@ impl App {
                         app.sync_chrome();
                     }
                 }
+            }
+            #[cfg(target_os = "linux")]
+            UserEvent::RendererStopped(id, handle) => {
+                let Some(tab) = app.tabs.iter_mut().find(|t| {
+                    t.record.id == id && t.record.renderer == Some(handle) && !t.load_failed
+                }) else {
+                    return;
+                };
+                // Never replay a form submission or loop on a crashing site.
+                tab.load_failed = true;
+                tab.record.has_active_media = false;
+                tab.record.title = "Page stopped".into();
+                if let Some(view) = &tab.view {
+                    let _ = view.load_html(
+                        "<!doctype html><meta name=color-scheme content='light dark'>\
+                         <title>Page stopped</title><h1>Page stopped</h1>\
+                         <p>Reload to try again. Unsaved changes may have been lost.</p>",
+                    );
+                }
+                app.sync_chrome();
             }
             #[cfg(target_os = "linux")]
             UserEvent::LoadFailed { tab_id, tls, uri } => {
@@ -4426,8 +4518,27 @@ impl App {
             UserEvent::ToolbarReady => {
                 app.topbar_ready = true;
                 app.sync_chrome();
+                app.force_active_address();
+                if app.session_locked {
+                    if let Some(bar) = &app.topbar {
+                        let _ = bar.evaluate_script(
+                            "document.getElementById('session-warning').hidden=false",
+                        );
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                let queued = app.startup_keys.borrow_mut().take();
                 if app.focus_address_pending {
                     app.focus_address();
+                    #[cfg(target_os = "linux")]
+                    if let (Some(keys), Some(bar)) = (queued, &app.topbar) {
+                        use gtk::prelude::WidgetExt;
+                        use wry::WebViewExtUnix;
+                        let toolbar = bar.webview();
+                        for event in keys {
+                            toolbar.event(&event);
+                        }
+                    }
                 }
             }
             UserEvent::SidebarReady => {
@@ -4443,7 +4554,14 @@ impl App {
                 }
                 app.sync_chrome();
             }
-            UserEvent::FocusAddress => app.focus_address(),
+            UserEvent::FocusAddress => {
+                app.focus_address();
+                if let Some(bar) = app.topbar.as_ref().filter(|_| app.topbar_ready) {
+                    let _ = bar.evaluate_script("addr.select()");
+                }
+                #[cfg(target_os = "linux")]
+                app.handle(UserEvent::PrepareSite);
+            }
             #[cfg(target_os = "linux")]
             UserEvent::ViewportChanged => app.viewport_changed(),
             #[cfg(target_os = "linux")]
@@ -4975,7 +5093,8 @@ impl App {
         let private = args.next_if(|arg| arg == "--private").is_some();
         let start =
             start_url_override().or_else(|| args.next().and_then(|arg| launch_url(arg.to_str()?)));
-        let saved = self.restore_session_data();
+        self.private_window = private;
+        let saved = (!private).then(|| self.restore_session_data()).flatten();
         if private {
             self.open_tab(start.filter(|s| web_url(s).is_some()), PRIVATE)?;
         } else if let Some(start) = start {
@@ -5260,15 +5379,32 @@ fn connect_windows_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) {
 }
 
 #[cfg(target_os = "linux")]
-fn connect_linux_shortcuts(window: &gtk::ApplicationWindow, proxy: EventLoopProxy<UserEvent>) {
+fn connect_linux_shortcuts(
+    window: &gtk::ApplicationWindow,
+    proxy: EventLoopProxy<UserEvent>,
+    startup_keys: StartupKeys,
+) {
     use gtk::{
         gdk::{keys::constants, ModifierType},
         glib::Propagation,
         prelude::*,
     };
 
+    // GTK maps the window before WebKit has loaded the address input. Hold
+    // early key events only until ToolbarReady, never replay into a site.
+    let queue = move |event: &gtk::gdk::EventKey| {
+        if let Some(keys) = startup_keys.borrow_mut().as_mut() {
+            if keys.len() < 512 {
+                keys.push(event.clone());
+            }
+            Propagation::Stop
+        } else {
+            Propagation::Proceed
+        }
+    };
     let held = std::rc::Rc::new(RefCell::new(std::collections::HashSet::new()));
     let pressed = held.clone();
+    let queue_press = queue.clone();
     window.connect_key_press_event(move |window, event| {
         let mut buffer = [0; 4];
         let key = match event.keyval() {
@@ -5276,7 +5412,7 @@ fn connect_linux_shortcuts(window: &gtk::ApplicationWindow, proxy: EventLoopProx
             constants::Escape => "Escape",
             value => match value.to_unicode() {
                 Some(c) => c.encode_utf8(&mut buffer),
-                None => return Propagation::Proceed,
+                None => return queue_press(event),
             },
         };
         let state = event.state();
@@ -5284,7 +5420,7 @@ fn connect_linux_shortcuts(window: &gtk::ApplicationWindow, proxy: EventLoopProx
             && !state.intersects(ModifierType::MOD1_MASK | ModifierType::MOD5_MASK);
         let Some(action) = browser_shortcut(key, command, state.contains(ModifierType::SHIFT_MASK))
         else {
-            return Propagation::Proceed;
+            return queue_press(event);
         };
         // Do not enqueue a delayed select-all after typing has already begun.
         // Inside the toolbar WebKit can process Ctrl+L in keystroke order.
@@ -5316,7 +5452,7 @@ fn connect_linux_shortcuts(window: &gtk::ApplicationWindow, proxy: EventLoopProx
     let released = held.clone();
     window.connect_key_release_event(move |_, event| {
         released.borrow_mut().remove(&event.hardware_keycode());
-        Propagation::Proceed
+        queue(event)
     });
     window.connect_focus_out_event(move |_, _| {
         held.borrow_mut().clear();
@@ -5460,7 +5596,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = maintenance_proxy.send_event(UserEvent::MaintenanceTick);
         gtk::glib::ControlFlow::Continue
     });
-    connect_linux_shortcuts(gtk_window, proxy);
+    app.startup_keys.replace(Some(Vec::new()));
+    connect_linux_shortcuts(gtk_window, proxy, app.startup_keys.clone());
     gtk_window.show_all();
     app.window = Some(PlatformWindow::new(win, layout));
     event_loop.run(move |event, _, control_flow| match event {
@@ -5641,6 +5778,19 @@ mod tests {
         app.saved_session = Some(app.session_data());
         app.spaces[0].name = "Renamed".into();
         assert!(app.session_changed());
+    }
+
+    #[test]
+    fn session_drops_unsafe_addresses_and_their_titles() {
+        for address in [
+            "javascript:alert(1)",
+            "data:text/plain,test",
+            "https://a:secret@site.test/",
+        ] {
+            assert_eq!(session_page(address, address), (NEW_TAB_URL, ""));
+        }
+        let site = "https://example.com/project#work";
+        assert_eq!(session_page(site, "Editor"), (site, "Editor"));
     }
 
     #[test]

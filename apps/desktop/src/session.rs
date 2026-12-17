@@ -39,13 +39,20 @@ pub fn session_path() -> PathBuf {
     crate::config_dir_path().join("session.json")
 }
 
-pub fn load() -> Option<SessionData> {
-    let text = std::fs::read_to_string(session_path()).ok()?;
-    let data: SessionData = serde_json::from_str(&text).ok()?;
-    if data.version != 1 || data.tabs.is_empty() {
-        return None;
+pub fn load() -> std::io::Result<Option<SessionData>> {
+    let text = match std::fs::read(session_path()) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let data: SessionData = serde_json::from_slice(&text)?;
+    if data.version != 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Unsupported session version",
+        ));
     }
-    Some(data)
+    Ok(Some(data))
 }
 
 pub fn save(data: &SessionData) -> std::io::Result<()> {
@@ -54,10 +61,25 @@ pub fn save(data: &SessionData) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     use std::io::{BufWriter, Write};
-    let tmp = path.with_extension("json.tmp");
-    let mut out = BufWriter::new(std::fs::File::create(&tmp)?);
-    serde_json::to_writer(&mut out, data)?;
-    out.flush()?;
-    drop(out);
-    std::fs::rename(&tmp, &path)
+    // Never truncate another writer's pending snapshot or follow a stale symlink.
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&tmp)?;
+    let result = (|| {
+        let mut out = BufWriter::new(file);
+        serde_json::to_writer(&mut out, data)?;
+        out.flush()?;
+        drop(out);
+        std::fs::rename(&tmp, &path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    result
 }

@@ -1679,9 +1679,7 @@ impl App {
         ) else {
             return;
         };
-        if tab.idle_checked.replace(true) {
-            return;
-        }
+        tab.idle_checked.set(true);
         let id = tab.record.id;
         let epoch = tab.visibility_epoch.get();
         let proxy = proxy.clone();
@@ -3480,7 +3478,11 @@ impl App {
                 EvictionAction::Sleep(id) | EvictionAction::Discard(id) => id,
             };
             #[cfg(target_os = "linux")]
-            if let Some(tab) = self.tabs.iter().find(|t| t.record.id == id) {
+            if let Some(tab) = self
+                .tabs
+                .iter()
+                .find(|t| t.record.id == id && !t.idle_checked.get())
+            {
                 self.check_idle_page(tab);
             }
             #[cfg(not(target_os = "linux"))]
@@ -3688,9 +3690,10 @@ impl App {
             #[cfg(target_os = "linux")]
             UserEvent::IdlePage(id, handle, epoch) => {
                 use webkit2gtk::WebViewExt;
-                let Some(tab) = app.tabs.iter().find(|t| t.record.id == id) else {
+                let Some(index) = app.tabs.iter().position(|t| t.record.id == id) else {
                     return;
                 };
+                let tab = &app.tabs[index];
                 if tab.record.renderer != Some(handle) || tab.visibility_epoch.get() != epoch {
                     return;
                 }
@@ -3701,9 +3704,7 @@ impl App {
                     return;
                 };
                 // Native history lives in RAM only; never serialize form data to disk.
-                if let Some(tab) = app.tabs.iter_mut().find(|t| t.record.id == id) {
-                    tab.saved_navigation = Some(state);
-                }
+                app.tabs[index].saved_navigation = Some(state);
                 app.discard_tab(id.0);
             }
             #[cfg(target_os = "linux")]

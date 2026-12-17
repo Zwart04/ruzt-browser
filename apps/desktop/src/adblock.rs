@@ -377,8 +377,8 @@ pub fn init() -> HashSet<String> {
     };
     let initial = source.compile();
     eprintln!(
-        "[ruzt] adblock: {} domain rules (stale={stale})",
-        initial.host_count
+        "[ruzt] adblock: {} cached domain rules (stale={stale})",
+        initial.host_count + domains.len()
     );
     RULES.get_or_init(|| RwLock::new(Arc::new(initial)));
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -507,6 +507,17 @@ pub(crate) mod linux {
     }
 
     pub fn compile(domains: super::HashSet<String>) -> ResultFilter {
+        let has_downloads = !domains.is_empty();
+        match compile_rules(domains) {
+            Err(error) if has_downloads => {
+                eprintln!("[ruzt] downloaded filter rejected: {error}; using bundled rules");
+                compile_rules(super::HashSet::new())
+            }
+            result => result,
+        }
+    }
+
+    fn compile_rules(domains: super::HashSet<String>) -> ResultFilter {
         // Brave translates ABP syntax; WebKit enforces the compiled rules before dispatch.
         use brave_adblock::content_blocking::{CbResourceType, CbType};
         use std::fmt::Write;

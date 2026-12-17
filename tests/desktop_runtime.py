@@ -899,7 +899,11 @@ def daily_startup(exe):
             xdo('key', 'Return')
             submitted('immediate-typed')
             xdo('key', '--delay', '1', 'ctrl+l', 'type', '--delay', '2', 'unsent-project')
-            xdo('key', 'ctrl+t', 'sleep', '0.2', 'key', 'ctrl+2', 'sleep', '0.2', 'key', 'ctrl+l', 'ctrl+c', 'sleep', '0.2')
+            xdo('key', 'ctrl+t', 'type', '--delay', '1', 'next-draft')
+            xdo('key', 'ctrl+l', 'ctrl+c', 'sleep', '0.2')
+            other = subprocess.check_output(['xclip', '-o', '-selection', 'clipboard'], text=True, timeout=5)
+            assert other == 'next-draft', other
+            xdo('key', 'ctrl+2', 'sleep', '0.2', 'key', 'ctrl+l', 'ctrl+c', 'sleep', '0.2')
             draft = subprocess.check_output(['xclip', '-o', '-selection', 'clipboard'], text=True, timeout=5)
             assert draft == 'unsent-project', draft
             assert draft not in path.read_text()

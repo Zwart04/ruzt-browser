@@ -188,7 +188,7 @@ const addr = $('addr');
 let address = '', dirty = false, suggestions = [], selected = -1, request = 0;
 // Never send unsubmitted drafts to session storage, other tabs or the network.
 const drafts = new Map();
-let addressTab;
+let addressTab, openingTab = false;
 function forgetAddress(id) {
   drafts.delete(id);
   if (addressTab === id) addressTab = undefined;
@@ -196,6 +196,10 @@ function forgetAddress(id) {
 function activateAddress(id, url) {
   if (addressTab !== undefined && addressTab !== id && dirty) drafts.set(addressTab, addr.value);
   addressTab = id;
+  if (openingTab) {
+    openingTab = false;
+    if (dirty && !url) return;
+  }
   setAddressForce(url);
   if (drafts.has(id)) {
     addr.value = drafts.get(id);
@@ -371,7 +375,17 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
 if (addr) {
   addEventListener('resize', alignSuggestions);
   addEventListener('keydown', e => {
-    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
+    if (!e.ctrlKey || e.shiftKey || e.altKey || e.isComposing) return;
+    if (e.key.toLowerCase() === 't') {
+      // Keep Ctrl+T in WebKit's input queue, after the last edit to this tab
+      // and before typing or pasting in the next one.
+      e.preventDefault();
+      if (e.repeat || openingTab) return;
+      activateAddress(undefined, '');
+      openingTab = true;
+      addr.focus();
+      post('newtab');
+    } else if (e.key.toLowerCase() === 'l') {
       e.preventDefault();
       addr.focus();
       addr.select();

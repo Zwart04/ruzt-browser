@@ -4134,6 +4134,7 @@ impl App {
             UserEvent::NewTab(url) => {
                 if let Err(err) = app.add_tab(url) {
                     eprintln!("failed to open tab: {err}");
+                    app.force_active_address();
                 }
             }
             UserEvent::SwitchTab(id) => {
@@ -5431,9 +5432,8 @@ fn connect_linux_shortcuts(
         else {
             return queue_press(event);
         };
-        // Do not enqueue a delayed select-all after typing has already begun.
-        // Inside the toolbar WebKit can process Ctrl+L in keystroke order.
-        if matches!(action, UserEvent::FocusAddress)
+        // Toolbar shortcuts must not overtake queued WebKit edits.
+        if matches!(action, UserEvent::FocusAddress | UserEvent::NewTab(None))
             && window
                 .focused_widget()
                 .is_some_and(|w| w.widget_name() == "ruzt-toolbar")

@@ -6,17 +6,15 @@
 
 Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly. One shared Rust core drives system WebView2 / WKWebView / WebKitGTK / Android WebView — no Electron, no bundled Chromium, no telemetry. Free and open source under GPL-3.0-or-later.
 
-[Download v0.1.6](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
+[Download Beta 10 (v0.1.9)](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
 
-<sub>Version 0.1.6 · GPL-3.0-or-later · Windows · macOS · Linux · Android</sub>
+<sub>Beta · GPL-3.0-or-later · Windows · macOS · Linux · Android</sub>
 
 [![CI](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-> **Unreleased changes:** unified window controls, a foldable sidebar or
-> resizable top tabs, local address suggestions, an in-app release check with
-> an **Update** button, and fixes for Windows ad blocking, Linux downloads,
-> and Android navigation.
-> `v0.1.6` remains the latest published download.
+> **Test with a separate profile.** Beta 10 is not a stable release. The
+> verification branch is newer than the downloads. See [test evidence](progres.md)
+> before relying on it for daily work.
 
 <br clear="all">
 
@@ -42,9 +40,10 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
 - **First-run welcome** — a multi-step setup wizard (walking-crab
   animation, sidebar vs tab-strip, letter vs site icons, window-control
   style, start page, shortcuts) shown only on first launch.
-- **Built-in adblock** — Windows blocks requests to domains from unconditional
-  filter rules through WebView2. Linux and macOS apply cosmetic filters;
-  Ruzt does not provide network ad blocking on those platforms.
+- **Built-in adblock** — WebView2 blocks matching domains on Windows.
+  Linux uses WebKitGTK network filters for selected third-party resources
+  and ad frames. Linux and macOS also apply cosmetic filters. No network
+  blocking on macOS or guarantee against video ads.
 - **Downloads & torrents** — HTTP downloads are tracked in the sidebar
   (saved to `Downloads/Ruzt`); paste a `magnet:` link to torrent via the
   embedded librqbit engine.
@@ -63,17 +62,39 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
   the **Update** button opens the release page. No account identifier,
   no cookie, no browsing data, no background updater. Turn it off with
   `"update_check": false` in `settings.json` or `RUZT_UPDATE_CHECK=0`
-  (details in [SECURITY.md](SECURITY.md)). The published `v0.1.6` predates it.
+  (details in [SECURITY.md](SECURITY.md)).
 
 ## Platform support
 
+[Unreleased candidate `9050c8f`](https://github.com/Zwart04/ruzt-browser/actions/runs/50067155349),
+2026-12-17: Ubuntu 24.04.5/Xvfb and Debian 13.8/Xvfb passed immediate
+address input, three downloads, private storage isolation, renderer recovery
+and a 100-tab workspace restart. Weston headless passed workspace restore.
+On Ubuntu, median Enter to first local page color was 57.5 ms vs 144.4 ms
+on `e549583` (five samples each, typed URL). Immediate paste followed by
+Enter did not improve on Debian. No overall memory saving demonstrated.
+See [measurements and limits](progres.md) before trying the
+[Linux CI artifact](https://github.com/Zwart04/ruzt-browser/actions/runs/50067155349/artifacts/17124626960).
+
 | Platform | Engine | Extensions | Status |
 |---|---|---|---|
-| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | Redirect, render and local H.264 playback passed on Windows Server 2025 x64 CI (2026-12-14). YouTube required sign-in on the hosted runner. |
-| macOS | WKWebView | Injected subset | Redirect, render and local H.264 playback passed on macOS 26.7.3 arm64 CI (2026-12-14). YouTube required sign-in on the hosted runner. |
-| Linux | WebKitGTK 4.1 | Injected subset | YouTube watch page played on Debian 13 x86_64, WebKitGTK 2.54.3, with Xvfb, nested Weston 14 and headless GNOME 48 Wayland (2026-12-14). Physical GNOME retest pending. |
-| Android | System WebView | None | Navigation, local H.264 and YouTube playback passed on the Android 15 x86_64 KVM emulator on Debian 13 (2026-12-14). Physical device still untested. |
-| iOS | WKWebView | None | Shell built and installed on iOS 18.5 Simulator (macOS 15.8.3 Intel, 2026-12-14). App launch timed out; playback unverified. |
+| Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | Redirect, private launch, 100-tab restore and local H.264 passed on Windows Server 2025 x64 CI (2026-12-17). |
+| macOS | WKWebView | Injected subset | Redirect, private launch, 100-tab restore and local H.264 passed on macOS 26.7.3 arm64 CI (2026-12-17). |
+| Linux | WebKitGTK 4.1 | Injected subset | Local H.264 passed on Debian 13.8 (2.54.3) and Ubuntu 24.04.5 (2.52.6) with Xvfb, 2026-12-17. No physical GNOME or live YouTube result for this candidate. |
+| Android | System WebView | None | Navigation, Activity recreation and local H.264 passed in Android 15 x86_64 emulator on GitHub Actions (2026-12-17). No physical device result. |
+| iOS | WKWebView | None | Render, private storage and H.264 passed on retry after a startup timeout on iPhone 17 Pro Simulator (iOS 26.5, macOS 26.7.3 arm64 CI, 2026-12-17). No physical device result. |
+
+On the verification branch, `--private` starts without restoring the regular
+session. New tabs in that window stay private. In a normal window, use
+Ctrl+Shift+N for a private tab; Ctrl+T opens a regular one. Downloads and
+screenshots remain on disk. Workspaces share cookies. The session file is
+plain JSON (including URL queries and titles); use a trusted folder only.
+If **Session not saved** appears, back up the unreadable file before recovery.
+Unsubmitted address drafts stay in memory per open tab, not across restarts.
+On Debian/Xvfb, pasting into a rich text editor worked with GTK and
+`text/plain`, but not when X11 offered only `UTF8_STRING`. Authenticated
+AI sessions, DRM playback and full Chrome extension compatibility are not
+verified. Do not rely on folder sync for simultaneous edits or backups.
 
 Extension details: background/service-worker execution is **not** supported
 by the injected macOS/Linux runtime and is reported as such. See
@@ -178,21 +199,10 @@ for the Xcode simulator check. No device package is published.
 
 ## CI & releases
 
-**Downloads (v0.1.6):** the published release, with `SHA256SUMS.txt`
-beside every artifact.
-
-- **Linux — .deb**: [ruzt-browser_0.1.6_amd64.deb](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser_0.1.6_amd64.deb)
-  · `sudo apt install ./ruzt-browser_0.1.6_amd64.deb`
-- **Linux — tarball**: [ruzt-browser-0.1.6-linux-x86_64.tar.gz](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-linux-x86_64.tar.gz)
-  · extract and run `./target/release/ruzt-browser` (WebKitGTK 4.1, glibc 2.39+)
-- **Windows — .zip**: [ruzt-browser-0.1.6-windows-x86_64.zip](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-windows-x86_64.zip)
-  · unzip and run `ruzt-browser.exe`; unsigned (SmartScreen → More info → Run)
-- **macOS — .dmg**: [ruzt-browser-0.1.6-macos.dmg](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-0.1.6-macos.dmg)
-  · unsigned: right-click the app → Open on first launch
-- **Android — .apk**: [ruzt-browser-android.apk](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.6/ruzt-browser-android.apk)
-  · debug-signed for sideloading
-- [All releases](https://github.com/Zwart04/ruzt-browser/releases) ·
-  [Release page for v0.1.6](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.6)
+[Beta 10 (v0.1.9)](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9)
+includes the Linux amd64 DEB, Windows x64 Setup, Apple Silicon DMG,
+Android debug APK and `SHA256SUMS.txt`. Production signing, Apple
+notarization, physical-device checks and a 24-hour soak remain open.
 
 [Candidate media CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49237994319)
 checks presented H.264 frames separately from live YouTube playback. Passing
@@ -226,9 +236,9 @@ Next, in order:
    (reporter's GNOME Wayland machine verified normal on `v0.1.5`).
 2. macOS/Windows runtime verification on real hardware; network adblock on
    macOS where the engine exposes it.
-3. Per-profile data stores, private tabs UI, find-in-page, permissions UI.
+3. Separate workspace data stores and expand find-in-page beyond Linux.
 4. Signed packages and an opt-in signed update path.
-5. iOS build on Xcode (skeleton currently only).
+5. Test the iOS shell on physical devices.
 
 Full tiers in [`MASTER_PROMPT.md` §4.1](MASTER_PROMPT.md).
 

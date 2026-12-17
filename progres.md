@@ -1,11 +1,70 @@
 # Progres Ruzt Browser
 
-**Terakhir diperbarui:** 2026-12-14 (WIB)
-**Rilis terakhir:** `v0.1.6`. Perbaikan di bawah belum masuk paket unduhan.
+**Terakhir diperbarui:** 2026-12-17 (WIB)
+**Unduhan utama: [Beta 10 · v0.1.9](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9)**, bukan rilis stabil. Tanda tangan penerbit, notarisasi Apple, pengujian perangkat fisik dan ketahanan 24 jam belum lengkap. APK menggunakan kunci debug.
 
 > Dokumen ini adalah papan progres yang jujur. Status hanya boleh naik ke
 > **Tested** kalau ada bukti dari lingkungan yang disebutkan. Jangan merilis
 > selama checklist §6 belum lulus.
+
+### Kandidat harian `9050c8f` · 17 Desember 2026 · belum dirilis
+
+- 10 job lulus, installer dan ketahanan dilewati. macOS 26.7.3 arm64 lulus startup privat, pemulihan 100 tab dan H.264 lokal. [Simulator iPhone 17 Pro iOS 26.5](https://github.com/Zwart04/ruzt-browser/actions/runs/50067155349/job/154364498770) lulus setelah pengulangan pada SHA yang sama: 12 navigasi, 9 frame H.264 pada 1 detik dan dua peluncuran privat tanpa data sebelumnya. [Percobaan pertama](https://github.com/Zwart04/ruzt-browser/actions/runs/50067155349/job/154352796592) melewati batas render 20 detik (laporan pertama setelah 33,7 detik). Bukan bukti stabilitas pemakaian panjang.
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/50067155349) · [Linux](https://github.com/Zwart04/ruzt-browser/actions/runs/50067155349/job/154352796562) · [artefak x86_64](https://github.com/Zwart04/ruzt-browser/actions/runs/50067155349/artifacts/17124626960). SHA-256 biner `834a79c6eaef0d714f0cdf0aa140ca61217f00574940265c5886e488527af7a8`. Ubuntu 24.04.5, WebKitGTK 2.52.6/Xvfb: 40 tes desktop lulus, satu DHT publik dilewati. Core 11 dan API 1 lulus. Clippy lulus. Audit masih memperingatkan `chrono`, `proc-macro-error` dan `glib` (RUSTSEC-2024-0429).
+- Debian 13.8 x86_64/WebKitGTK 2.54.3 dan Ubuntu CI/Xvfb: ketik sejak jendela terlihat, Ctrl+T lalu ketik/Enter atau tempel, Ctrl+L/W/Shift+T, Back/Forward termasuk SPA, tiga unduhan bernama sama, dua draf alamat, draf New Tab, dua ekstensi uji, cookie dan localStorage privat termasuk popup lulus. Tidak ada permintaan tujuan selama jeda sebelum Enter. Satu peluncuran dingin sampai laporan render setelah mengetik langsung: 673,2 ms di Debian dan 3.787,8 ms di CI. Bukan median startup.
+- Restart dua kali dengan 100 tab, workspace dan pin terjaga. Weston headless CI lulus pemulihan 100 tab. `--private` dan Ctrl+T di jendela tersebut tidak mengubah berkas sesi biasa. JSON terpotong atau versi lebih baru tidak ditimpa. Setelah proses konten dihentikan, URL bertahan dan Ctrl+R memulihkan halaman tanpa kirim ulang otomatis. Draf formulir bertahan 70 detik di latar pada CI. Isi formulir dan draf alamat **tidak** dipulihkan setelah crash atau restart.
+- Pembanding `e549583` vs kandidat, Ubuntu CI/Xvfb, Memory Saver aktif, server lokal, satu pasangan pengujian. Median pintasan ke piksel: buka tab 32,2 vs 32,5 ms (7), tutup 8,6 vs 8,5 ms (7), pindah 8,3 vs 7,9 ms (12), Enter ke warna halaman 144,4 vs 57,5 ms (5, input 35 ms/karakter). Debian/Xvfb dengan fixture sama: Enter 80,7 vs 67,3 ms. Uji terpisah Debian, Enter sampai laporan dua frame (5): ketik cepat 192,8 vs 194,5 ms; tempel langsung 207,3 vs 221,8 ms. Tidak selalu lebih cepat. Renderer tambahan untuk input hilang setelah dibiarkan tanpa submit (2, 3, lalu 2 proses web termasuk UI).
+- PSS pohon proses, MiB, `e549583` vs kandidat di Ubuntu CI/Xvfb: satu editor grafis 511,5 vs 509,5; empat aktif 1.246,7 vs 1.259,8; setelah 70 detik idle 741,6 vs 742,5; setelah tiga ditutup 485,7 vs 485,2. Jumlah proses 5/8/6/5, termasuk 2/5/3/2 renderer; SwapPSS 0 pada keduanya. Dua tab yang dilepas tampil kembali dalam 374,2 dan 381,8 ms. Bukan bukti penghematan RAM.
+- Debian/Xvfb: repositori GitHub publik dan Rust Book tampil, kode multibaris di `contenteditable` bertahan saat pindah tab, Fetch lokal menerima tiga potongan data. Tempel GTK dan `text/plain` lulus; hanya `UTF8_STRING` dari xclip gagal di editor, juga di pembanding. H.264 lokal 13 frame dalam satu detik. CI memblokir skrip dan iframe iklan pihak ketiga tanpa memblokir kontrol biasa dan pihak pertama. Windows Server 2025 x64 dan emulator Android 15 x86_64 lulus navigasi serta H.264 lokal. Belum ada bukti login, layanan AI nyata, DRM, YouTube langsung, perangkat fisik atau ketahanan 24 jam. Ekstensi injeksi bukan isolasi penuh; sinkronisasi hanya folder, penulis terakhir menang.
+
+### Kandidat Linux `e549583` · 17 Desember 2026 · belum dirilis
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/50027947122): 10 job lulus setelah pengulangan simulator iOS. 39 tes desktop lulus, satu dilewati, 11 tes core lulus. X11, Wayland headless, Windows, macOS, Android emulator dan iOS simulator; bukan uji perangkat fisik, installer, atau ketahanan 24 jam.
+- [Pembanding `fc01813` dan kandidat](https://github.com/Zwart04/ruzt-browser/actions/runs/50027947122/attempts/1), Ubuntu 24.04/Xvfb: median Ctrl+T sampai warna New Tab tampil 218,4 vs 23,7 ms (7); pindah tab 7,3 vs 7,0 ms (12); Enter sampai halaman lokal tampil 22,5 vs 124,8 ms (5). Satu tab situs ditambah New Tab kosong: 466,6 vs 352,6 MiB PSS, 6 vs 5 proses. Input awal bisa menyiapkan satu renderer situs terpisah; navigasi tidak dimulai sebelum dikirim.
+- Debian 13/Xvfb WebKitGTK 2.54.3, median tiga profil baru per versi dengan satu halaman aktif: artikel sintetis dengan iframe iklan 297,8 vs 260,1 MiB PSS, widget normal tetap dimuat. Editor grafis tanpa iklan 329,2 vs 329,1 MiB, tidak ada penghematan berarti. Ctrl+T, ketik alamat lokal setelah 120 ms, Enter sampai laporan render: 713,5 vs 721,8 ms (7). Draf, Back/Forward dan isolasi privat lulus. Tidak ada klaim seluruh situs lebih cepat.
+
+### Kandidat Linux `fc01813` · 17 Desember 2026 · belum dirilis
+
+- [Perbandingan Beta 10 dan kandidat](https://github.com/Zwart04/ruzt-browser/actions/runs/50012723803/attempts/1), Ubuntu 24.04/Xvfb, Memory Saver aktif di keduanya, satu pasangan pengukuran PSS seluruh proses. Empat tab grafis setelah dimuat 1.273,1 vs 1.274,5 MiB; setelah 70 detik tanpa interaksi 1.248,4 vs 752,9 MiB (8 vs 6 proses). Dua halaman dimuat ulang dalam 392,7 dan 392,1 ms dari server lokal. Back/Forward dan draf yang diuji sebelum serta sesudah idle lulus. Bukan pengurangan RAM saat semua halaman dipakai bersamaan.
+- Debian 13/Xvfb, WebKitGTK 2.54.3: median dari pintasan ke perubahan piksel Beta 10 vs kandidat: buka tab 328,5 vs 331,5 ms (7), tutup 19,8 vs 19,4 ms (7), pindah 18,2 vs 19,0 ms (12). [Speedometer 3.1](https://browserbench.org/Speedometer3.1/) pada revisi `892f8f8`, Ryzen 5 5500U, profil baru, 10 iterasi standar: 7,30 ± 0,53. Satu sesi virtual dengan beban latar, bukan skor rilis final.
+- Daftar aktual menghasilkan 5.202 domain pihak ketiga dan 312 pengecualian CSS di cache lokal. Uji server memeriksa blokir sebelum jaringan, skrip biasa dan pihak pertama, serta iklan dinamis. Hanya sebagian sintaks filter yang didukung. Tidak setara seluruh Brave Shields.
+- 39 tes desktop lulus, satu dilewati, 11 tes core lulus. Sembilan job CI lulus; simulator iOS dibatalkan dua kali tanpa menjalankan langkah uji. Ketahanan 24 jam dan perangkat fisik belum diuji pada kandidat ini.
+
+### Kandidat desktop `f178f62` · 17 Desember 2026 · belum dirilis
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49993594613): 10 job lulus setelah pengulangan H.264 simulator iOS. Linux, macOS, Windows, emulator Android dan simulator iOS; 38 tes desktop lulus, satu dilewati. Bukan uji ketahanan atau installer.
+- Debian 13/Xvfb: setup dengan tab lama dan tanpa penanda selesai, pencarian `bahasa` setelah Escape, pemilih kategori pada 480 × 360, terjemahan Example Domain menjadi Contoh Domain di tab baru tanpa mengubah default Inggris. Task Manager tidak menawarkan pembuangan setup atau draf New Tab.
+- Median tiga pengukuran PSS pohon proses, Beta 10 vs kandidat: Debian 13/Xvfb, 100 tab tersimpan dari satu origin dengan ikon 2.705 byte, satu dimuat: 275,8 vs 273,5 MiB. Ubuntu 24.04/Xvfb, workspace 100 tab: 366,5 vs 365,8 MiB; satu tab grafis: 502,9 vs 503,1 MiB; empat: 1.281,6 vs 1.285,3 MiB; setelah tiga ditutup: 506,1 vs 506,4 MiB. Tidak ada bukti penghematan halaman grafis.
+
+### Beta 10 · 17 Desember 2026 · `c86f460`
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49974564185): 13 job lulus setelah pengulangan Android 15 emulator (UIAutomator berhenti 137) dan iOS 26.5 simulator (laporan frame H.264 dan startup simulator). iOS akhirnya menampilkan 10 frame dalam satu detik. Instalasi, render dan uninstall DEB Ubuntu 24.04 dan Setup Windows x64 lulus; DMG Apple Silicon lulus verifikasi, penyalinan dan peluncuran. Debian 13/Xvfb menjalankan isi DEB tanpa instalasi. SHA-256 keempat installer publik cocok.
+- [RAM](https://github.com/Zwart04/ruzt-browser/actions/runs/49974564185/attempts/1) Ubuntu 24.04/Xvfb, median PSS tiga pengulangan per versi, Beta 9 dibanding Beta 10: 100 tab tersimpan dengan satu halaman dimuat 383,1 vs 364,8 MiB; empat tab grafis 1.292,4 vs 1.280,2 MiB; satu tab grafis 502,9 vs 503,0 MiB. Bukan hasil ketahanan 24 jam.
+- 37 tes desktop lulus, satu dilewati. Audit dependensi lulus dengan peringatan `chrono`, `proc-macro-error` dan `glib` (RUSTSEC-2024-0429). Tidak ada installer iOS.
+
+### Kandidat `b0a4901` · 17 Desember 2026 · sebelum Beta 10
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49968793984): 10 job lulus setelah pengulangan. Linux X11/Weston, Windows WebView2, macOS WKWebView, Android 15 emulator dan iOS 26.5 simulator. 37 tes desktop lulus, satu dilewati. iOS sempat melampaui tenggat render awal (25,5 detik), lalu lulus 12 navigasi, H.264 dan isolasi penyimpanan. Belum membuktikan kestabilan perangkat fisik. Installer dan ketahanan 24 jam tidak dijalankan.
+- [Uji berpasangan](https://github.com/Zwart04/ruzt-browser/actions/runs/49968793984/attempts/1) di Ubuntu 24.04/Xvfb: median tiga sampel PSS pohon proses, Beta 9 vs kandidat. Workspace 100 tab dengan URL panjang, hanya satu dimuat: 384,1 vs 365,2 MiB. Satu halaman grafis: 503,4 vs 503,0 MiB; empat: 1.292,9 vs 1.280,4 MiB; setelah tiga ditutup: 506,7 vs 506,2 MiB. SwapPSS nol. Selisih untuk halaman berat bervariasi antar-run.
+- Tampilan desktop `9445193` (tidak berubah di `b0a4901`): Debian 13/Xvfb, WebKitGTK 2.54.3, tema terang dan gelap, jendela 480×360, setup, New Tab, pengiriman alamat lokal, siklus sidebar dan buka ulang Task Manager. Animasi kepiting berhenti setelah sambutan.
+
+### Beta 9 · 17 Desember 2026 · berdasarkan `fbb4fba`
+
+- [CI aplikasi](https://github.com/Zwart04/ruzt-browser/actions/runs/49806668060): startup privat dan redirect pada WebKitGTK, WebView2 dan WKWebView macOS. Ubuntu 24.04/Xvfb: 35 tes desktop lulus, satu dilewati; cookie, localStorage, popup privat, pengecualian CSS ekstensi dan pemulihan sesi lulus. Android 15 emulator: navigasi, H.264, pemulihan tab dan Activity. Simulator iPhone 17 Pro iOS 26.5: dua peluncuran privat tanpa data origin sebelumnya. Bukan bukti perangkat fisik.
+- Debian 13, WebKitGTK 2.54.3, Xvfb: aturan popup diblokir lalu direset, perubahan kontrol kamera/mikrofon tersimpan; perangkat tangkap tidak diuji. Satu sampel PSS seluruh proses untuk halaman lokal: 277,4 MiB (5 proses), 354,9 MiB dengan satu tab privat tambahan (6), 298,7 MiB setelah ditutup (5). SwapPSS nol. Bukan bukti penghematan atau kebocoran jangka panjang.
+- Uji Xvfb `fbb4fba` berhenti saat layanan dihentikan pukul 21.50 WIB setelah sekitar 74 menit, bukan 24 jam. PSS awal 270,5 MiB; setelah penutupan tab terakhir yang terukur, 305,0 MiB (5 proses). Mode privat Android, isolasi penuh ekstensi dan service worker ekstensi WebKit belum tersedia.
+
+### Kandidat `7240533` · 16 Desember 2026 · belum dirilis
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49798725363): 10 job lulus. Windows WebView2, macOS WKWebView, Linux WebKitGTK, Android 15 emulator dan simulator iOS menjalankan uji aplikasi. Installer dan ketahanan Linux tidak dijalankan.
+- Debian 13/Xvfb, WebKitGTK 2.54.3: menu keyboard, pintasan Workspaces, pencarian halaman, bookmark setelah restart, buka kembali tab tertutup, hapus riwayat sesi dan panel 480 px. Setelah menghapus riwayat, ketiga percobaan mengetik `performance` lengkap. Enter lalu Spasi mengubah dan menyimpan Memory Saver.
+- Android 15 emulator: pemulihan halaman aktif dan ukuran teks 125% setelah Activity dibuat ulang. Pemulihan menyimpan alamat dan judul dalam batas ukuran, bukan isi formulir atau seluruh riwayat Back. Interaksi tiap menu di perangkat fisik, Windows, macOS dan iOS belum terverifikasi. Pencarian dalam halaman desktop melalui menu baru hanya tersedia di Linux.
+
+### Kandidat `0bf3b30` · 15 Desember 2026 · belum dirilis
+
+- [Ubuntu 24.04/Xvfb](https://github.com/Zwart04/ruzt-browser/actions/runs/49556322709/job/152583750118): median tiga pengukuran per versi, urutan ABBAAB, PSS seluruh pohon proses, SwapPSS nol. Beta 8 / kandidat: satu tab grafis 503,1 / 502,8 MiB; empat tab 1.323,3 / 1.291,6 MiB (11 / 8 proses); dua detik setelah kembali ke satu tab 506,6 / 506,1 MiB (5 proses). Setiap halaman memuat raster 48 MiB, empat kanvas dan 3.000 elemen. Tidak membuktikan penghematan satu tab atau ketahanan 24 jam.
+- [CI kandidat](https://github.com/Zwart04/ruzt-browser/actions/runs/49556322709): tiga unduhan dari dua tab, pemulihan 100 tab di X11 dan Weston headless, navigasi dan H.264 desktop lulus. Android 15 emulator melepas dan memulihkan tab paling lama tidak dipakai dengan viewport awal 412×548. Windows dan macOS lulus pada runner GitHub. Uji iOS simulator [lulus sebelum perubahan khusus Android](https://github.com/Zwart04/ruzt-browser/actions/runs/49553149289/job/152572542576). Perangkat fisik belum diuji.
 
 ## 1. Arti status
 
@@ -26,7 +85,7 @@
 | **Linux X11** | **Tested**, Debian 13 x86_64 dan Ubuntu 24.04.5 CI, Xvfb (2026-12-14): redirect, unduhan berulang, pemulihan koneksi, dan H.264 lokal. Klik Update dan YouTube lulus di Debian. |
 | **Linux Wayland** | **Tested terbatas**, Debian 13 x86_64 (2026-12-14): riwayat, tab, unduhan, fullscreen/restore, pemulihan sesi pada Weston 14.0.2 nested. YouTube lulus pada Weston dan GNOME Shell 48.7 headless tanpa X11. GNOME fisik belum diuji ulang. |
 | **Android** | **Tested di emulator**, Android 15/API 35 x86_64, Debian 13/KVM (2026-12-14): APK debug, navigasi, tab, Rust JNI, H.264 lokal dan YouTube. Perangkat fisik belum diuji. |
-| **iOS** | **Implemented**, shell dikompilasi dan dipasang di simulator iOS 18.5 pada macOS 15.8.3 Intel (2026-12-14). Peluncuran melewati batas waktu; pemutaran belum terverifikasi. |
+| **iOS** | **Tested terbatas**, simulator iPhone 17 Pro, iOS 26.5, macOS 26.7.3 arm64 CI (2026-12-14): aplikasi diluncurkan, halaman dirender dan H.264 lokal diputar. Perangkat fisik dan YouTube belum diuji. |
 
 ## 3. Riwayat perbaikan desktop
 
@@ -151,7 +210,7 @@ Perubahan dari temuan itu:
 |---|---|---|
 | Minimalism (UI bersih, tanpa gradient/emoji) | **Tested** `v0.1.3` (Xvfb, 2026-12-11) | Screenshot komposit `docs/images/desktop.png`; ikon SVG. |
 | Workspaces / Spaces | **Tested** `main` (Xvfb, 2026-12-11) | Dot space dua arah; space kosong membuat tab baru; filter tab per space. |
-| Built-in adblock | **Sebagian** | Windows: intersepsi jaringan WebView2. Linux: kosmetik saja (WebKitGTK 4.1 tidak punya filter jaringan). macOS: belum ada filtering jaringan. Tidak ada klaim palsu. |
+| Built-in adblock | **Sebagian** | Windows: WebView2. Linux: filter jaringan pihak ketiga terbatas dan kosmetik. macOS: kosmetik. Tidak ada jaminan lolos deteksi. |
 | Speed | **Tested** `v0.1.3` (log startup) | Shell siap < 1 detik; sesi 100 tab hanya 1 renderer aktif. Angka emulator/Xvfb wajib diberi label. |
 | Split view | **Tested** `main` (Xvfb, 2026-12-11) | Tombol split / `Ctrl+\`; kedua pane tampil (inner 565/463) setelah perbaikan alokasi GtkFixed; on/off via keyboard berurutan berfungsi. |
 | Glance / peek | **Tested** `main` (Xvfb, 2026-12-11) | Shift+klik tab membuka overlay 62%×72%; `Esc` menutup. |
@@ -189,6 +248,40 @@ Perubahan dari temuan itu:
 
 ## 6. Gerbang verifikasi sebelum rilis berikutnya
 
+### Prarilis uji `d5d110d` · 15 Desember 2026
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49511522123): 10 job lulus. Ubuntu 24.04/Xvfb: 32 tes desktop lulus, satu diabaikan. H.264 lokal dan navigasi lulus. Uji ketahanan tidak dijalankan pada revisi ini. [Uji 1 jam `ad597f8`](https://github.com/Zwart04/ruzt-browser/actions/runs/49497464638/job/152381962759) bukan bukti untuk beta.
+- [Uji editor grafis](https://github.com/Zwart04/ruzt-browser/actions/runs/49511522123/job/152427216635): empat halaman berurutan dalam satu tab, masing-masing empat kanvas 2048×1536, raster 48 MiB dan 3.000 paragraf. PSS otomatis / Memory Saver di halaman keempat: 556,6 / 556,4 MiB; setelah Back dan Forward: 565,0 / 563,7 MiB. SwapPSS nol. Kedua mode memuat ulang halaman, sehingga tidak ada bukti penghematan signifikan pada beban ini.
+- Debian 13/Xvfb: pengaturan terang/gelap dan persistensi Memory Saver lulus. Video YouTube mencapai 55 frame pada 3,66 detik. SHA-256 biner Linux sama dengan artefak beta. [Android 15 x86_64](https://github.com/Zwart04/ruzt-browser/actions/runs/49511522123/job/152427216583): toolbar gelap RGB 23/23/26 dan terang 247/247/248, riwayat dan tab bertahan.
+- Khusus pengujian. Tidak ada tanda tangan produksi, uji fisik atau hasil 24 jam. Tiga peringatan audit tetap terbuka. Rilis stabil ditahan.
+
+### Kandidat `1e6f4fc` · 15 Desember 2026
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49500925802): 10 job lulus, termasuk 32 tes desktop (satu dilewati). Ubuntu 24.04/Xvfb: renderer New Tab kosong dilepas saat tersembunyi, tab bisa dibuka kembali, draf dan riwayat Forward bertahan. Pemulihan 100 tab, unduhan, pemblokiran jaringan dan H.264 lokal lulus. Job ketahanan tidak dijalankan untuk revisi ini.
+- [Uji A/B](https://github.com/Zwart04/ruzt-browser/actions/runs/49502515617), Ubuntu 24.04/Xvfb, biner CI `ad597f8` dan `1e6f4fc`, urutan ABBAAB. Median PSS pohon proses (MiB) tiga pengulangan per versi, SwapPSS nol: situs lokal 355,6 / 356,1; tiga New Tab tambahan, satu aktif 750,2 / 483,7; kembali ke situs tanpa menutup tab 748,7 / 358,4; split 864,2 / 603,3; setelah ditutup 359,4 / 360,5. Penghematan berlaku untuk tab kosong, bukan situs aktif. Uji kontinu dan perangkat fisik tetap terbuka. Tidak ada rilis.
+### Kandidat `ad597f8` · 15 Desember 2026
+
+- [CI cabang verifikasi](https://github.com/Zwart04/ruzt-browser/actions/runs/49497464638): 10 job nonketahanan lulus, termasuk desktop Linux/Windows/macOS, emulator Android, simulator iOS, Clippy dan audit. [Linux](https://github.com/Zwart04/ruzt-browser/actions/runs/49497464638/job/152379044186) lulus 32 tes desktop, satu tes diabaikan. Pemulihan 100 tab, video H.264, isolasi penyimpanan ekstensi dan pemblokiran jaringan lulus. Ini bukan bukti instalasi fisik.
+- Debian 13 x86_64, Xvfb 1280×800, biner CI, profil sementara dengan 22.000 domain kosmetik sintetis. Tiga pengulangan per biner, urutan ABBAAB. Median PSS pohon proses lima detik setelah render awal / empat tab / kembali ke satu tab: `e416a1c` 268,6 / 467,1 / 275,8 MiB; `ad597f8` 279,2 / 464,6 / 275,3 MiB. Jumlah proses 5 / 11 / 5 dan SwapPSS nol. Variasi antarpercobaan besar; belum ada penghematan menyeluruh yang terbukti. Model cache WebKit eksperimental `3d5fa19` tidak dipertahankan.
+- [Pages](https://github.com/Zwart04/ruzt-browser/actions/runs/49498386615) berhasil. [CI kode lama di main](https://github.com/Zwart04/ruzt-browser/actions/runs/49498386623) gagal pada render awal Linux/Windows dan pembacaan UI Android. Jangan gunakan hasil kandidat sebagai status main.
+- [Audit kandidat](https://github.com/Zwart04/ruzt-browser/actions/runs/49497464638/job/152379044444): tiga peringatan (`RUSTSEC-2026-0543`, `RUSTSEC-2024-0370`, `RUSTSEC-2024-0429`). Penandatanganan produksi, pengujian fisik dan ketahanan 24 jam belum lulus.
+
+### Riwayat pengujian
+
+- [x] [Kandidat `e416a1c`](https://github.com/Zwart04/ruzt-browser/actions/runs/49491403440), 2026-12-15: 10 job lulus, ketahanan tidak dijalankan. Ubuntu/Xvfb: 32 tes desktop lulus, DHT publik dilewati. WebKitGTK memblokir skrip iklan pihak ketiga, membiarkan dua skrip kontrol dan menyembunyikan iklan dinamis; PNG dokumen 2.400 px lulus. Windows dan macOS lulus smoke, bukan bukti kesetaraan fitur.
+- [x] Debian 13 x86_64/Xvfb WebKitGTK 2.54.3, 2026-12-15: setup, animasi, New Tab, pencarian Settings, zoom 110%, tampilan sempit dan konfirmasi terjemahan Example Domain ke Bahasa Indonesia. Median tiga sampel PSS satu halaman lokal setelah 5 detik: `2e566ae` 277,2 MiB, `e416a1c` 279,2 MiB; lima proses dan SwapPSS nol. Bukan pengukuran idle satu jam. YouTube: sesi uji dibatasi 650 MiB terkena OOM; batas 1.100 MiB lulus 23 frame pada 1,93 detik.
+- [ ] Ekspor PNG penuh hanya Linux. Retensi jangka panjang, pengujian perangkat fisik, layanan terjemahan untuk situs lain dan penandatanganan produksi belum terverifikasi.
+
+- [x] [CI `a740506`](https://github.com/Zwart04/ruzt-browser/actions/runs/49308102516) (2026-12-14): 10/10 job lulus setelah tes core macOS yang tidak mendapat runner dijalankan ulang. Dua belas navigasi dokumen lokal berurutan dan video H.264 lulus di Ubuntu 24.04.5/Xvfb, Windows Server 2025, macOS 26.7.3, emulator Android 15 x86_64 pada Ubuntu 26.04.1, dan simulator iPhone 17 Pro iOS 26.5 pada macOS 26.7.3 arm64. Ketiga desktop memulihkan 100 tab, workspace aktif dan pin. Ini uji singkat, bukan uji perangkat fisik atau pemakaian panjang.
+- [x] Biner Linux dari CI yang sama, Debian 13 x86_64 (2026-12-14): favicon khusus, workspace, pencarian Bing dan pemulihan pin lulus pada Xvfb dan Weston nested; YouTube pada Xvfb mencapai 1,38 detik dengan 20 frame.
+
+- [x] Revisi lokal setelah `4e1baff`, Debian 13 x86_64, WebKitGTK 2.54.3 (2026-12-14), Xvfb dan Weston 14 nested: favicon SVG dari halaman, nama duplikat ditolak, buat/ganti nama workspace, pencarian New Tab dengan Bing, URL langsung serta pin lama setelah restart lulus. Xvfb juga lulus perubahan tampilan, navigasi, dua unduhan, H.264 dan YouTube (16 frame, 2,28 detik). `cargo fmt`, Clippy dan 25 tes desktop lulus, satu tes torrent DHT dilewati.
+- [x] Xvfb, Debian 13 x86_64 (2026-12-14), debug satu halaman lokal: 30 kali buka/tutup panel dan tiga siklus idle 36 detik. Setelah pembukaan pertama, jumlah proses tetap 8, sebelumnya naik dari 8 menjadi 11. PSS saat dibuka ulang terakhir 226,2 MiB. Bukan bukti stabilitas jangka panjang.
+- [ ] Google, GitHub, Wikipedia, Mozilla, Google Earth dan YouTube memuat halaman dan ikon di Xvfb. DuckDuckGo ditolak karena jaringan memberi sertifikat `internetbaik.telkomsel.com`; `curl` juga menolak nama host. Uji ulang melalui jaringan dengan sertifikat valid. Interaksi visual workspace di Windows/macOS belum diuji.
+
+- [x] [Kandidat `4e1baff`, 10/10 job](https://github.com/Zwart04/ruzt-browser/actions/runs/49297459913), 2026-12-14: render dan H.264 lokal di Ubuntu 24.04.5/Xvfb, Windows Server 2025, macOS 26.7.3, emulator Android 15 x86_64 (Ubuntu 26.04.1) dan simulator iPhone 17 Pro iOS 26.5 (macOS 26.7.3 arm64). Ubuntu juga memeriksa ketikan langsung setelah Ctrl+T dan penyimpanan dua ekstensi. 23 tes desktop dan 10 tes core/API lulus; uji torrent DHT publik tidak dijalankan.
+- [ ] Rilis ditahan: verifikasi UI fisik, pemutaran panjang dan batas keamanan ekstensi masih terbuka. Tinjau tiga peringatan dependensi (lihat `SECURITY.md`).
+
 - [x] Debian 13 x86_64 (2026-12-14): build debug, `cargo fmt --all -- --check`, Clippy desktop `-D warnings`, 17 tes desktop lulus (1 tes torrent jaringan diabaikan), cek sintaks JavaScript dan Python, serta `actionlint` untuk CI.
 - [x] [CI kandidat `fc63a09`](https://github.com/Zwart04/ruzt-browser/actions/runs/49218282826): 9/9 job lulus. Windows membuktikan redirect dan render dengan cache lama; aturan EasyPrivacy bersyarat tidak lagi dianggap blokir untuk seluruh domain. Cache lama diabaikan dan diganti saat penyegaran daftar berhasil.
 - [x] Debian 13 x86_64 (2026-12-14): Xvfb lulus redirect, dua unduhan dan pemulihan koneksi. Weston nested lulus Back/Forward, tab, unduhan, fullscreen/restore dan pemulihan sesi tanpa `DISPLAY` pada klien.
@@ -196,27 +289,45 @@ Perubahan dari temuan itu:
 - [x] Biner Linux kandidat CI membutuhkan maksimal `GLIBC_2.39`; `.deb` kandidat diekstrak dan binernya berhasil merender di Debian 13/Xvfb (2026-12-14), tanpa instalasi. Tarball publik `v0.1.6` lolos checksum dan berjalan dari `./target/release/ruzt-browser`.
 - [x] APK debug CI memuat JNI untuk `arm64-v8a` dan `x86_64`; smoke Android 15 x86_64 lulus pada host Ubuntu 26.04.1 (2026-12-14). ABI ARM64 belum diuji di perangkat.
 - [x] Tema gelap mengikuti preferensi sistem dan kepiting berubah antar-frame pada setup (Xvfb, Debian 13, 2026-12-12).
+- [x] Build debug `0.1.7`, Debian 13 x86_64, WebKitGTK 2.54.3 (2026-12-14): Xvfb membuktikan setup gelap dengan animasi kepiting, Google pada profil baru, tab lama tetap utuh, dan penggantian mesin pencari tersimpan setelah restart. Menu dua titik dan Settings bisa diklik di Xvfb (termasuk lebar 480 px) dan Weston 14.0.2 nested dengan klien tanpa `DISPLAY`. Respons awal yang ditunda mempertahankan warna tema sampai situs menampilkan warnanya sendiri. Perubahan UI ini belum diuji di Windows/macOS atau GNOME fisik.
+- [x] Audit debug `0.1.7`, Debian 13 x86_64/WebKitGTK 2.54.3 (2026-12-14): pada X11/Xvfb dan Weston 14.0.2 nested, setup tetap beranimasi, tab tersimpan utuh, Settings dapat dioperasikan dengan keyboard, dan klik pane split mengalihkan fokus tanpa menukar posisi. X11 juga lulus menu 480 px, Back/Forward dari New Tab dan perubahan URL satu dokumen, Reload pada URL yang sebelumnya gagal, serta dua unduhan tanpa mengganti halaman. Video lokal H.264 dan halaman tonton YouTube memajukan frame. `cargo fmt`, Clippy `-D warnings`, cek sintaks, dan 20 tes desktop lulus (1 tes torrent jaringan diabaikan). UI revisi ini belum diuji di Windows/macOS atau GNOME fisik.
 - [ ] Resize dan interaksi ulang pada GNOME Wayland fisik, termasuk skala 125% dan 150%.
 - [ ] Uji perangkat fisik dan pemasangan paket pada Windows/macOS/Android/iOS.
-- [ ] Jalankan shell iOS di simulator iPhone 16 Pro, iOS 18.5/Xcode 16.4 (macOS 15.8.3, 2026-12-14). [Runner arm64](https://github.com/Zwart04/ruzt-browser/actions/runs/49240185934/job/151484546690): build lulus, `simctl install` timeout. [Runner Intel](https://github.com/Zwart04/ruzt-browser/actions/runs/49241590051/job/151489174078): build dan instalasi lulus, `simctl launch` timeout. [Uji ulang Intel](https://github.com/Zwart04/ruzt-browser/actions/runs/49243183451/job/151494463306) kembali timeout saat instalasi dan shutdown. Tidak ada sampel frame iOS.
+- [x] [CI iOS](https://github.com/Zwart04/ruzt-browser/actions/runs/49292894064/job/151664650646), 2026-12-14: simulator iPhone 17 Pro, iOS 26.5/Xcode 26.6 pada macOS 26.7.3 arm64. Render 402×690, 9 frame H.264 pada detik 1.00. [Timeout simulator iOS 18.5](https://github.com/Zwart04/ruzt-browser/actions/runs/49243183451/job/151494463306) tetap bukti untuk lingkungan lama, bukan hasil iOS 26.5.
+- [x] [CI `bde1dd6`](https://github.com/Zwart04/ruzt-browser/actions/runs/49292894064), 2026-12-14: 10/10 job lulus. Video uji lokal melaju di Ubuntu 24.04.5/Xvfb, Windows Server 2025 x64, macOS 26.7.3 arm64, Android 15 x86_64 (emulator di Ubuntu 26.04.1) dan simulator iOS. Android juga lulus perubahan mesin pencari, tautan, tab, Back/Forward dan JNI. Uji ini tidak mencakup YouTube langsung di runner.
+- [x] `4e1baff`, Debian 13 x86_64, WebKitGTK 2.54.3 (2026-12-14): menu kanan dan tiga ikon toolbar tidak memindah tab kiri pada Xvfb dan Weston 14 nested. Tab pin tetap dapat dipilih; mode ikon, tersembunyi, penuh, Escape, fokus split, penolakan URL salah dan ketik segera setelah tab baru lulus. Dua lampiran tersimpan utuh dengan nama berbeda. Dua ekstensi uji membaca nilai masing-masing tanpa mengekspos `chrome.storage` ke halaman. Hasil ini bukan bukti isolasi penuh.
+- [x] Xvfb, Debian 13 x86_64 (2026-12-14): biner dari `.deb` debug yang diekstrak tanpa instalasi menerima magnet v1 lewat panel Downloads; 81.920 byte hasil transfer sama persis dengan sumber acak di peer libtorrent lokal. Belum menguji DHT publik atau unduhan besar. YouTube di Xvfb maju 12 frame pada posisi 1,76 detik; uji sebelumnya sempat timeout. Belum lolos uji pemutaran panjang.
+- [x] Pengukuran singkat proses beserta turunannya, debug `4e1baff` dengan satu halaman lokal di Xvfb Debian 13 (2026-12-14): PSS 387,0 MiB saat awal, 409,8 MiB setelah 30 buka/tutup, 248,3 MiB setelah 38 detik diam, 290,5 MiB setelah panel dibuka kembali. Host mengalami tekanan RAM. Bukan angka rilis atau bukti bebas kebocoran.
 - [x] Google Earth menampilkan globe 3D dan merespons zoom di Debian 13 x86_64, WebKitGTK 2.54.3, Xvfb (2026-12-14). Akselerasi GPU fisik belum diuji.
 - [x] Halaman tonton YouTube memajukan waktu dan frame pada kandidat `fc63a09` di Debian 13 x86_64, WebKitGTK 2.54.3 (2026-12-14): X11/Xvfb, Weston nested, dan GNOME 48.7 headless tanpa X11. Uji X11 terpisah merekam sinyal audio dari sink PipeWire virtual. `WEBKIT_DISABLE_DMABUF_RENDERER=1` memicu crash proses web pada kontrol WebKitGTK; override dilepas dari CI, bukan dipaksakan dari aplikasi. Uji halaman tonton pada biner publik `v0.1.6` masih sempat tertahan di `0:00`.
 - [x] Halaman tonton YouTube lulus pada APK debug kandidat `fc63a09`, Android 15 x86_64 dengan WebView 124.0.6367.219, emulator KVM pada Debian 13 (2026-12-14): 145 frame tercatat, posisi 18,34 detik, proses APK tetap hidup.
 - [x] [CI media `9e4143b`](https://github.com/Zwart04/ruzt-browser/actions/runs/49237994319) memverifikasi frame H.264 lokal pada Ubuntu 24.04.5/Xvfb, Windows Server 2025 x64, macOS 26.7.3 arm64, dan Android 15 x86_64 di Ubuntu 26.04.1 (2026-12-14).
 - [ ] YouTube lintas OS belum lulus: CI Windows/macOS/Android menerima permintaan verifikasi login dari YouTube; CI Ubuntu tidak memajukan frame dalam batas uji. Uji ulang Windows/macOS dan perangkat iOS/Android pada jaringan yang mengizinkan pemutaran. Tidak ada bypass login atau perubahan TLS.
 - [ ] Uji durasi panjang lintas platform.
+- [x] 2026-12-14, Debian 13 x86_64/Xvfb, WebKitGTK 2.54.3: `a740506` bertambah dari 7 ke 37 proses setelah 5 siklus tiga tab tambahan, video dan navigasi lokal. PSS awal 382,9 MiB; akhir 945,3 MiB ditambah SwapPSS 180,3 MiB. `cee8c0c` memutus retensi IPC GTK. Uji penutupan renderer lulus.
+- [x] [Ketahanan Linux `f0fec09`](https://github.com/Zwart04/ruzt-browser/actions/runs/49320390610/job/151765148891), Ubuntu 24.04/Xvfb, 2026-12-14: 60 menit idle satu tab lokal (PSS 557,1–558,2 MiB), lalu 30 siklus masing-masing membuka tiga tab, memutar H.264 lokal, menutup ketiganya dan memuat ulang tab awal. Empat tab: 13 proses, 1.048,7–1.116,6 MiB sebelum video. Setelah penutupan selalu 7 proses. SwapPSS 0 pada 121 sampel.
+- `f0fec09`: PSS satu tab lima detik setelah muat ulang naik dari 608,7 ke 667,8 MiB (siklus 1–30). Workflow gagal saat pembersihan profil Windows (`WinError 32`); core macOS dibatalkan. [CI `e2d5157`](https://github.com/Zwart04/ruzt-browser/actions/runs/49321515022) lulus 10/10 setelah pengulangan, tanpa uji ketahanan.
+- [x] [CI `6ac31f9`](https://github.com/Zwart04/ruzt-browser/actions/runs/49438311216), 2026-12-15, 11/11 lulus. [Ubuntu 24.04/Xvfb](https://github.com/Zwart04/ruzt-browser/actions/runs/49438311216/job/152183450630): 126 sampel PSS, SwapPSS selalu nol. Idle satu jam 498,4–499,3 MiB, empat tab 992,1–1.031,9 MiB. Setelah 30 siklus H.264 lokal dan penutupan tab, selalu kembali ke 5 proses, PSS 547,1–579,5 MiB. Lima sampel pemulihan per menit tetap 578,0 MiB.
+- [x] Debian 13 x86_64/WebKitGTK 2.54.3, 2026-12-15, Xvfb, biner CI `f0fec09` dibanding `6ac31f9`, dua siklus per biner tanpa swap terukur: PSS awal 378,4 vs 332,0 MiB; menu terbuka 436,1 vs 349,5 MiB. Build dev `6ac31f9` lulus pemulihan 100 tab, 12 navigasi dan video H.264 di Xvfb dan GNOME Shell 48.7 Wayland headless tanpa X11.
+- [x] [CI `16b8ac2`](https://github.com/Zwart04/ruzt-browser/actions/runs/49461229523), 2026-12-15: 11/11 job lulus; 28 tes desktop lulus, satu tes DHT publik dilewati. [Ketahanan Ubuntu 24.04/Xvfb](https://github.com/Zwart04/ruzt-browser/actions/runs/49461229523/job/152260828042): PSS awal 355,0 MiB; 60 menit idle 353,8–354,8 MiB; 30 siklus empat tab 819,9–856,2 MiB, video lokal 870,8–908,4 MiB; sesudah ditutup selalu lima proses; 156 sampel tanpa SwapPSS. Setelah lima menit pemulihan 402,0 MiB. Tidak ada PID tambahan dari fase video yang masih hidup. Selisih 47,0 MiB dari awal terutama di dua proses WebKit yang tetap hidup (+19,3 dan +14,7 MiB) dan aplikasi (+12,5 MiB). Ini bukan bukti penyebab kebocoran.
+- [x] Debian 13 x86_64/Xvfb, WebKitGTK 2.54.3, 2026-12-15: dua siklus lokal per biner CI, `6ac31f9` vs `16b8ac2`, PSS awal 330,4 vs 278,1 MiB, menu 348,5 vs 291,9 MiB. Magnet nonprivat dengan peer lokal menghasilkan 81.920 byte identik. Percobaan magnet privat `eafdaa8` tidak menerima data dalam 30 detik; belum terverifikasi.
+- [x] `16b8ac2`, 2026-12-15: sampel setelah render / H.264 / pemulihan 100 tab pada sesi terpisah. Windows Server 2025 WebView2, private bytes pohon proses 209,2 / 207,2 / 214,7 MiB. macOS WKWebView, RSS aplikasi saja 98,6 / 98,9 / 99,6 MiB, tanpa helper WebKit. Metrik tidak dapat dibandingkan langsung. Simulator iOS sempat melewati tenggat render di `6b6469b`, lulus pada dua revisi berikutnya.
+- [x] [Ketahanan `2724391`](https://github.com/Zwart04/ruzt-browser/actions/runs/49473886885/job/152303100554), Ubuntu 24.04/Xvfb, 2026-12-15: 157 sampel tanpa SwapPSS, 60 menit idle 352,4–353,3 MiB, 30 siklus termasuk 181,9 detik video H.264 lokal berulang. Lima proses setelah setiap siklus. PSS awal 353,5 MiB, akhir 399,2 MiB, setelah lima menit 383,4 MiB. Aplikasi utama 95,2 menjadi 94,0 MiB, dua renderer menetap bertambah 16,1 dan 14,5 MiB. Tidak ada PID tambahan dari fase video yang tersisa.
+- [x] Debian 13/Xvfb, 2026-12-15: `2724391` mengimpor berkas .torrent privat dengan pemilih GTK. Tracker dan peer lokal; 81.920 byte cocok. Magnet publik bukan jalur privat. Uji manifest GPG dengan kunci sementara menolak berkas dan manifest yang diubah. Identitas produksi belum diuji.
+- [x] [CI `2e566ae`](https://github.com/Zwart04/ruzt-browser/actions/runs/49482281742/job/152328458561), Ubuntu 24.04/Xvfb, 2026-12-15: 30 tes desktop lulus, DHT publik dilewati. Skrip iklan pihak ketiga tidak mencapai server lokal, skrip normal dan jalur pihak pertama berjalan, elemen iklan dinamis tersembunyi, artikel terlihat. Dua ekstensi menguji storage lokal/sesi, callback, tabs.query dan tabs.get. Debian 13/Xvfb: Wikipedia, GitHub, Mozilla tampil; YouTube maju 18 frame pada 1,84 detik. Hasil ini bukan bukti anti-deteksi atau pengujian iklan video.
+- [ ] Target idle 150–350 MiB belum tercapai di runner Ubuntu. Uji 24 jam `2724391` di Debian 13/Xvfb dihentikan pengaman saat RAM tersedia turun ke 1.492 MiB; bukan hasil lulus. Ulangi pada host Linux/X11 kontinu dengan `python3 -Bu tests/desktop_runtime.py <biner> --endurance 24` atau `--endurance 72`. Uji perangkat fisik dan penandatanganan produksi tetap wajib.
 - [ ] Verifikasi checksum paket rilis berikutnya dan tandatangani paket; tinjau peringatan audit sebelum publikasi.
 
-Audit CI lulus dengan pengecualian `RUSTSEC-2026-0293` dan lima peringatan, termasuk `glib` (`RUSTSEC-2024-0429`). Hasil smoke CI tidak menggantikan uji perangkat fisik.
+[Audit `eafdaa8`](https://github.com/Zwart04/ruzt-browser/actions/runs/49450941569/job/152223949209) lulus tanpa pengecualian setelah pembaruan `ringbuf` 0.5.3. Masih ada lima peringatan, termasuk `glib` (`RUSTSEC-2024-0429`). Hasil smoke CI tidak menggantikan uji perangkat fisik.
 
 ## 7. Batasan yang diketahui (jangan dihilangkan dari dokumen)
 
-- **Linux adblock jaringan**: WebKitGTK 4.1 yang terpasang tidak menyediakan simbol content-filter jaringan; hanya kosmetik. Filter jaringan menunggu adapter WebKitGTK 6.0/GTK4.
+- **Linux adblock jaringan**: `adblock-rust` dari Brave mengonversi aturan bawaan untuk WebKitGTK 4.1. Aturan jaringan terbatas pada sumber pihak ketiga tertentu. EasyList dan EasyPrivacy tambahan dipakai untuk kosmetik di Linux. Tidak setara penuh dengan Brave Shields.
 - **macOS network adblock**: belum diimplementasikan; jangan sebut sudah.
 - **Ekstensi**: Windows native WebView2; macOS/Linux runtime injeksi (content script + subset `chrome.storage`/`chrome.tabs`); background/service worker tidak didukung. Android/iOS tidak punya ekstensi.
 - **iOS**: shell eksperimental tanpa integrasi Rust, profil terpisah, atau paket perangkat yang ditandatangani.
 - **Wayland**: `v0.1.3` tidak mendukung; `v0.1.4` regresi di GNOME fraksional (§3.5). `v0.1.5` (GTK native) terverifikasi di Weston nested **dan di GNOME Wayland asli pengguna (2026-12-11, normal)**. Perangkat/driver lain tetap bisa berbeda — bila muncul crash, laporkan log terminalnya.
-- **TLS**: validasi sertifikat tidak pernah dimatikan. Jaringan ISP pengguna melakukan intersepsi TLS; halaman error Ruzt menjelaskan dan menyediakan retry/HTTP eksplisit.
+- **TLS**: validasi sertifikat tetap aktif. Pada kandidat, kesalahan sertifikat dapat dicoba ulang tanpa menawarkan penurunan ke HTTP.
 
 ## 8. Peta file penting
 
@@ -232,7 +343,7 @@ Audit CI lulus dengan pengecualian `RUSTSEC-2026-0293` dan lima peringatan, term
 | `apps/desktop/assets/topbar.html` | Address bar, tombol jendela, tab strip. |
 | `apps/desktop/assets/welcome.html` | Wizard setup + animasi kepiting. |
 | `apps/desktop/assets/error.html` | Halaman error TLS/load. |
-| `docs/images/desktop.png` | Screenshot desktop untuk README/Pages. |
+| `docs/images/desktop.png` | Screenshot desktop versi terdahulu. |
 | `.github/workflows/ci.yml` | Test + build semua platform. |
 | `.github/workflows/release.yml` | Paket rilis + checksum. |
 

@@ -91,6 +91,8 @@ enum UserEvent {
     NewTabSearch(u64, String),
     #[cfg(target_os = "linux")]
     EmptyNewTab(TabId, RendererHandle, u64),
+    #[cfg(target_os = "linux")]
+    IdlePage(TabId, RendererHandle, u64),
     Back,
     Forward,
     Reload,
@@ -260,6 +262,10 @@ struct TabView {
     shown: Cell<bool>,
     #[cfg(target_os = "linux")]
     visibility_epoch: Cell<u64>,
+    #[cfg(target_os = "linux")]
+    saved_navigation: Option<webkit2gtk::WebViewSessionState>,
+    #[cfg(target_os = "linux")]
+    idle_checked: Cell<bool>,
     #[cfg(target_os = "linux")]
     load_failed: bool,
 }
@@ -1639,6 +1645,56 @@ impl App {
         self.settings.tabstrip_h.clamp(28.0, 84.0).round() as i32
     }
 
+    #[cfg(target_os = "linux")]
+    fn idle_webview(&self, tab: &TabView) -> Option<webkit2gtk::WebView> {
+        use webkit2gtk::{MediaCaptureState, WebViewExt};
+        use wry::WebViewExtUnix;
+        if !self.can_discard(tab)
+            || tab.record.pinned
+            || tab.shown.get()
+            || tab.load_failed
+            || self.peek_tab == Some(tab.record.id)
+            || !library_url(&tab.record.url)
+        {
+            return None;
+        }
+        let raw = tab.view.as_ref()?.webview();
+        (!raw.is_loading()
+            && raw.is_web_process_responsive()
+            && raw.uri().as_deref() == Some(tab.record.url.as_str())
+            && !raw.is_playing_audio()
+            && raw.camera_capture_state() == MediaCaptureState::None
+            && raw.microphone_capture_state() == MediaCaptureState::None
+            && raw.display_capture_state() == MediaCaptureState::None)
+            .then_some(raw)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn check_idle_page(&self, tab: &TabView) {
+        use webkit2gtk::WebViewExt;
+        let (Some(raw), Some(handle), Some(proxy)) = (
+            self.idle_webview(tab),
+            tab.record.renderer,
+            self.proxy.as_ref(),
+        ) else {
+            return;
+        };
+        if tab.idle_checked.replace(true) {
+            return;
+        }
+        let id = tab.record.id;
+        let epoch = tab.visibility_epoch.get();
+        let proxy = proxy.clone();
+        // The isolated world only returns a boolean. A failed check keeps the tab live.
+        raw.run_javascript_in_world(
+            "window.ruztUntouched === true && document.hidden && document.readyState === 'complete' && !document.querySelector('iframe,frame,object,embed,video,audio,input,textarea,select,[contenteditable]') && document.designMode !== 'on'",
+            "ruzt-idle", None::<&gtk::gio::Cancellable>, move |result| {
+                if result.ok().and_then(|r| r.js_value()).is_some_and(|v| v.to_string() == "true") {
+                    let _ = proxy.send_event(UserEvent::IdlePage(id, handle, epoch));
+                }
+            });
+    }
+
     // Read the draft only after losing visibility. Never transmit search text.
     #[cfg(target_os = "linux")]
     fn check_empty_tab(&self, tab: &TabView) {
@@ -1712,6 +1768,7 @@ impl App {
                     set_windows_memory_target(view, shown);
                     #[cfg(target_os = "linux")]
                     if shown {
+                        tab.idle_checked.set(false);
                         tab.visibility_epoch
                             .set(tab.visibility_epoch.get().wrapping_add(1));
                     } else {
@@ -2095,6 +2152,15 @@ impl App {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) else {
             return;
         };
+        #[cfg(target_os = "linux")]
+        {
+            if tab.view.is_none() {
+                return;
+            }
+            tab.idle_checked.set(false);
+            tab.visibility_epoch
+                .set(tab.visibility_epoch.get().wrapping_add(1));
+        }
         let origin = favicon_origin(&url);
         let changed_origin = favicon_origin(&tab.record.url) != origin;
         if changed_origin {
@@ -2496,6 +2562,14 @@ impl App {
             if let Some(filter) = &self.network_filter {
                 filter.install(&manager);
             }
+            if !private {
+                manager.add_script(&webkit2gtk::UserScript::for_world(
+                    "window.ruztUntouched = true; for (const type of ['input','pointerdown','keydown','drop','submit']) addEventListener(type, () => { window.ruztUntouched = false; }, {capture:true, once:true});",
+                    webkit2gtk::UserContentInjectedFrames::TopFrame,
+                    webkit2gtk::UserScriptInjectionTime::Start,
+                    "ruzt-idle", &["https://*/*", "http://*/*"], &[],
+                ));
+            }
             manager.connect_script_message_received(Some("ipc"), move |_, message| {
                 if let Some(value) = message.js_value() {
                     handle_message(&value.to_string());
@@ -2653,7 +2727,16 @@ impl App {
                 });
                 true
             });
-            if url != WELCOME_SENTINEL {
+            if let Some(state) = self.tabs[idx].saved_navigation.as_ref() {
+                use webkit2gtk::BackForwardListExt;
+                raw.restore_session_state(state);
+                let item = raw
+                    .back_forward_list()
+                    .and_then(|list| list.current_item())
+                    .ok_or("Cannot restore tab navigation")?;
+                raw.go_to_back_forward_list_item(&item);
+                self.tabs[idx].saved_navigation = None;
+            } else if url != WELCOME_SENTINEL {
                 // Install error handlers before starting the first request.
                 view.load_url(tab_document(url))?;
             }
@@ -2694,6 +2777,10 @@ impl App {
             shown: Cell::new(false),
             #[cfg(target_os = "linux")]
             visibility_epoch: Cell::new(0),
+            #[cfg(target_os = "linux")]
+            saved_navigation: None,
+            #[cfg(target_os = "linux")]
+            idle_checked: Cell::new(false),
             #[cfg(target_os = "linux")]
             load_failed: false,
         });
@@ -3084,6 +3171,10 @@ impl App {
         }
         let tab = &mut self.tabs[idx];
         tab.view = None;
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            self.last_tab_drop = Some(Instant::now());
+        }
         let _ = tab.record.transition_to(TabLifecycle::Discarding);
         let _ = tab.record.transition_to(TabLifecycle::Discarded);
         self.sync_chrome();
@@ -3221,6 +3312,10 @@ impl App {
                 #[cfg(target_os = "linux")]
                 visibility_epoch: Cell::new(0),
                 #[cfg(target_os = "linux")]
+                saved_navigation: None,
+                #[cfg(target_os = "linux")]
+                idle_checked: Cell::new(false),
+                #[cfg(target_os = "linux")]
                 load_failed: false,
             });
             if id.0 >= self.next_tab_id {
@@ -3341,6 +3436,15 @@ impl App {
         let Some(active) = self.active_tab else {
             return;
         };
+        #[cfg(target_os = "linux")]
+        let reduced;
+        #[cfg(target_os = "linux")]
+        let budget = if self.history_cache {
+            budget
+        } else {
+            reduced = budget.under_pressure();
+            &reduced
+        };
         // Restored metadata cannot be evicted. Avoid copying URLs and titles
         // on every maintenance tick when only the foreground view is live.
         let live = self.tabs.iter().filter(|t| t.record.state.holds_renderer());
@@ -3371,16 +3475,18 @@ impl App {
             let id = match *action {
                 EvictionAction::Sleep(id) | EvictionAction::Discard(id) => id,
             };
+            #[cfg(target_os = "linux")]
+            if let Some(tab) = self.tabs.iter().find(|t| t.record.id == id) {
+                self.check_idle_page(tab);
+            }
+            #[cfg(not(target_os = "linux"))]
             if let Some(t) = self.tabs.iter_mut().find(|t| t.record.id == id) {
                 t.view = None; // destroy renderer first: actually frees memory
                 let _ = t.record.transition_to(TabLifecycle::Discarding);
                 let _ = t.record.transition_to(TabLifecycle::Discarded);
             }
         }
-        eprintln!(
-            "[ruzt] memory pass: planned {:?} (budget max_bg={})",
-            plan, budget.max_background_renderers
-        );
+        #[cfg(not(target_os = "linux"))]
         self.sync_chrome();
     }
 }
@@ -3574,6 +3680,27 @@ impl App {
                 } else {
                     app.sync_chrome();
                 }
+            }
+            #[cfg(target_os = "linux")]
+            UserEvent::IdlePage(id, handle, epoch) => {
+                use webkit2gtk::WebViewExt;
+                let Some(tab) = app.tabs.iter().find(|t| t.record.id == id) else {
+                    return;
+                };
+                if tab.record.renderer != Some(handle) || tab.visibility_epoch.get() != epoch {
+                    return;
+                }
+                let Some(raw) = app.idle_webview(tab) else {
+                    return;
+                };
+                let Some(state) = raw.session_state() else {
+                    return;
+                };
+                // Native history lives in RAM only; never serialize form data to disk.
+                if let Some(tab) = app.tabs.iter_mut().find(|t| t.record.id == id) {
+                    tab.saved_navigation = Some(state);
+                }
+                app.discard_tab(id.0);
             }
             #[cfg(target_os = "linux")]
             UserEvent::EmptyNewTab(id, handle, epoch) => {
@@ -5177,6 +5304,10 @@ mod tests {
             #[cfg(target_os = "linux")]
             visibility_epoch: Cell::new(0),
             #[cfg(target_os = "linux")]
+            saved_navigation: None,
+            #[cfg(target_os = "linux")]
+            idle_checked: Cell::new(false),
+            #[cfg(target_os = "linux")]
             load_failed: false,
         });
         for tasks in [false, true] {
@@ -5212,6 +5343,10 @@ mod tests {
                 block_capture: Default::default(),
                 #[cfg(target_os = "linux")]
                 visibility_epoch: Cell::new(0),
+                #[cfg(target_os = "linux")]
+                saved_navigation: None,
+                #[cfg(target_os = "linux")]
+                idle_checked: Cell::new(false),
                 #[cfg(target_os = "linux")]
                 load_failed: false,
             });
@@ -5253,6 +5388,10 @@ mod tests {
             #[cfg(target_os = "linux")]
             visibility_epoch: Cell::new(0),
             #[cfg(target_os = "linux")]
+            saved_navigation: None,
+            #[cfg(target_os = "linux")]
+            idle_checked: Cell::new(false),
+            #[cfg(target_os = "linux")]
             load_failed: false,
         });
         app.saved_session = Some(app.session_data());
@@ -5286,6 +5425,10 @@ mod tests {
                 block_capture: Default::default(),
                 #[cfg(target_os = "linux")]
                 visibility_epoch: Cell::new(0),
+                #[cfg(target_os = "linux")]
+                saved_navigation: None,
+                #[cfg(target_os = "linux")]
+                idle_checked: Cell::new(false),
                 #[cfg(target_os = "linux")]
                 load_failed: false,
             });

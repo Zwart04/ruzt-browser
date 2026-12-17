@@ -310,6 +310,16 @@ pub fn keep_history_cache(total_mib: u64, available_mib: u64, enabled: bool) -> 
 }
 
 impl MemoryBudget {
+    /// Keep one warm background slot and allow a minute for quick tab switches.
+    pub fn under_pressure(&self) -> Self {
+        Self {
+            max_background_renderers: self.max_background_renderers.min(1),
+            discard_after_s: self.discard_after_s.min(60),
+            sleep_after_s: self.sleep_after_s.min(60),
+            ..self.clone()
+        }
+    }
+
     /// Initial tiers from MASTER_PROMPT §10, refined by mode.
     /// RAM alone never kills workloads: this only *permits* eviction
     /// planning, and protected/active/visible tabs are always excluded.
@@ -563,6 +573,22 @@ mod tests {
         assert!(keep_history_cache(8192, 1536, false));
         assert!(keep_history_cache(65536, 4096, true));
         assert!(!keep_history_cache(4096, 500, true));
+    }
+
+    #[test]
+    fn saver_keeps_recent_tab_and_never_reclaims_protected_work() {
+        let mut tabs: Vec<_> = (1..=8).map(|i| background(i, i)).collect();
+        tabs[0].has_active_media = true;
+        tabs[1].pinned = true;
+        tabs[2].has_download_or_upload = true;
+        tabs[3].protected = true;
+        let budget = MemoryBudget::for_system(8192, PerformanceMode::Balanced).under_pressure();
+        assert!(plan_eviction(&tabs, 65, TabId(8), &[TabId(5)], &budget, false).is_empty());
+        assert_eq!(
+            plan_eviction(&tabs, 66, TabId(8), &[TabId(5)], &budget, false),
+            [EvictionAction::Discard(TabId(6))]
+        );
+        assert!(plan_eviction(&[background(1, 0)], 600, TabId(2), &[], &budget, false).is_empty());
     }
 
     #[test]

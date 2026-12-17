@@ -84,6 +84,17 @@ video.src ='''))
             self.end_headers()
             self.wfile.write(b'(window.loaded ||= []).push(new URL(document.currentScript.src).hostname);')
             return
+        if self.path == '/draft-check':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><input autofocus><script>
+                fetch('/probe/form-ready');
+                document.querySelector('input').onkeydown = e => {
+                    if (e.key === 'Enter') fetch('/probe/draft-' + e.target.value);
+                };
+            </script>''')
+            return
         if self.path.startswith('/gallery-'):
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -539,7 +550,7 @@ def measure_workspace(exe):
             browser.terminate()
             browser.wait(timeout=10)
 
-def measure_tabs(exe):
+def measure_tabs(exe, idle, verify):
     def xdo(*args):
         return subprocess.check_output(['xdotool', *args], text=True, timeout=10).strip()
 
@@ -548,6 +559,8 @@ def measure_tabs(exe):
         env = profile_env(root, url + '/gallery-1')
         config = root / 'config/ruzt'
         config.mkdir()
+        if idle:
+            (config / 'settings.json').write_text(json.dumps({'memory_saver': True}))
         (config / 'adblock-cache.json').write_text(json.dumps({
             'version': 2, 'fetched_at': int(time.time()), 'hosts': [],
             'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
@@ -564,10 +577,41 @@ def measure_tabs(exe):
                 assert event.startswith(f'editor/gallery-{page}/'), event
                 if page in (1, 4):
                     sample_memory(browser, f'Gallery tabs={page}')
+            if idle:
+                # Keep the foreground drawing and one recent tab resident.
+                # Both builds get the same idle interval, without synthetic clocks.
+                time.sleep(70)
+                sample_memory(browser, 'Gallery idle')
+                assert_saved_address(root, url + '/gallery-4', tab_count=4)
+                if verify:
+                    xdo('key', 'ctrl+1')
+                    assert events.get(timeout=20) == 'editor/gallery-1/false'
+                    xdo('key', 'ctrl+2')
+                    assert events.get(timeout=20) == 'editor/gallery-2/false'
+                    xdo('mousemove', '--window', window, '116', '27', 'click', '1')
+                    assert_saved_address(root, 'ruzt://newtab', tab_count=4)
+                    xdo('sleep', '0.4', 'mousemove', '--window', window, '144', '27', 'click', '1')
+                    assert events.get(timeout=20).startswith('editor/gallery-2/')
+                    xdo('key', 'ctrl+4')
+                    assert_saved_address(root, url + '/gallery-4', tab_count=4)
+                    print('Idle graphics tabs repainted; Back and Forward restored')
             for page in (3, 2, 1):
                 xdo('key', 'ctrl+w')
                 assert_saved_address(root, url + f'/gallery-{page}', tab_count=page)
             sample_memory(browser, 'Gallery recovered')
+            if idle and verify:
+                xdo('key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/draft-check')
+                xdo('key', 'Return')
+                assert events.get(timeout=20) == 'form-ready'
+                xdo('sleep', '0.5', 'mousemove', '--window', window, '269', '62', 'click', '1', 'type', 'unsaved')
+                for _ in range(2):
+                    xdo('key', 'ctrl+t', 'sleep', '0.6', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/gallery-5')
+                    xdo('key', 'Return')
+                    assert events.get(timeout=20).startswith('editor/gallery-5/')
+                time.sleep(70)
+                xdo('key', 'ctrl+1', 'sleep', '0.6', 'mousemove', '--window', window, '269', '62', 'click', '1', 'key', 'Return')
+                assert events.get(timeout=10) == 'draft-unsaved'
+                print('Inactive form retained unsaved input')
         finally:
             browser.terminate()
             browser.wait(timeout=10)
@@ -948,6 +992,7 @@ def main():
     mode.add_argument("--x11-navigation", action="store_true")
     mode.add_argument("--history-memory", action="store_true")
     mode.add_argument("--tab-memory", action="store_true")
+    mode.add_argument('--idle-tabs', choices=['baseline', 'verify'])
     mode.add_argument("--workspace-memory", action="store_true")
     mode.add_argument("--endurance", nargs="?", type=int, const=1, choices=(1, 24, 72),
                       help="Linux/X11 soak hours including initial idle, followed by five minutes recovery")
@@ -959,8 +1004,8 @@ def main():
     exe = args.browser.resolve(strict=True)
     if args.workspace_memory:
         return measure_workspace(exe)
-    if args.tab_memory:
-        return measure_tabs(exe)
+    if args.tab_memory or args.idle_tabs:
+        return measure_tabs(exe, args.idle_tabs is not None, args.idle_tabs == 'verify')
     if args.history_memory:
         return compare_history_cache(exe)
     with smoke_profile() as folder, web_fixture() as (url, events):

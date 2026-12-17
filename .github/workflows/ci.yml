@@ -82,27 +82,24 @@ jobs:
           trap 'kill "$compositor"; wait "$compositor" || true' EXIT
           for i in {1..50}; do test -S "$XDG_RUNTIME_DIR/ruzt-test" && break; sleep .1; done
           env -u DISPLAY GDK_BACKEND=wayland WAYLAND_DISPLAY=ruzt-test dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --restore
-      - name: Download Beta 10 for the memory comparison
-        if: github.ref == 'refs/heads/verify/b10-settings'
+      - name: Download previous candidate for the memory comparison
+        if: github.ref == 'refs/heads/verify/heavy-memory'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: 49974564185
-          artifact-ids: 17080870655
+          run-id: 49993594613
+          artifact-ids: 17087674682
           merge-multiple: true
           path: baseline
-      - name: Compare graphics tabs and large workspaces against Beta 10
-        if: github.ref == 'refs/heads/verify/b10-settings'
+      - name: Compare active and idle graphics tabs with Memory Saver enabled
+        if: github.ref == 'refs/heads/verify/heavy-memory'
         env:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '1'
         run: |
           chmod +x baseline/ruzt-browser
-          for version in baseline target/release target/release baseline baseline target/release; do
-            echo "Gallery build=$version"
-            xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py "$version/ruzt-browser" --tab-memory
-            xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py "$version/ruzt-browser" --workspace-memory
-          done
+          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py baseline/ruzt-browser --idle-tabs baseline
+          xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --idle-tabs verify
       - name: Test live YouTube in WebKitGTK
         if: env.RUZT_LIVE_PLAYBACK == 'true'
         env:

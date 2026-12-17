@@ -50,8 +50,8 @@ class Fixture(BaseHTTPRequestHandler):
     download = b"Ruzt download check\n"
 
     def do_GET(self):
-        if self.path == '/first' and getattr(self.server, 'report_start', False):
-            self.server.events.put('first-request')
+        if self.path in ('/first', '/media') and getattr(self.server, 'report_start', False):
+            self.server.events.put(self.path[1:] + '-request')
         if self.path.startswith("/probe/"):
             self.server.events.put(self.path.removeprefix("/probe/"))
             self.send_response(204)

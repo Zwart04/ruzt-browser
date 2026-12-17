@@ -90,9 +90,10 @@ def main():
                 # the actual page and playback deadlines separate.
                 launch_args = ['--private'] if address.endswith('/isolation-private') else []
                 print(simctl("launch", "--terminate-running-process", udid, bundle, *launch_args, env=env, timeout=180))
-                if address == url + '/first':
-                    # simctl returns before the cold WebContent process requests its first URL.
-                    assert events.get(timeout=60) == 'first-request'
+                # A new process launches for each case. Charge cold WebContent
+                # startup separately, keeping the 20s render and frame deadlines.
+                if address in (url + '/first', url + '/media'):
+                    assert events.get(timeout=60) == address.rsplit('/', 1)[1] + '-request'
                 check(events)
         finally:
             try:

@@ -97,9 +97,10 @@ video.src ='''))
             self.send_header('Content-Type', 'text/html')
             self.end_headers()
             self.wfile.write(b'''<!doctype html><input autofocus><script>
-                fetch('/probe/form-ready');
-                document.querySelector('input').onkeydown = e => {
-                    if (e.key === 'Enter') fetch('/probe/draft-' + e.target.value);
+                const input = document.querySelector('input');
+                input.addEventListener('focus', () => fetch('/probe/form-focused'), {once:true});
+                input.onkeydown = e => {
+                    if (e.key === 'Enter') fetch('/probe/draft-' + input.value);
                 };
             </script>''')
             return
@@ -685,15 +686,19 @@ def measure_tabs(exe, idle, verify):
             if idle and verify:
                 xdo('key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/draft-check')
                 xdo('key', 'Return')
-                assert events.get(timeout=20) == 'form-ready'
-                xdo('sleep', '0.5', 'mousemove', '--window', window, '269', '62', 'click', '1', 'type', 'unsaved')
+                assert events.get(timeout=20) == 'form-focused'
+                xdo('type', '--delay', '60', 'unsaved')
+                xdo('key', 'Return')
+                before = events.get(timeout=10)
+                assert before == 'draft-unsaved', before
                 for _ in range(2):
                     xdo('key', 'ctrl+t', 'sleep', '0.6', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/gallery-5')
                     xdo('key', 'Return')
                     assert events.get(timeout=20).startswith('editor/gallery-5/')
                 time.sleep(70)
                 xdo('key', 'ctrl+1', 'sleep', '0.6', 'mousemove', '--window', window, '269', '62', 'click', '1', 'key', 'Return')
-                assert events.get(timeout=10) == 'draft-unsaved'
+                after = events.get(timeout=10)
+                assert after == before, after
                 print('Inactive form retained unsaved input')
         finally:
             browser.terminate()

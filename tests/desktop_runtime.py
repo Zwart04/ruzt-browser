@@ -514,6 +514,26 @@ def sample_memory(browser, label):
     print(f'{label} processes={processes} PSS={pss/1024:.1f} MiB SwapPSS={swap/1024:.1f} MiB')
 
 
+def measure_workspace(exe):
+    with smoke_profile() as folder, web_fixture() as (url, events):
+        root = Path(folder)
+        env = profile_env(root, url)
+        env.pop('RUZT_START_URL')
+        path, spaces, tabs = restore_fixture(root, url)
+        # Saved searches in the visible workspace, not 99 unloaded tabs in another space.
+        for tab in tabs[:-1]:
+            tab['space_id'] = 4
+            tab['url'] += '?filter=' + 'category=landscape&' * 50
+        path.write_text(json.dumps(dict(version=1, active_space=4, active_tab=100, spaces=spaces, tabs=tabs)))
+        browser = subprocess.Popen([exe], cwd=root, env=env)
+        try:
+            assert_navigation_cycle(events)
+            assert_workspace_restored((path, spaces, tabs), url)
+            sample_memory(browser, 'Workspace tabs=100')
+        finally:
+            browser.terminate()
+            browser.wait(timeout=10)
+
 def measure_tabs(exe):
     def xdo(*args):
         return subprocess.check_output(['xdotool', *args], text=True, timeout=10).strip()
@@ -916,6 +936,7 @@ def main():
     mode.add_argument("--x11-navigation", action="store_true")
     mode.add_argument("--history-memory", action="store_true")
     mode.add_argument("--tab-memory", action="store_true")
+    mode.add_argument("--workspace-memory", action="store_true")
     mode.add_argument("--endurance", nargs="?", type=int, const=1, choices=(1, 24, 72),
                       help="Linux/X11 soak hours including initial idle, followed by five minutes recovery")
     mode.add_argument("--media", action="store_true")
@@ -924,6 +945,8 @@ def main():
     mode.add_argument("--youtube", action="store_true")
     args = parser.parse_args()
     exe = args.browser.resolve(strict=True)
+    if args.workspace_memory:
+        return measure_workspace(exe)
     if args.tab_memory:
         return measure_tabs(exe)
     if args.history_memory:

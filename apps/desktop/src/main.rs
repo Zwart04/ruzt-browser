@@ -990,6 +990,24 @@ fn tab_document(url: &str) -> &str {
     }
 }
 
+fn eviction_record(tab: &TabRecord) -> TabRecord {
+    TabRecord {
+        url: String::new(),
+        title: String::new(),
+        original_pinned_url: None,
+        protected: tab.protected || matches!(tab.url.as_str(), NEW_TAB_URL | WELCOME_SENTINEL),
+        ..*tab
+    }
+}
+
+// Keep page-controlled titles bounded in session snapshots and UI messages.
+fn short_title(title: &str) -> &str {
+    match title.char_indices().nth(256) {
+        Some((end, _)) => &title[..end],
+        None => title,
+    }
+}
+
 fn tab_title(tab: &TabRecord) -> std::borrow::Cow<'_, str> {
     if !tab.title.is_empty() && tab.title != tab.url {
         return tab.title.as_str().into();
@@ -1709,22 +1727,44 @@ impl App {
                 .any(|(id, _, _)| *id == 0)
     }
 
-    fn tab_json(&self, t: &TabView, icons: bool) -> String {
-        let on = Some(t.record.id) == self.active_tab;
+    fn tab_json(&self, t: &TabView, tasks: bool) -> String {
+        let record = &t.record;
+        let title = tab_title(record);
+        let title = if record.profile_id == PRIVATE {
+            format!("Private · {title}").into()
+        } else {
+            title
+        };
+        if tasks {
+            return format!(
+                "{{\"id\":{},\"title\":{},\"state\":\"{:?}\",\"live\":{},\"discardable\":{}}}",
+                record.id.0,
+                js_str(&title),
+                record.state,
+                t.view.is_some(),
+                self.can_discard(t),
+            );
+        }
+        let glyph = match record.url.as_str() {
+            NEW_TAB_URL => "plus",
+            WELCOME_SENTINEL => "home",
+            _ => "",
+        };
+        let icon = if self.settings.tab_icons == "site" {
+            t.icon.as_deref().unwrap_or("")
+        } else {
+            ""
+        };
         format!(
-            "{{\"id\":{},\"url\":{},\"title\":{},\"on\":{},\"pinned\":{},\"muted\":{},\"audioControl\":{},\"state\":{},\"live\":{},\"discardable\":{},\"est\":{},\"icon\":{}}}",
-            t.record.id.0,
-            js_str(&t.record.url),
-            js_str(&if t.record.profile_id == PRIVATE { format!("Private · {}", tab_title(&t.record)).into() } else { tab_title(&t.record) }),
-            on,
-            t.record.pinned,
-            t.record.muted,
-            cfg!(not(target_os = "linux")) || t.record.has_active_media || t.record.muted,
-            js_str(&format!("{:?}", t.record.state)),
-            t.view.is_some(),
-            self.panel == Some(Panel::Tasks) && self.can_discard(t),
-            t.record.estimated_renderer_mib.map(|v| v.to_string()).unwrap_or_else(|| "null".to_string()),
-            js_str(if icons { t.icon.as_deref().unwrap_or("") } else { "" })
+            "{{\"id\":{},\"title\":{},\"on\":{},\"pinned\":{},\"muted\":{},\"audioControl\":{},\"glyph\":\"{}\",\"icon\":{}}}",
+            record.id.0,
+            js_str(&title),
+            Some(record.id) == self.active_tab,
+            record.pinned,
+            record.muted,
+            cfg!(not(target_os = "linux")) || record.has_active_media || record.muted,
+            glyph,
+            js_str(icon),
         )
     }
 
@@ -1813,7 +1853,7 @@ impl App {
                 "tasks",
                 self.tabs
                     .iter()
-                    .map(|t| self.tab_json(t, false))
+                    .map(|t| self.tab_json(t, true))
                     .collect::<Vec<_>>()
                     .join(","),
             ),
@@ -1836,13 +1876,19 @@ impl App {
             .collect::<Vec<_>>()
             .join(",");
         let tabstrip = self.uses_tabstrip();
-        let list = self
-            .tabs
-            .iter()
-            .filter(|t| t.record.space_id.0 == self.active_space)
-            .map(|t| self.tab_json(t, icons))
-            .collect::<Vec<_>>()
-            .join(",");
+        let mut list = String::new();
+        if tabstrip || self.sidebar_mode != SidebarMode::Hidden {
+            for tab in self
+                .tabs
+                .iter()
+                .filter(|t| t.record.space_id.0 == self.active_space)
+            {
+                if !list.is_empty() {
+                    list.push(',');
+                }
+                list.push_str(&self.tab_json(tab, false));
+            }
+        }
         let (strip, sidebar_tabs) = if tabstrip {
             (&list[..], "")
         } else {
@@ -2615,7 +2661,7 @@ impl App {
         self.tabs[idx].record.title = match start.as_str() {
             NEW_TAB_URL => "New Tab".to_string(),
             WELCOME_SENTINEL => "Welcome to Ruzt".to_string(),
-            _ => start.clone(),
+            _ => String::new(),
         };
         if let Some(prev) = previous.and_then(|id| self.tabs.iter_mut().find(|t| t.record.id == id))
         {
@@ -3105,7 +3151,14 @@ impl App {
                 },
                 now_s(),
             );
-            rec.title = st.title;
+            if st.title != rec.url {
+                let title = short_title(&st.title);
+                rec.title = if title.len() == st.title.len() {
+                    st.title
+                } else {
+                    title.to_owned()
+                };
+            }
             rec.pinned = st.pinned;
             self.tabs.push(TabView {
                 block_capture: Default::default(),
@@ -3242,12 +3295,15 @@ impl App {
         let now = now_s();
         if !live.clone().any(|t| {
             !t.record.pinned
+                && !matches!(t.record.url.as_str(), NEW_TAB_URL | WELCOME_SENTINEL)
                 && now.saturating_sub(t.record.last_activity_s) >= budget.discard_after_s
                 && self.can_discard(t)
         }) {
             return;
         }
-        let records: Vec<TabRecord> = live.map(|t| t.record.clone()).collect();
+        // Only the document-aware check may release a New Tab. The planner
+        // needs lifecycle flags and timestamps, not URLs or titles.
+        let records: Vec<_> = live.map(|t| eviction_record(&t.record)).collect();
         let plan = plan_eviction(
             &records,
             now,
@@ -3729,10 +3785,13 @@ impl App {
             }
             UserEvent::ResizeSidebar(w) => app.set_sidebar_width(w),
             UserEvent::PageTitle { tab_id, title } => {
-                let title = title.trim();
+                let title = short_title(title.trim());
                 if !title.is_empty() {
                     if let Some(tab) = app.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) {
-                        tab.record.title = title.to_string();
+                        if tab.record.title == title {
+                            return;
+                        }
+                        title.clone_into(&mut tab.record.title);
                         if let Some(link) = app
                             .history
                             .iter_mut()
@@ -4987,6 +5046,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_discard_skips_drafts_and_setup_even_when_other_tabs_are_eligible() {
+        let tabs = [NEW_TAB_URL, WELCOME_SENTINEL, "https://example.org/"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, url)| {
+                let mut tab =
+                    TabRecord::new_saved(TabId(i as u64 + 1), ProfileId(1), SpaceId(1), url, 0);
+                tab.attach_renderer(RendererHandle(i as u64), 0).unwrap();
+                tab.mark_active(0).unwrap();
+                tab.transition_to(TabLifecycle::Background).unwrap();
+                eviction_record(&tab)
+            })
+            .collect::<Vec<_>>();
+        let plan = plan_eviction(
+            &tabs,
+            5000,
+            TabId(4),
+            &[],
+            &MemoryBudget::custom(None, 0, 60, 120),
+            false,
+        );
+        assert_eq!(plan, [EvictionAction::Discard(TabId(3))]);
+    }
+
+    #[test]
+    fn long_titles_keep_whole_characters_without_copying_page_queries_into_tab_lists() {
+        let mut app = App::default();
+        let mut record = TabRecord::new_saved(
+            TabId(1),
+            ProfileId(1),
+            SpaceId(1),
+            "https://example.org/?query=detail",
+            0,
+        );
+        record.title = short_title(&"語".repeat(300)).to_owned();
+        app.tabs.push(TabView {
+            record,
+            view: None,
+            icon: None,
+            shown: Cell::new(false),
+            block_capture: Default::default(),
+            #[cfg(target_os = "linux")]
+            visibility_epoch: Cell::new(0),
+            #[cfg(target_os = "linux")]
+            load_failed: false,
+        });
+        for tasks in [false, true] {
+            let payload = app.tab_json(&app.tabs[0], tasks);
+            let row: serde_json::Value = serde_json::from_str(&payload).unwrap();
+            assert_eq!(row["title"], "語".repeat(256));
+            assert!(!payload.contains("query=detail"));
+        }
+        assert_eq!(
+            app.session_data().tabs[0].url,
+            "https://example.org/?query=detail"
+        );
+    }
 
     #[test]
     fn library_excludes_internal_and_credentialed_pages() {

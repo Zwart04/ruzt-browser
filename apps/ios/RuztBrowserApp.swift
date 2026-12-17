@@ -34,10 +34,12 @@ private enum SearchProvider: String, CaseIterable {
 private final class Tab: NSObject, ObservableObject, WKNavigationDelegate {
     let webView: WKWebView
     @Published var address: String
+    @Published private(set) var title = ""
     @Published var error: String?
     @Published var back = false
     @Published var forward = false
     private var urlObservation: NSKeyValueObservation?
+    private var titleObservation: NSKeyValueObservation?
 
     var isPrivate: Bool { !webView.configuration.websiteDataStore.isPersistent }
 
@@ -56,6 +58,12 @@ private final class Tab: NSObject, ObservableObject, WKNavigationDelegate {
         webView.isFindInteractionEnabled = true
         urlObservation = webView.observe(\.url) { [weak self] _, _ in
             Task { @MainActor in self?.syncAddress() }
+        }
+        titleObservation = webView.observe(\.title) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.title = String((self.webView.title ?? "").prefix(160))
+            }
         }
         webView.load(URLRequest(url: url))
     }
@@ -139,6 +147,16 @@ private struct BrowserPage: View {
     }
 }
 
+private struct TabChoice: View {
+    @ObservedObject var tab: Tab
+    let select: () -> Void
+
+    var body: some View {
+        let label = tab.title.isEmpty ? String(tab.address.prefix(160)) : tab.title
+        Button((tab.isPrivate ? "Private · " : "") + label, action: select)
+    }
+}
+
 private struct ContentView: View {
     @AppStorage("provider") private var provider = SearchProvider.google
     @State private var tabs: [Tab] = []
@@ -154,8 +172,7 @@ private struct ContentView: View {
             HStack {
                 Menu {
                     ForEach(tabs.indices, id: \.self) { index in
-                        let tab = tabs[index]
-                        Button((tab.isPrivate ? "Private · " : "") + (tab.webView.title ?? tab.address)) { active = index }
+                        TabChoice(tab: tabs[index]) { active = index }
                     }
                 } label: { Label("Tabs (\(tabs.count))", systemImage: "square.on.square") }
                 Spacer()

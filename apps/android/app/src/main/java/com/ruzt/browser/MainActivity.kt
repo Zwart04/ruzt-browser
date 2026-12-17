@@ -329,7 +329,7 @@ class MainActivity : Activity() {
             }
             val titleView = TextView(this).apply {
                 setTextColor(getColor(R.color.browser_text))
-                text = tab.title.ifBlank { tab.url }
+                text = tab.title.ifBlank { tab.url }.take(160)
                 isSingleLine = true
                 maxWidth = dp(140)
                 minHeight = dp(48)
@@ -447,9 +447,14 @@ class MainActivity : Activity() {
                 }
 
                 override fun onReceivedTitle(view: WebView, title: String?) {
-                    if (tab.webView !== view || title == tab.title) return
-                    tab.title = title ?: tab.url
-                    refreshTabStrip()
+                    if (tab.webView !== view) return
+                    val label = (title?.takeUnless { it.isBlank() } ?: tab.url).take(160)
+                    if (tab.title == label) return
+                    tab.title = label
+                    val index = tabs.indexOfFirst { it === tab }
+                    val chip = tabStrip.getChildAt(index) as? LinearLayout ?: return
+                    (chip.getChildAt(0) as TextView).text = label
+                    chip.getChildAt(1).contentDescription = "Close $label"
                 }
             }
         }

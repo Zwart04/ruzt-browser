@@ -57,10 +57,10 @@ document.addEventListener('click', event => {
 function avatar(tab, icons) {
   const el = document.createElement('span');
   el.className = 'avatar';
-  const text = tab.title || tab.url || '?';
+  const text = tab.title || '?';
   const letter = String.fromCodePoint(text.codePointAt(0)).toUpperCase();
-  if (tab.url === 'ruzt://newtab' || tab.url === 'ruzt://welcome') {
-    el.innerHTML = icon(tab.url === 'ruzt://newtab' ? 'plus' : 'home');
+  if (tab.glyph) {
+    el.innerHTML = icon(tab.glyph);
     return el;
   }
   el.textContent = letter;
@@ -75,7 +75,7 @@ function avatar(tab, icons) {
   return el;
 }
 function tabButton(tab, icons, tile = false) {
-  const text = tab.title || tab.url;
+  const text = tab.title;
   const pick = button('', 'tab:' + tab.id);
   pick.className = tile ? 'tile' : 'pick';
   pick.title = text;
@@ -112,6 +112,31 @@ function renderList(el, list, key, item) {
   for (const value of list) fragment.append(item(value));
   el.replaceChildren(fragment);
   if (focus) [...el.querySelectorAll('button')].find(b => b.dataset.action === focus)?.focus({preventScroll:true});
+}
+
+// Updating a title or switching tabs must not recreate every favicon and button.
+function renderTabs(el, tabs, icons, tile = false) {
+  const focused = el.contains(document.activeElement) ? document.activeElement.dataset.action : null;
+  for (let i = 0; i < tabs.length; i++) {
+    const tab = tabs[i], row = el.children[i], old = row?.tabData;
+    if (old && old.id === tab.id && old.title === tab.title && old.icon === tab.icon &&
+        old.glyph === tab.glyph && old.muted === tab.muted && old.audioControl === tab.audioControl) {
+      if (old.on !== tab.on) {
+        row.classList.toggle('on', tab.on);
+        pressed(tile ? row : row.firstElementChild, tab.on);
+        old.on = tab.on;
+      }
+      continue;
+    }
+    const next = tabButton(tab, icons, tile);
+    next.tabData = tab;
+    if (row) row.replaceWith(next);
+    else el.append(next);
+  }
+  while (el.childElementCount > tabs.length) el.lastElementChild.remove();
+  if (focused && !el.contains(document.activeElement)) {
+    el.querySelector(`[data-action="${focused}"]`)?.focus({preventScroll:true});
+  }
 }
 
 function revealActive(el, tabs) {
@@ -311,7 +336,7 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
     updatePill.querySelector('span').textContent = label;
   }
   // Rust sends an empty list when the horizontal strip is hidden.
-  renderList($('tabstrip'), tabs, icons, t => tabButton(t, icons));
+  renderTabs($('tabstrip'), tabs, icons);
   if (strip) revealActive($('tabstrip'), tabs);
   address = url;
   if (!dirty && addr.value !== url) addr.value = url;
@@ -398,8 +423,8 @@ function updateSidebar(theme, iconsOnly, icons, spaces, tabs) {
   $('space-name').style.setProperty('--space', current?.color ?? 'currentColor');
   const pins = tabs.filter(t => t.pinned);
   $('pins').hidden = !pins.length;
-  renderList($('pins'), pins, icons, t => tabButton(t, icons, true));
-  renderList($('tabs'), tabs.filter(t => !t.pinned), icons, t => tabButton(t, icons));
+  renderTabs($('pins'), pins, icons, true);
+  renderTabs($('tabs'), tabs.filter(t => !t.pinned), icons);
   revealActive($('browsing'), tabs);
 }
 
@@ -411,10 +436,12 @@ function updatePanel(theme, panel, data, extStatus, full) {
       document.activeElement?.blur();
       $(activePanel).hidden = true;
     }
-    if (activePanel === 'bookmarks' || activePanel === 'history') {
-      const list = $(activePanel + '-list');
+    const list = activePanel && $(activePanel).querySelector('[data-signature]');
+    if (list) {
       list.replaceChildren();
       delete list.dataset.signature;
+    }
+    if (activePanel === 'bookmarks' || activePanel === 'history') {
       $(activePanel + '-query').value = '';
       links = [];
     }
@@ -495,7 +522,7 @@ function updatePanel(theme, panel, data, extStatus, full) {
       entry(e.name, e.ver ? `Version ${e.ver} · ${e.scripts} content scripts${e.bg ? ' · background declared' : ''}` : ''));
   } else {
     renderList($('tasklist'), data, null, t => {
-      const row = entry(t.title || t.url, t.state + (t.live ? '' : ' (no renderer)') + (t.est ? ` · ${t.est} MiB` : ''));
+      const row = entry(t.title, t.state + (t.live ? '' : ' (no renderer)'));
       if (t.discardable) {
         const b = button('Discard', 'discard:' + t.id);
         b.className = 'pill';

@@ -2324,7 +2324,7 @@ impl App {
             .with_permission_handler(|_| wry::PermissionResponse::Deny);
         let view = window.build_view(builder, view_rect(0, 0, 1, 1))?;
         let raw = view.webview();
-        if let Some(settings) = raw.settings() {
+        if let Some(settings) = WebViewExt::settings(&raw) {
             settings.set_enable_page_cache(false);
             settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
         }

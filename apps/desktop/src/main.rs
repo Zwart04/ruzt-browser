@@ -1734,7 +1734,7 @@ impl App {
         let proxy = proxy.clone();
         // The isolated world only returns a boolean. A failed check keeps the tab live.
         raw.run_javascript_in_world(
-            "window.ruztUntouched === true && document.hidden && document.readyState === 'complete' && !document.querySelector('iframe,frame,object,embed,video,audio,input,textarea,select,[contenteditable]') && document.designMode !== 'on'",
+            "window.ruztUntouched === true && document.hidden && !scrollX && !scrollY && document.readyState === 'complete' && !document.querySelector('iframe,frame,object,embed,video,audio,input,textarea,select,[contenteditable]') && document.designMode !== 'on'",
             "ruzt-idle", None::<&gtk::gio::Cancellable>, move |result| {
                 if result.ok().and_then(|r| r.js_value()).is_some_and(|v| v.to_string() == "true") {
                     let _ = proxy.send_event(UserEvent::IdlePage(id, handle, epoch));
@@ -2703,7 +2703,7 @@ impl App {
             }
             if !private {
                 manager.add_script(&webkit2gtk::UserScript::for_world(
-                    "window.ruztUntouched = true; for (const type of ['input','pointerdown','drop','submit']) addEventListener(type, () => { window.ruztUntouched = false; }, {capture:true, once:true}); addEventListener('keydown', e => { if (!['Control','Shift','Alt','Meta'].includes(e.key)) window.ruztUntouched = false; }, true);",
+                    "window.ruztUntouched = true; for (const type of ['input','pointerdown','drop','submit','scroll']) addEventListener(type, () => { window.ruztUntouched = false; }, {capture:true, once:true}); addEventListener('keydown', e => { if (!['Control','Shift','Alt','Meta'].includes(e.key)) window.ruztUntouched = false; }, true);",
                     webkit2gtk::UserContentInjectedFrames::TopFrame,
                     webkit2gtk::UserScriptInjectionTime::Start,
                     "ruzt-idle", &["https://*/*", "http://*/*"], &[],
@@ -3668,7 +3668,11 @@ impl App {
         let budget = if self.history_cache {
             budget
         } else {
-            reduced = budget.under_pressure();
+            reduced = if self.settings.memory_saver {
+                budget.always_save()
+            } else {
+                budget.under_pressure()
+            };
             &reduced
         };
         // Restored metadata cannot be evicted. Avoid copying URLs and titles

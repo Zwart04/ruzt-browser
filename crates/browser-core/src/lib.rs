@@ -320,6 +320,14 @@ impl MemoryBudget {
         }
     }
 
+    /// Explicit saver keeps the same grace period but reserves no warm slot.
+    pub fn always_save(&self) -> Self {
+        Self {
+            max_background_renderers: 0,
+            ..self.under_pressure()
+        }
+    }
+
     /// Initial tiers from MASTER_PROMPT §10, refined by mode.
     /// RAM alone never kills workloads: this only *permits* eviction
     /// planning, and protected/active/visible tabs are always excluded.
@@ -589,6 +597,19 @@ mod tests {
             [EvictionAction::Discard(TabId(6))]
         );
         assert!(plan_eviction(&[background(1, 0)], 600, TabId(2), &[], &budget, false).is_empty());
+    }
+
+    #[test]
+    fn explicit_saver_reclaims_last_idle_tab_but_never_visible_work() {
+        let saver = MemoryBudget::for_system(8192, PerformanceMode::Balanced).always_save();
+        let mut tabs = [background(1, 10), background(2, 0), background(3, 0)];
+        let plan = |tabs: &[TabRecord], now| {
+            plan_eviction(tabs, now, TabId(2), &[TabId(3)], &saver, false)
+        };
+        assert!(plan(&tabs, 69).is_empty());
+        assert_eq!(plan(&tabs, 70), [EvictionAction::Discard(TabId(1))]);
+        tabs[0].has_active_media = true;
+        assert!(plan(&tabs, 71).is_empty());
     }
 
     #[test]

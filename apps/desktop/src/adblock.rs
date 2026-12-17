@@ -456,7 +456,22 @@ pub fn cosmetic_script_for(url: &str, rules: &RuleSet) -> Option<String> {
     let joined = serde_json::to_string(&selectors).ok()?;
     let host = serde_json::to_string(host).ok()?;
     Some(format!(
-        "if (location.hostname === {host} && /^https?:$/.test(location.protocol)) {{ const style = document.createElement('style'); (document.head || document.documentElement).append(style); if (style.sheet) for (const selector of {joined}) {{ try {{ style.sheet.insertRule(selector + '{{display:none!important}}'); }} catch (_) {{}} }} }}"
+        "if (location.hostname === {host} && /^https?:$/.test(location.protocol)) {{
+            const style = document.createElement('style');
+            (document.head || document.documentElement).append(style);
+            if (style.sheet) {{
+                const insert = s => style.sheet.insertRule(s + '{{display:none!important}}');
+                const single = s => {{ try {{ insert(s); }} catch (_) {{}} }};
+                const simple = [];
+                for (const s of {joined}) {{
+                    if (/^[.#][a-z_][a-z0-9_-]*$/i.test(s)) simple.push(s);
+                    else single(s);
+                }}
+                if (simple.length) {{
+                    try {{ insert(simple.join(',')); }} catch (_) {{ simple.forEach(single); }}
+                }}
+            }}
+        }}"
     ))
 }
 

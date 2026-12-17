@@ -104,6 +104,20 @@ video.src ='''))
             self.end_headers()
             self.wfile.write(f'<!doctype html><title>Timing</title><body style="background:#{color}">'.encode())
             return
+        if self.path in ('/reading', '/player'):
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><body style="height:4000px"><script>
+                const reading = location.pathname === '/reading';
+                if (!reading) document.body.append(document.createElement('video'));
+                onload = () => fetch('/probe/loaded' + location.pathname);
+                if (reading) addEventListener('scroll', () => fetch('/probe/scrolled'), {once:true});
+                onkeydown = e => {
+                    if (e.key === 'Enter') fetch('/probe/live' + location.pathname + '/' + (scrollY > 0));
+                };
+            </script>''')
+            return
         if self.path == '/draft-check':
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
@@ -213,7 +227,10 @@ addEventListener('pageshow', event => requestAnimationFrame(() => requestAnimati
                 addEventListener('load', () => setTimeout(() => {
                     const ad = document.createElement('div');
                     ad.className = 'ad-banner'; ad.textContent = 'Ad'; document.body.append(ad);
-                    const hidden = getComputedStyle(ad).display === 'none';
+                    const hidden = ['ad-banner', 'sponsor', 'paid'].every(name => {
+                        ad.className = name;
+                        return getComputedStyle(ad).display === 'none';
+                    });
                     const article = document.querySelector('main').offsetHeight > 0;
                     fetch(`/probe/filter/${window.loaded.join('-')}/${hidden}/${article}`);
                 }, 800));</script>'''.replace(b'PORT', str(self.server.server_port).encode()))
@@ -715,13 +732,13 @@ def measure_tabs(exe, idle, verify, *, previous=False):
                 if page in (1, 4):
                     sample_memory(browser, f'Gallery tabs={page}')
             if idle:
-                # Keep the foreground drawing and one recent tab resident.
+                # Explicit saver can release all three untouched background drawings.
                 # Both builds get the same idle interval, without synthetic clocks.
                 time.sleep(70)
                 sample_memory(browser, 'Gallery idle')
                 assert_saved_address(root, url + '/gallery-4', tab_count=4)
                 if verify:
-                    for page in (1, 2):
+                    for page in (3, 1, 2):
                         start = time.monotonic()
                         xdo('key', '--delay', '1', f'ctrl+{page}')
                         assert events.get(timeout=20) == f'editor/gallery-{page}/false'
@@ -745,11 +762,22 @@ def measure_tabs(exe, idle, verify, *, previous=False):
                 xdo('key', 'Return')
                 before = events.get(timeout=10)
                 assert before == 'draft-unsaved', before
-                for _ in range(2):
-                    xdo('key', 'ctrl+t', 'sleep', '0.6', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/gallery-5')
+                for page in ('reading', 'player', 'gallery-5'):
+                    xdo('key', 'ctrl+t', 'sleep', '0.6', 'key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + '/' + page)
                     xdo('key', 'Return')
-                    assert events.get(timeout=20).startswith('editor/gallery-5/')
+                    if page == 'gallery-5':
+                        assert events.get(timeout=20).startswith('editor/gallery-5/')
+                    else:
+                        assert events.get(timeout=20) == 'loaded/' + page
+                    if page == 'reading':
+                        xdo('sleep', '0.4', 'mousemove', '--window', window, '340', '180', 'click', '5')
+                        assert events.get(timeout=10) == 'scrolled'
                 time.sleep(70)
+                for tab, report in [('2', 'live/reading/true'), ('3', 'live/player/false')]:
+                    xdo('key', 'ctrl+' + tab, 'sleep', '0.6', 'mousemove', '--window', window, '340', '180', 'click', '1', 'key', 'Return')
+                    actual = events.get(timeout=10)
+                    assert actual == report, actual
+                print('Reading position and media document retained')
                 xdo('key', 'ctrl+1', 'sleep', '0.6', 'mousemove', '--window', window, '269', '62', 'click', '1', 'key', 'Return')
                 after = events.get(timeout=10)
                 assert after == before, after
@@ -1279,7 +1307,7 @@ def main():
             config.mkdir()
             (config / 'adblock-cache.json').write_text(json.dumps({
                 'version': 4, 'fetched_at': int(time.time()), 'hosts': ['127.0.0.1'],
-                'cosmetic_global': ['.ad-banner'], 'cosmetic_by_host': {},
+                'cosmetic_global': ['.ad-banner', '[', '.sponsor', 'body > .paid'], 'cosmetic_by_host': {},
             }))
             css = root / 'extensions' / 'styles'
             css.mkdir(parents=True)

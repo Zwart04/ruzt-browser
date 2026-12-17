@@ -99,8 +99,8 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ github.ref == 'refs/heads/verify/daily-20261217' && '50027947122' || '50012723803' }}
-          artifact-ids: ${{ github.ref == 'refs/heads/verify/daily-20261217' && '17104307934' || '17097935026' }}
+          run-id: ${{ github.ref == 'refs/heads/verify/daily-20261217' && '50067155349' || '50012723803' }}
+          artifact-ids: ${{ github.ref == 'refs/heads/verify/daily-20261217' && '17124626960' || '17097935026' }}
           merge-multiple: true
           path: baseline
       - name: Compare active and idle graphics tabs with Memory Saver enabled

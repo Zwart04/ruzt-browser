@@ -4,26 +4,26 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <title>Welcome to Ruzt Browser</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light dark; --paper:#fafafa; --ink:#141414; }
   * { box-sizing: border-box; }
   html, body { height:100%; }
-  body { margin:0; display:flex; flex-direction:column; background:#fff; color:#111114;
+  body { margin:0; display:flex; flex-direction:column; background:var(--paper); color:var(--ink);
     font:16px/1.55 system-ui,sans-serif; }
   main { flex:1; min-height:0; overflow:auto; }
   .wrap { max-width:640px; margin:auto; padding:clamp(16px, 5vh, 44px) 20px; }
   .step { display:none; }
   .step.on { display:block; animation: rise .35s ease; }
   @keyframes rise { from { opacity:0; transform: translateY(6px); } to { opacity:1; transform:none; } }
-  .crabstage { display:flex; justify-content:center; padding:8px 0 20px; }
-  .crab { animation: scuttle 3.6s ease-in-out infinite alternate; }
-  .crab .bob { animation: bob .84s ease-in-out infinite alternate; }
-  .crab .leg { animation: step .42s ease-in-out infinite alternate; }
-  .crab .r1 { animation-delay:-.42s; }
-  @keyframes scuttle { from { transform:translateX(-22px); } to { transform:translateX(22px); } }
-  @keyframes bob { to { transform:translateY(-3px); } }
-  @keyframes step { to { transform:translateY(-4px); } }
-  .step.on[data-step="0"] { padding-block:clamp(0px,calc(24vh - 78px),138px); }
-  h1 { font-size:34px; font-weight:650; text-align:center; margin:0 0 10px; letter-spacing:-.035em; }
+  .crabstage { display:flex; justify-content:center; padding:0 0 18px; }
+  .crab { width:124px; height:auto; animation:scuttle 1.6s ease-out; }
+  .crab .bob { animation:bob .4s ease-in-out 4; }
+  .crab .leg { animation:step .4s ease-in-out 4; }
+  .crab .r1 { animation-delay:.2s; }
+  @keyframes scuttle { from { transform:translateX(-52px); } 75% { transform:translateX(5px); } }
+  @keyframes bob { 50% { transform:translateY(-3px); } }
+  @keyframes step { 50% { transform:translateY(-5px); } }
+  .step.on[data-step="0"] { text-align:center; padding-top:clamp(0px,calc(40vh - 143px),290px); }
+  h1 { font-size:clamp(27px,5vw,36px); line-height:1.2; font-weight:650; margin:0 0 10px; letter-spacing:-.04em; }
   h2 { font-size:24px; font-weight:600; margin:26px 0 8px; letter-spacing:-.01em; }
   .sub { color:#55565c; text-align:center; max-width:480px; margin:0 auto; }
   .sub.left { text-align:left; margin:0 0 16px; }
@@ -35,10 +35,11 @@
   .choice strong { display:block; margin:8px 0 0; font-size:15px; font-weight:600; }
   .choice small { display:block; margin:3px 0 0; color:#5d5d66; font-size:13px; }
   .mock { height:86px; border-radius:9px; border:1px solid #e4e4e8; display:flex; overflow:hidden; background:#f7f7f8; }
-  .mock .mside { width:34%; background:#eef1f6; border-right:1px solid #e4e4e8; padding:8px 6px; }
+  .mock .mside { width:34%; display:grid; gap:5px; align-content:start; background:#eee; border-right:1px solid #ddd; padding:8px 6px; }
   .mock .mmain { flex:1; padding:10px; }
   .mock .mstrip { display:flex; gap:5px; padding:6px; }
-  .mock .mtab { height:12px; flex:1; border-radius:5px; background:#dfe3ec; }
+  .mock .mtab { height:12px; flex:1; border-radius:4px; background:#d5d5d5; }
+  .mock .mtab:first-child { background:var(--ink); }
   .seg { display:inline-flex; background:#f4f4f6; border-radius:999px; padding:3px; margin-top:16px; }
   .seg button { border:0; background:transparent; padding:6px 14px; border-radius:999px; font-size:13px; cursor:pointer; color:#55565c; }
   .seg button.on { background:#111114; color:#fff; font-weight:600; }
@@ -59,7 +60,7 @@
     border-bottom-width:2px; border-radius:7px; padding:2px 7px; font:12px ui-monospace,monospace; color:#111114; }
   @media (max-height:360px) {
     .crabstage { padding:0; }
-    .crab { width:125px; height:68px; }
+    .crab { width:88px; height:auto; }
     h1 { font-size:22px; margin-bottom:3px; }
     .sub { font-size:14px; }
     .wrap { padding:10px 12px; }
@@ -84,19 +85,25 @@
   #setuperror { flex-basis:100%; margin:0; font-size:13px; }
   #nextbtn { background:#111114; color:#fff; border:0; border-radius:8px; padding:8px 11px; font-size:13px; font-weight:600; cursor:pointer; }
   #nextbtn:hover { background:#000; }
+  .intro .foot { border:0; padding:clamp(12px,4vh,24px) 0 0; justify-content:center; }
+  .intro .dots { display:none; }
+  .intro .footbtns { margin:0; gap:16px; }
+  .intro #nextbtn { padding:11px 24px; border-radius:10px; font-size:14px; }
+  #skipbtn:hover, #backbtn:hover { text-decoration:underline; }
+  :focus-visible { outline:2px solid var(--ink); outline-offset:3px; }
   #nextbtn:active { transform:scale(.97); }
   #defaultbtn { background:#f4f4f6; border:1px solid #dcdce0; color:#111114; border-radius:999px; padding:9px 18px; font-size:14px; font-weight:550; cursor:pointer; }
   #defaultbtn:hover { background:#ececf0; }
   #defaultresult { color:#137a3a; font-size:13.5px; margin-top:10px; min-height:20px; }
   @media (prefers-color-scheme: dark) {
-    body { background:#0a0a0c; color:#ececf0; }
+    :root { --paper:#161616; --ink:#fafafa; }
     .sub,.choice small,.seglabel,.keys-card .kh { color:#b8b8c1; }
     .choice { background:#141417; border-color:#26262b; }
     .choice:hover { border-color:#4a4a54; }
     .choice.on { border-color:#ececf0; }
     .mock { background:#101012; border-color:#26262b; }
-    .mock .mside { background:#1b2331; border-color:#26262b; }
-    .mock .mtab { background:#2e3444; }
+    .mock .mside { background:#222; border-color:#333; }
+    .mock .mtab { background:#444; }
     .seg { background:#1d1d21; }
     .seg button { color:#9a9aa2; }
     .seg button.on { background:#ececf0; color:#0a0a0c; }
@@ -121,10 +128,10 @@
 <main id="setup"><div class="wrap">
 
   <!-- Step 0: welcome -->
-  <section class="step on" data-step="0">
+  <section class="step on intro" data-step="0">
     <div class="crabstage" aria-hidden="true">__CRAB__</div>
     <h1>Welcome to Ruzt</h1>
-    <p class="sub">Set up your tabs, window controls, and search engine.</p>
+    <p class="sub">Choose your tab layout and search engine.</p>
   </section>
 
   <!-- Step 1: layout -->
@@ -133,7 +140,7 @@
     <p class="sub">Keep tabs down the side or across the top. Switch anytime from the browser menu.</p>
     <div class="choices">
       <button type="button" class="choice on" data-layout="sidebar" aria-pressed="true">
-        <span class="mock" aria-hidden="true"><span class="mside"><span>●</span><br>●<br>●</span><span class="mmain"></span></span>
+        <span class="mock" aria-hidden="true"><span class="mside"><span class="mtab"></span><span class="mtab"></span><span class="mtab"></span></span><span class="mmain"></span></span>
         <strong>Sidebar</strong><small>Tabs down the left; Spaces below.</small>
       </button>
       <button type="button" class="choice" data-layout="tabstrip" aria-pressed="false">
@@ -142,7 +149,7 @@
       </button>
     </div>
     <div style="text-align:center;margin-top:18px">
-      <span class="seglabel">Tabs wear</span>
+      <span class="seglabel">Tab icons</span>
       <span class="seg" id="iconseg">
         <button data-icons="letters" aria-pressed="false">Letters</button><button class="on" data-icons="site" aria-pressed="true">Site icons</button>
       </span>
@@ -173,13 +180,12 @@
 
   <!-- Step 3: default browser + shortcuts -->
   <section class="step" data-step="3">
-    <h2>Links from other apps.</h2>
-    <p class="sub left">A click in Mail, in Slack, in a PDF — your system sends
-       it to whichever browser is the default. It can be this one.</p>
+    <h2>Default browser</h2>
+    <p class="sub left">Open links from other apps in Ruzt.</p>
     <button id="defaultbtn">Make Ruzt the default</button>
     <div id="defaultresult" role="status"></div>
     <div class="keys-card">
-      <p class="kh">A FEW THINGS WORTH KNOWING</p>
+      <p class="kh">KEYBOARD SHORTCUTS</p>
       <div class="krow"><kbd>Ctrl+T</kbd><span>New tab. Type a place, or words to search.</span></div>
       <div class="krow"><kbd>Ctrl+L</kbd><span>Jump to the address field.</span></div>
       <div class="krow"><kbd>Ctrl+B</kbd><span>Sidebar: full, icons only, or hidden.</span></div>
@@ -207,12 +213,14 @@
   const dots = document.getElementById('dots');
   const back = document.getElementById('backbtn');
   const next = document.getElementById('nextbtn');
+  const footer = document.querySelector('.foot');
   function show(n) {
     step = n;
     steps.forEach((section, i) => section.classList.toggle('on', i === step));
     [...dots.children].forEach((dot, i) => dot.classList.toggle('on', i === step));
     dots.setAttribute('aria-label', `Step ${step + 1} of ${steps.length}`);
     back.hidden = step === 0;
+    (step === 0 ? steps[0] : document.body).append(footer);
     next.textContent = step === steps.length - 1 ? 'Start browsing' : 'Continue';
     document.getElementById('setup').scrollTop = 0;
     next.focus({preventScroll:true});

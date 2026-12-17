@@ -685,6 +685,19 @@ def measure_tab_latency(browser, window, url, xdo):
     finally:
         bind('XCloseDisplay', c.c_int, ptr)(display)
 
+def browser_window(browser):
+    cmd = ['xdotool', 'search', '--sync', '--onlyvisible', '--all',
+           '--pid', str(browser.pid), '--name', '^Ruzt Browser$']
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            return subprocess.check_output(cmd, text=True, stderr=subprocess.PIPE,
+                                           timeout=deadline - time.monotonic()).splitlines()[0]
+        except subprocess.CalledProcessError as exc:
+            # Transient windows can disappear between XQueryTree and XGetWindowAttributes.
+            if 'BadWindow' not in exc.stderr or browser.poll() is not None or time.monotonic() >= deadline:
+                raise
+
 def measure_tabs(exe, idle, verify, *, previous=False):
     def xdo(*args):
         return subprocess.check_output(['xdotool', *args], text=True, timeout=10).strip()
@@ -702,7 +715,7 @@ def measure_tabs(exe, idle, verify, *, previous=False):
         }))
         browser = subprocess.Popen([exe], cwd=root, env=env)
         try:
-            window = xdo('search', '--sync', '--onlyvisible', '--pid', str(browser.pid), '--name', '^Ruzt Browser$').splitlines()[0]
+            window = browser_window(browser)
             xdo('windowfocus', '--sync', window)
             if idle:
                 measure_tab_latency(browser, window, url, xdo)
@@ -803,7 +816,7 @@ def compare_history_cache(exe):
             }))
             browser = subprocess.Popen([exe], cwd=root, env=env)
             try:
-                window = xdo('search', '--sync', '--onlyvisible', '--pid', str(browser.pid), '--name', '^Ruzt Browser$').splitlines()[0]
+                window = browser_window(browser)
                 xdo('windowfocus', '--sync', window)
                 for step, page in enumerate((1, 2, 3, 4, 3, 4)):
                     if step in (4, 5):
@@ -845,7 +858,7 @@ def assert_endurance(browser, root, url, events, hours):
     def xdo(*args):
         return subprocess.check_output(["xdotool", *args], text=True, timeout=10).strip()
 
-    window = xdo("search", "--sync", "--onlyvisible", "--pid", str(browser.pid), "--name", "^Ruzt Browser$").splitlines()[0]
+    window = browser_window(browser)
     xdo("windowfocus", "--sync", window)
     baseline = sample('initial')
     for _ in range(60):
@@ -903,7 +916,7 @@ def daily_startup(exe):
             start = time.monotonic()
             browser = subprocess.Popen([exe, *args], cwd=root, env=env)
             try:
-                window = xdo('search', '--sync', '--onlyvisible', '--pid', str(browser.pid), '--name', '^Ruzt Browser$').splitlines()[0]
+                window = browser_window(browser)
                 xdo('windowfocus', '--sync', window)
                 yield browser, start
                 assert browser.poll() is None
@@ -997,7 +1010,7 @@ def assert_x11_navigation(browser, root, url, events):
         xdo("key", "ctrl+l", "sleep", "0.2", "key", "ctrl+a", "type", address)
         xdo("key", "Return")
 
-    window = xdo("search", "--sync", "--onlyvisible", "--pid", str(browser.pid), "--name", "^Ruzt Browser$").splitlines()[0]
+    window = browser_window(browser)
     xdo("windowfocus", "--sync", window)
     def web_processes():
         return {proc for proc, name in linux_processes(browser) if name.startswith("WebKitWebProces")}

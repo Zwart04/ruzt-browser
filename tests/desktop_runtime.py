@@ -110,12 +110,25 @@ video.src ='''))
             self.end_headers()
             self.wfile.write(b'''<!doctype html><body style="height:4000px"><script>
                 const reading = location.pathname === '/reading';
-                if (!reading) document.body.append(document.createElement('video'));
-                onload = () => fetch('/probe/loaded' + location.pathname);
-                if (reading) addEventListener('scroll', () => fetch('/probe/scrolled'), {once:true});
-                onkeydown = e => {
-                    if (e.key === 'Enter') fetch('/probe/live' + location.pathname + '/' + (scrollY > 0));
-                };
+                const loaded = () => fetch('/probe/loaded' + location.pathname);
+                if (reading) {
+                    onload = loaded;
+                    addEventListener('scroll', () => fetch('/probe/scrolled'), {once:true});
+                } else {
+                    const video = document.createElement('video');
+                    video.preload = 'metadata';
+                    video.onloadedmetadata = loaded;
+                    video.src = '/playback.mp4';
+                    document.body.append(video);
+                }
+                let hidden = false;
+                document.addEventListener('visibilitychange', () => {
+                    if (document.hidden) hidden = true;
+                    else if (hidden) {
+                        const retained = reading ? scrollY > 0 : document.querySelector('video').duration > 0;
+                        fetch('/probe/live' + location.pathname + '/' + retained);
+                    }
+                });
             </script>''')
             return
         if self.path == '/draft-check':
@@ -786,8 +799,8 @@ def measure_tabs(exe, idle, verify, *, previous=False):
                         xdo('sleep', '0.4', 'mousemove', '--window', window, '340', '180', 'click', '5')
                         assert events.get(timeout=10) == 'scrolled'
                 time.sleep(70)
-                for tab, report in [('2', 'live/reading/true'), ('3', 'live/player/false')]:
-                    xdo('key', 'ctrl+' + tab, 'sleep', '0.6', 'mousemove', '--window', window, '340', '180', 'click', '1', 'key', 'Return')
+                for tab, report in [('2', 'live/reading/true'), ('3', 'live/player/true')]:
+                    xdo('key', 'ctrl+' + tab)
                     actual = events.get(timeout=10)
                     assert actual == report, actual
                 print('Reading position and media document retained')

@@ -484,7 +484,7 @@ function updatePanel(theme, panel, data, extStatus, full) {
     const targets = {settings:'settings-search', downloads:'magnet', extensions:'extid', translate:'translate-target'};
     const target = $(targets[panel] || panel + '-query') || $('panel-close');
     target.focus({preventScroll:true});
-    if (target.type === 'search') target.select();
+    if (target.type === 'search' && target.value) target.select();
   }
   if (!panel) return;
   if (panel === 'find') return;

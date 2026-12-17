@@ -2188,6 +2188,14 @@ impl App {
                 }
             }
         }
+        // Hiding the focused GTK child can transfer focus to the sidebar
+        // before WebKit finishes deactivating the panel's input method.
+        if self.panel.is_none() {
+            if let Some(view) = &self.topbar {
+                window.focus_view(view);
+                let _ = view.evaluate_script("focusPanelButton()");
+            }
+        }
         // GTK ignores size allocations on hidden widgets. Show the reused
         // settings view before shrinking it back to the narrow tools panel.
         if let Some(view) = &self.panel_view {
@@ -2201,12 +2209,6 @@ impl App {
             }
         }
         self.sync_chrome();
-        if self.panel.is_none() {
-            if let Some(view) = &self.topbar {
-                window.focus_view(view);
-                let _ = view.evaluate_script("focusPanelButton()");
-            }
-        }
     }
 
     fn persist_settings(&self) {

@@ -1,11 +1,23 @@
 # Progres Ruzt Browser
 
 **Terakhir diperbarui:** 2026-12-17 (WIB)
-**Unduhan utama: [Beta 9 · v0.1.8](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.8)**, bukan rilis stabil. [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49954955423): pemasangan dan penghapusan DEB Ubuntu 24.04 dan Setup Windows x64, penyalinan dari DMG macOS Apple Silicon, serta uji render dengan profil sementara. Tanda tangan penerbit, notarisasi Apple, pengujian perangkat fisik dan ketahanan 24 jam belum lengkap. APK menggunakan kunci debug.
+**Unduhan utama: [Beta 10 · v0.1.9](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9)**, bukan rilis stabil. Tanda tangan penerbit, notarisasi Apple, pengujian perangkat fisik dan ketahanan 24 jam belum lengkap. APK menggunakan kunci debug.
 
 > Dokumen ini adalah papan progres yang jujur. Status hanya boleh naik ke
 > **Tested** kalau ada bukti dari lingkungan yang disebutkan. Jangan merilis
 > selama checklist §6 belum lulus.
+
+### Beta 10 · 17 Desember 2026 · `c86f460`
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49974564185): 13 job lulus setelah pengulangan Android 15 emulator (UIAutomator berhenti 137) dan iOS 26.5 simulator (laporan frame H.264 dan startup simulator). iOS akhirnya menampilkan 10 frame dalam satu detik. Instalasi, render dan uninstall DEB Ubuntu 24.04 dan Setup Windows x64 lulus; DMG Apple Silicon lulus verifikasi, penyalinan dan peluncuran. Debian 13/Xvfb menjalankan isi DEB tanpa instalasi. SHA-256 keempat installer publik cocok.
+- [RAM](https://github.com/Zwart04/ruzt-browser/actions/runs/49974564185/attempts/1) Ubuntu 24.04/Xvfb, median PSS tiga pengulangan per versi, Beta 9 dibanding Beta 10: 100 tab tersimpan dengan satu halaman dimuat 383,1 vs 364,8 MiB; empat tab grafis 1.292,4 vs 1.280,2 MiB; satu tab grafis 502,9 vs 503,0 MiB. Bukan hasil ketahanan 24 jam.
+- 37 tes desktop lulus, satu dilewati. Audit dependensi lulus dengan peringatan `chrono`, `proc-macro-error` dan `glib` (RUSTSEC-2024-0429). Tidak ada installer iOS.
+
+### Kandidat `b0a4901` · 17 Desember 2026 · sebelum Beta 10
+
+- [CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49968793984): 10 job lulus setelah pengulangan. Linux X11/Weston, Windows WebView2, macOS WKWebView, Android 15 emulator dan iOS 26.5 simulator. 37 tes desktop lulus, satu dilewati. iOS sempat melampaui tenggat render awal (25,5 detik), lalu lulus 12 navigasi, H.264 dan isolasi penyimpanan. Belum membuktikan kestabilan perangkat fisik. Installer dan ketahanan 24 jam tidak dijalankan.
+- [Uji berpasangan](https://github.com/Zwart04/ruzt-browser/actions/runs/49968793984/attempts/1) di Ubuntu 24.04/Xvfb: median tiga sampel PSS pohon proses, Beta 9 vs kandidat. Workspace 100 tab dengan URL panjang, hanya satu dimuat: 384,1 vs 365,2 MiB. Satu halaman grafis: 503,4 vs 503,0 MiB; empat: 1.292,9 vs 1.280,4 MiB; setelah tiga ditutup: 506,7 vs 506,2 MiB. SwapPSS nol. Selisih untuk halaman berat bervariasi antar-run.
+- Tampilan desktop `9445193` (tidak berubah di `b0a4901`): Debian 13/Xvfb, WebKitGTK 2.54.3, tema terang dan gelap, jendela 480×360, setup, New Tab, pengiriman alamat lokal, siklus sidebar dan buka ulang Task Manager. Animasi kepiting berhenti setelah sambutan.
 
 ### Beta 9 · 17 Desember 2026 · berdasarkan `fbb4fba`
 

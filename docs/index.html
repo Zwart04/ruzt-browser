@@ -135,7 +135,7 @@ footer {padding:38px 0;flex-wrap:wrap}
       <a class="spaces" href="images/workspaces.png"><img src="images/workspaces.png" alt="Workspace settings with controls to switch, create and rename a workspace" width="1110" height="710" loading="lazy"></a>
       <a class="setup" href="images/welcome.png"><img src="images/welcome.png" alt="First-run setup with the crab mascot and Continue button" width="1110" height="710" loading="lazy"></a>
     </div>
-    <figcaption>Ruzt Beta 8 · Linux desktop. Select an image for full size.</figcaption>
+    <figcaption>Ruzt Beta 10 · Linux desktop. Select an image for full size.</figcaption>
   </figure>
   <section class="features" aria-label="Desktop features">
     <article><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16M5 9h1m-1 4h1"/></svg><h3>Choose your layout</h3><p>Use a sidebar, an icon rail or a top strip. Press Ctrl+B to cycle sidebar modes, or Command+B on Mac.</p></article>
@@ -143,24 +143,23 @@ footer {padding:38px 0;flex-wrap:wrap}
     <article><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 4v3"/></svg><h3>Browse without an account</h3><p>No telemetry by default. Suggestions come from open tabs and known sites. Workspaces share cookies and sign-ins.</p></article>
   </section>
   <section class="section" id="benchmarks">
-    <div><span class="tag">Benchmarks / 15 Dec 2026</span><h2>After the tabs close.</h2><p class="lead">We opened three extra tabs, played a local video and closed the tabs. After each of 30 cycles, Ruzt returned to five processes.</p></div>
-    <div><table><thead><tr><th scope="col">Memory · MiB PSS</th><th scope="col"><a href="https://github.com/Zwart04/ruzt-browser/actions/runs/49461229523/job/152260828042">16b8ac2</a></th><th scope="col"><a href="https://github.com/Zwart04/ruzt-browser/actions/runs/49473886885/job/152303100554">2724391</a></th></tr></thead><tbody>
-      <tr><th scope="row">One tab at startup</th><td>355.0</td><td>353.5</td></tr>
-      <tr><th scope="row">After one hour idle</th><td>354.7</td><td>353.2</td></tr>
-      <tr><th scope="row">Four tabs, highest sample</th><td>856.2</td><td>854.4</td></tr>
-      <tr><th scope="row">One tab after cycle 30</th><td>403.6</td><td>399.2</td></tr>
-      <tr><th scope="row">Five minutes later</th><td>402.0</td><td>383.4</td></tr>
+    <div><span class="tag">Benchmarks / 17 Dec 2026</span><h2>Memory by workload.</h2><p class="lead">Restoring a workspace with 100 saved tabs used 18.3 MiB less than Beta 9. Only the selected page loaded. With one graphics tab, memory was nearly unchanged.</p></div>
+    <div><table><thead><tr><th scope="col">Memory · MiB PSS</th><th scope="col">Beta 9</th><th scope="col">Beta 10</th></tr></thead><tbody>
+      <tr><th scope="row">100 saved tabs</th><td>383.1</td><td>364.8</td></tr>
+      <tr><th scope="row">One graphics tab</th><td>502.9</td><td>503.0</td></tr>
+      <tr><th scope="row">Four graphics tabs</th><td>1,292.4</td><td>1,280.2</td></tr>
+      <tr><th scope="row">Back to one tab</th><td>506.1</td><td>505.5</td></tr>
     </tbody></table>
-    <p class="note">Ubuntu 24.04 · Xvfb · WebKitGTK 4.1. One run per development build. The second build retained 29.9 MiB above startup. Neither result measures the public download.</p>
-    <details><summary>How we measured</summary><p>Proportional set size (PSS) counts each process’s share of resident memory across the browser and WebKit. SwapPSS was zero. Four-tab samples were taken before H.264 playback. After closing three tabs, the test reloaded the original page and waited five seconds.</p><p>These local pages do not represent heavy websites or physical GPU performance. Select a build number for its log, or <a href="https://github.com/Zwart04/ruzt-browser/blob/27243918fe1255f4fbf53e09d530fe42f8926edf/tests/desktop_runtime.py">read the test source</a>.</p></details></div>
+    <p class="note">Ubuntu 24.04 · Xvfb · WebKitGTK 4.1. Median of three runs per build. <a href="https://github.com/Zwart04/ruzt-browser/actions/runs/49974564185/attempts/1">View benchmark logs</a>.</p>
+    <details><summary>How we measured</summary><p>Proportional set size (PSS) counts each process’s share of resident memory across Ruzt and WebKit. SwapPSS was zero. The workspace used long URLs. Each graphics page had a 48 MiB raster, four canvases and 3,000 list items.</p><p>These local tests do not measure physical GPU performance or 100 live websites. <a href="https://github.com/Zwart04/ruzt-browser/blob/v0.1.9/tests/desktop_runtime.py">Read the test source</a>.</p></details></div>
   </section>
   <section class="section" id="downloads">
-    <div><span class="tag">Beta 9 / v0.1.8</span><h2>Get Ruzt.</h2><p class="lead">A testing build for a separate profile. Back up your data before installing.</p><p class="note"><a href="https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.8">Release notes and checksums</a></p></div>
+    <div><span class="tag">Beta 10 / v0.1.9</span><h2>Get Ruzt.</h2><p class="lead">A testing build for a separate profile. Back up your data before installing.</p><p class="note"><a href="https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9">Release notes and checksums</a></p></div>
     <div class="packages">
-      <a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.8/ruzt-browser_0.1.8_amd64.deb">Linux <span>Debian / Ubuntu · .deb</span></a>
-      <a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.8/ruzt-browser-0.1.8-windows-x86_64-Setup.exe">Windows <span>x64 · Setup.exe</span></a>
-      <a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.8/ruzt-browser-0.1.8-macos-arm64.dmg">macOS <span>Apple Silicon · .dmg</span></a>
-      <a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.8/ruzt-browser-0.1.8-android-debug.apk">Android <span>Debug · .apk</span></a>
+      <a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.9/ruzt-browser_0.1.9_amd64.deb">Linux <span>Debian / Ubuntu · .deb</span></a>
+      <a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.9/ruzt-browser-0.1.9-windows-x86_64-Setup.exe">Windows <span>x64 · Setup.exe</span></a>
+      <a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.9/ruzt-browser-0.1.9-macos-arm64.dmg">macOS <span>Apple Silicon · .dmg</span></a>
+      <a href="https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.9/ruzt-browser-0.1.9-android-debug.apk">Android <span>Debug · .apk</span></a>
       <p class="note">No verified publisher signature or Apple notarization. Android uses a debug key. Verify checksums and respect OS security warnings. No iOS download.</p>
       <details id="platforms"><summary>Requirements and compatibility</summary><p>Linux requires WebKitGTK 4.1 and glibc 2.39 or later. Windows uses WebView2 Evergreen. macOS uses WKWebView. Android uses the system WebView.</p><p>Windows supports unpacked WebView2 extensions. Linux and macOS support selected content scripts, not background workers. Mobile builds have no extension runtime.</p></details>
       <details id="updates"><summary>How do updates work?</summary><p>Ruzt checks GitHub on desktop and caches the result for 24 hours. A newer published version shows a dismissible notice. You decide when to install. Disable checks in Settings.</p></details>

@@ -1,7 +1,7 @@
 (() => {
   if (window !== top || !/^https?:$/.test(location.protocol)) return;
   const send = window.ipc.postMessage.bind(window.ipc);
-  let previous = '', timer, pending, canvas;
+  let previous = '', timer, pending;
   async function refresh() {
     const links = [...document.querySelectorAll('head link[rel~="icon" i][href], head link[rel="apple-touch-icon" i][href]')];
     const candidates = [...new Set(links.filter(link => !link.media || matchMedia(link.media).matches)
@@ -20,18 +20,14 @@
       try {
         await img.decode();
         if (pending !== img) return;
-        if (!canvas) {
-          canvas = document.createElement('canvas');
-          canvas.width = canvas.height = 32;
-        }
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 32;
         const ctx = canvas.getContext('2d');
-        ctx.clearRect(0, 0, 32, 32);
         ctx.drawImage(img, 0, 0, 32, 32);
         send('__ICON_KEY__' + JSON.stringify([location.href, canvas.toDataURL()]));
         return;
       } catch {
         if (pending !== img) return;
-        canvas = null;
       } finally {
         if (pending === img) pending = null;
       }

@@ -53,9 +53,11 @@ pub fn save(data: &SessionData) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let text = serde_json::to_string_pretty(data)?;
-    // Atomic-ish replace: write temp then rename over the target.
+    use std::io::{BufWriter, Write};
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text)?;
+    let mut out = BufWriter::new(std::fs::File::create(&tmp)?);
+    serde_json::to_writer(&mut out, data)?;
+    out.flush()?;
+    drop(out);
     std::fs::rename(&tmp, &path)
 }

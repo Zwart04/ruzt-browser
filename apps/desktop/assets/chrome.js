@@ -3,6 +3,8 @@
 const $ = id => document.getElementById(id);
 const post = action => window.ipc.postMessage(action);
 const paths = {
+  translate: 'M2 5h12M8 2v3m4 0c-1 5-4 9-9 12M5 9c1 2 3 4 6 6m1 6 5-12 5 12m-8-4h6',
+  info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5',
   lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
   history: 'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2',
@@ -299,8 +301,14 @@ function showRelease(tag) {
   }, 10000);
 }
 function focusPanelButton() { panelButton?.focus(); }
+function resolveIcons(tabs) {
+  for (const tab of tabs) {
+    if (typeof tab.icon === 'number') tab.icon = tabs[tab.icon].icon;
+  }
+}
 function updateToolbar(theme, controls, strip, height, icons, url, full, max, back, forward, panel, tabs, update, downloads, extensions, isPrivate) {
   $('private-label').hidden = !isPrivate;
+  $('translate-button').hidden = !/^https?:\/\//i.test(url);
   document.documentElement.classList.toggle('dark', theme === 'dark');
   $('bar').classList.toggle('left', controls !== 'windows');
   const windowGroup = $('window');
@@ -316,7 +324,7 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
   maximize.disabled = full;
   $('back').disabled = !back;
   $('forward').disabled = !forward;
-  if (panel) panelButton = $(panel + '-button') || $('menu-button');
+  if (panel) panelButton = panel === 'translate' && !$('translate-button').getClientRects().length ? $('menu-button') : $(panel + '-button') || $('menu-button');
   for (const b of $('bar').querySelectorAll('[aria-expanded]')) {
     b.setAttribute('aria-expanded', String(!!panel && b === panelButton));
   }
@@ -336,6 +344,7 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
     updatePill.querySelector('span').textContent = label;
   }
   // Rust sends an empty list when the horizontal strip is hidden.
+  resolveIcons(tabs);
   renderTabs($('tabstrip'), tabs, icons);
   if (strip) revealActive($('tabstrip'), tabs);
   address = url;
@@ -421,6 +430,7 @@ function updateSidebar(theme, iconsOnly, icons, spaces, tabs) {
     $('rail').querySelector('[aria-pressed="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   $('space-name').style.setProperty('--space', current?.color ?? 'currentColor');
+  resolveIcons(tabs);
   const pins = tabs.filter(t => t.pinned);
   $('pins').hidden = !pins.length;
   renderTabs($('pins'), pins, icons, true);
@@ -446,21 +456,32 @@ function updatePanel(theme, panel, data, extStatus, full) {
       links = [];
     }
     if (activePanel === 'find') $('find-query').value = '';
+    if (activePanel === 'translate') $('translate-host').textContent = '';
+    if (activePanel === 'settings') {
+      prefs = null;
+      $('site-reset').replaceChildren();
+      $('workspace').replaceChildren();
+    }
     activePanel = panel;
     $('panel').hidden = !panel;
     if (!panel) return;
     const titles = {menu:'Browser menu', settings:'Settings', downloads:'Downloads', extensions:'Extensions', tasks:'Task manager', adblock:'Ad blocker', history:'History', bookmarks:'Bookmarks', find:'Find in page'};
-    $('paneltitle').textContent = titles[panel];
+    $('paneltitle').textContent = panel === 'translate' ? 'Translate page' : titles[panel];
     $(panel).hidden = false;
     $('panel').scrollTop = 0;
     if (panel === 'settings') {
       $('category-performance').hidden = data[0].memorySaver == null;
+      const performance = $('category-select').querySelector('[value="performance"]');
+      performance.disabled = performance.hidden = data[0].memorySaver == null;
       openCategory(data[0].section);
     }
-    if (panel === 'menu') $('translate').open = false;
+    if (panel === 'translate') {
+      $('translate-target').value = data[0].language;
+      if (!$('translate-target').value) $('translate-target').selectedIndex = 0;
+    }
     if (panel === 'history') $('clear-confirm').open = false;
     if (panel === 'find') showMatches(0);
-    const targets = {settings:'settings-search', downloads:'magnet', extensions:'extid'};
+    const targets = {settings:'settings-search', downloads:'magnet', extensions:'extid', translate:'translate-target'};
     const target = $(targets[panel] || panel + '-query') || $('panel-close');
     target.focus({preventScroll:true});
     if (target.type === 'search') target.select();
@@ -502,9 +523,16 @@ function updatePanel(theme, panel, data, extStatus, full) {
     $('split-label').textContent = state.split ? 'Exit split view' : 'Split view';
     $('sidebar-label').textContent = state.strip ? 'Show sidebar' : 'Cycle sidebar';
     $('tool-status').textContent = state.status;
-    const language = [...$('language').options].find(o => o.value === state.language)?.text;
-    $('translate-note').textContent = state.host ? `Send the URL of ${state.host}, including its query, to Google for translation into ${language}? Avoid private pages.` : 'Open a public web page first.';
-    $('translate').querySelector('button').disabled = !state.host;
+    $('menu').querySelector('[data-action="translate"]').disabled = !state.translate;
+  } else if (panel === 'translate') {
+    const state = data[0];
+    $('translate-host').textContent = state.host || 'Translation unavailable';
+    $('translate-note').textContent = state.host
+      ? `${state.private ? 'Private tab. ' : ''}Google Translate will receive the page URL, including any query parameters. Avoid sensitive links.`
+      : 'Open a public website without embedded credentials or a custom port.';
+    $('translate-go').disabled = !state.host;
+    $('translate-error').hidden = !state.status;
+    $('translate-error').textContent = state.status;
   } else if (panel === 'settings') {
     applySettings(data[0]);
   } else if (panel === 'downloads') {
@@ -557,13 +585,15 @@ function openCategory(id) {
   selectCategory(id);
   $('category-' + id).scrollIntoView({block:'nearest',inline:'nearest'});
 }
-let prefs, renaming = false;
+let prefs, renaming = false, category = 'start';
 function selectCategory(id) {
   const term = $('settings-search').value.trim().toLowerCase();
+  if (!term) category = id;
+  $('category-select').value = term ? '' : category;
   let count = 0;
   for (const section of $('settings-content').querySelectorAll('section')) {
     const label = $('category-' + section.id);
-    section.hidden = label.hidden || (term ? !section.textContent.toLowerCase().includes(term) : section.id !== id);
+    section.hidden = label.hidden || (term ? !section.textContent.toLowerCase().includes(term) && !section.dataset.keywords?.includes(term) : section.id !== id);
     if (!section.hidden) ++count;
     pressed($('category-' + section.id), !term && section.id === id);
   }
@@ -617,14 +647,21 @@ if ($('sidebar')) {
   post('chrome_ready:sidebar');
 }
 if ($('panel')) {
+  for (const option of $('language').options) $('translate-target').append(option.cloneNode(true));
+  $('translate-go').onclick = () => post('translate:' + $('translate-target').value);
+  const glyphs = {start:'home', search:'search', spaces:'layout', appearance:'settings', performance:'task', languages:'translate', privacy:'shield', files:'download', about:'info'};
   for (const section of $('settings-content').querySelectorAll('section')) {
     const item = document.createElement('button');
     item.id = 'category-' + section.id;
-    item.textContent = section.querySelector('h2').textContent;
+    const title = section.querySelector('h2').textContent;
+    item.innerHTML = icon(glyphs[section.id]);
+    item.append(title);
+    $('category-select').add(new Option(title, section.id));
     item.onclick = () => openCategory(section.id);
     $('categories').append(item);
   }
-  $('settings-search').oninput = () => selectCategory('start');
+  $('settings-search').oninput = () => selectCategory(category);
+  $('category-select').onchange = e => openCategory(e.target.value);
   for (let n = 50; n <= 200; n += 10) $('zoom').add(new Option(`${n}%`, n));
   if (navigator.platform.includes('Mac')) {
     $('menu').querySelector('[data-action="history"] kbd').remove();

@@ -186,7 +186,8 @@ enum UserEvent {
     /// A newer GitHub release than this build (release tag name).
     UpdateAvailable(String),
     OpenUpdate,
-    Translate,
+    ShowTranslate,
+    Translate(String),
     Print,
     Zoom(i16),
     #[cfg(target_os = "linux")]
@@ -481,6 +482,7 @@ enum SidebarMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Panel {
     Menu,
+    Translate,
     Settings,
     Adblock,
     Downloads,
@@ -1248,7 +1250,7 @@ fn start_url_for(engine: &str) -> String {
     .to_string()
 }
 
-fn translation_url(address: &str, language: &str) -> Option<String> {
+fn translation_page(address: &str) -> Option<url::Url> {
     let mut page = web_url(address)?;
     let domain = page.domain()?.trim_end_matches('.');
     if !domain.contains('.')
@@ -1258,14 +1260,25 @@ fn translation_url(address: &str, language: &str) -> Option<String> {
         || !page.username().is_empty()
         || page.password().is_some()
         || page.port().is_some()
-        || !matches!(
-            language,
-            "id" | "en" | "ja" | "ko" | "zh-CN" | "de" | "fr" | "es" | "ar"
-        )
     {
         return None;
     }
     page.set_fragment(None);
+    Some(page)
+}
+
+fn known_language(language: &str) -> bool {
+    matches!(
+        language,
+        "id" | "en" | "ja" | "ko" | "zh-CN" | "de" | "fr" | "es" | "ar"
+    )
+}
+
+fn translation_url(address: &str, language: &str) -> Option<String> {
+    if !known_language(language) {
+        return None;
+    }
+    let page = translation_page(address)?;
     let mut target = url::Url::parse("https://translate.google.com/translate").ok()?;
     target
         .query_pairs_mut()
@@ -1396,7 +1409,14 @@ fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
     } else if body == "toggle_layout" {
         Some(UserEvent::ToggleLayout)
     } else if body == "translate" {
-        Some(UserEvent::Translate)
+        Some(UserEvent::ShowTranslate)
+    } else if let Some(language) = body
+        .strip_prefix("translate:")
+        .filter(|lang| known_language(lang))
+    {
+        Some(UserEvent::Translate(language.into()))
+    } else if body == "languages" {
+        Some(UserEvent::ShowSettings("languages"))
     } else if body == "print" {
         Some(UserEvent::Print)
     } else if body == "capture" {
@@ -1727,7 +1747,7 @@ impl App {
                 .any(|(id, _, _)| *id == 0)
     }
 
-    fn tab_json(&self, t: &TabView, tasks: bool) -> String {
+    fn tab_json(&self, t: &TabView, tasks: bool, icon: &str) -> String {
         let record = &t.record;
         let title = tab_title(record);
         let title = if record.profile_id == PRIVATE {
@@ -1742,18 +1762,14 @@ impl App {
                 js_str(&title),
                 record.state,
                 t.view.is_some(),
-                self.can_discard(t),
+                self.can_discard(t)
+                    && !matches!(record.url.as_str(), WELCOME_SENTINEL | NEW_TAB_URL),
             );
         }
         let glyph = match record.url.as_str() {
             NEW_TAB_URL => "plus",
             WELCOME_SENTINEL => "home",
             _ => "",
-        };
-        let icon = if self.settings.tab_icons == "site" {
-            t.icon.as_deref().unwrap_or("")
-        } else {
-            ""
         };
         format!(
             "{{\"id\":{},\"title\":{},\"on\":{},\"pinned\":{},\"muted\":{},\"audioControl\":{},\"glyph\":\"{}\",\"icon\":{}}}",
@@ -1764,8 +1780,39 @@ impl App {
             record.muted,
             cfg!(not(target_os = "linux")) || record.has_active_media || record.muted,
             glyph,
-            js_str(icon),
+            icon,
         )
+    }
+
+    // Repeated favicons reference the first row instead of copying its data URL
+    // into every tab, the cached script and the IPC message.
+    fn visible_tabs_json(&self) -> String {
+        use std::collections::hash_map::Entry;
+        let mut icons = std::collections::HashMap::new();
+        let mut list = String::new();
+        for (index, tab) in self
+            .tabs
+            .iter()
+            .filter(|t| t.record.space_id.0 == self.active_space)
+            .enumerate()
+        {
+            if index != 0 {
+                list.push(',');
+            }
+            let value = tab
+                .icon
+                .as_deref()
+                .filter(|_| self.settings.tab_icons == "site")
+                .map(|icon| match icons.entry(icon) {
+                    Entry::Occupied(first) => usize::to_string(first.get()),
+                    Entry::Vacant(first) => {
+                        first.insert(index);
+                        js_str(icon)
+                    }
+                });
+            list.push_str(&self.tab_json(tab, false, value.as_deref().unwrap_or("null")));
+        }
+        list
     }
 
     fn sync_chrome(&self) {
@@ -1791,13 +1838,17 @@ impl App {
         let (back, forward) = (active.is_some(), active.is_some());
         let (panel, panel_data) = match self.panel {
             Some(Panel::Menu) => ("menu", serde_json::json!({
-                "zoom":self.settings.zoom, "language":self.settings.language,
+                "zoom":self.settings.zoom,
                 "capture":cfg!(target_os="linux"), "status":self.tool_status,
                 "find":cfg!(target_os="linux"),
                 "split":self.split.is_some(), "strip":self.uses_tabstrip(),
                 "reopen":self.closed.iter().any(|(space,_)| *space == self.active_space),
                 "pinned":active.is_some_and(|t| t.record.pinned),
-                "host":active.and_then(|t| web_url(&t.record.url)).and_then(|u|u.host_str().map(str::to_owned)),
+                "translate":translation_page(address).is_some(),
+            }).to_string()),
+            Some(Panel::Translate) => ("translate", serde_json::json!({
+                "host":translation_page(address).and_then(|u|u.host_str().map(str::to_owned)),
+                "language":self.settings.language, "private":private, "status":self.tool_status,
             }).to_string()),
             Some(Panel::Settings) => ("settings", serde_json::json!({
                 "engine": self.settings.search_engine, "icons": self.settings.tab_icons,
@@ -1853,7 +1904,7 @@ impl App {
                 "tasks",
                 self.tabs
                     .iter()
-                    .map(|t| self.tab_json(t, true))
+                    .map(|t| self.tab_json(t, true, "null"))
                     .collect::<Vec<_>>()
                     .join(","),
             ),
@@ -1876,19 +1927,11 @@ impl App {
             .collect::<Vec<_>>()
             .join(",");
         let tabstrip = self.uses_tabstrip();
-        let mut list = String::new();
-        if tabstrip || self.sidebar_mode != SidebarMode::Hidden {
-            for tab in self
-                .tabs
-                .iter()
-                .filter(|t| t.record.space_id.0 == self.active_space)
-            {
-                if !list.is_empty() {
-                    list.push(',');
-                }
-                list.push_str(&self.tab_json(tab, false));
-            }
-        }
+        let list = if tabstrip || self.sidebar_mode != SidebarMode::Hidden {
+            self.visible_tabs_json()
+        } else {
+            String::new()
+        };
         let (strip, sidebar_tabs) = if tabstrip {
             (&list[..], "")
         } else {
@@ -2042,6 +2085,12 @@ impl App {
         }
         if url == NEW_TAB_DOCUMENT {
             url = NEW_TAB_URL.to_string();
+        }
+        if self.panel == Some(Panel::Translate)
+            && self.active_tab == Some(TabId(tab_id))
+            && self.active_record().is_some_and(|t| t.url != url)
+        {
+            self.toggle_panel(None);
         }
         let Some(tab) = self.tabs.iter_mut().find(|t| t.record.id.0 == tab_id) else {
             return;
@@ -2700,6 +2749,9 @@ impl App {
         self.close_peek();
         if Some(id) == self.active_tab {
             return Ok(());
+        }
+        if self.panel == Some(Panel::Translate) {
+            self.toggle_panel(None);
         }
         if self.tabs[idx].view.is_none() {
             // Discarded/unloaded: lazy recreation from preserved metadata.
@@ -3395,6 +3447,14 @@ impl App {
         {
             app.toggle_panel(None);
         }
+        if app.panel == Some(Panel::Translate)
+            && matches!(
+                ev,
+                UserEvent::FocusAddress | UserEvent::CloseTab(_) | UserEvent::PeekTab(_)
+            )
+        {
+            app.toggle_panel(None);
+        }
         if app.panel == Some(Panel::Settings)
             && matches!(
                 ev,
@@ -3427,7 +3487,14 @@ impl App {
             app.toggle_panel(None);
         }
         match ev {
-            UserEvent::Translate => {
+            UserEvent::ShowTranslate => {
+                app.tool_status.clear();
+                app.toggle_panel(Some(Panel::Translate));
+            }
+            UserEvent::Translate(language) => {
+                if app.panel != Some(Panel::Translate) {
+                    return;
+                }
                 let target = app
                     .active_view()
                     .and_then(|view| view.url().ok())
@@ -3435,7 +3502,7 @@ impl App {
                         app.active_record()
                             .is_some_and(|tab| tab.record.url == *address)
                     })
-                    .and_then(|address| translation_url(&address, &app.settings.language));
+                    .and_then(|address| translation_url(&address, &language));
                 if let Some(url) = target {
                     app.handle(
                         if app
@@ -3945,10 +4012,7 @@ impl App {
                     #[cfg(target_os = "linux")]
                     ("memorySaver", "true" | "false") => settings.memory_saver = value == "true",
                     ("startup", "restore" | "newtab" | "home") => settings.startup = value,
-                    (
-                        "language",
-                        "id" | "en" | "ja" | "ko" | "zh-CN" | "de" | "fr" | "es" | "ar",
-                    ) => settings.language = value,
+                    ("language", lang) if known_language(lang) => settings.language = value,
                     ("zoom", _) => {
                         let Ok(zoom @ 50..=200) = value.parse::<u16>() else {
                             return;
@@ -4155,7 +4219,15 @@ impl App {
                 }
             }
             UserEvent::ToggleMute(id) => app.toggle_mute(id),
-            UserEvent::DiscardTab(id) => app.discard_tab(id),
+            UserEvent::DiscardTab(id) => {
+                // Only EmptyNewTab can verify draft and navigation state.
+                if app.tabs.iter().any(|t| {
+                    t.record.id.0 == id
+                        && !matches!(t.record.url.as_str(), WELCOME_SENTINEL | NEW_TAB_URL)
+                }) {
+                    app.discard_tab(id);
+                }
+            }
             UserEvent::TaskToggle => app.toggle_panel(Some(Panel::Tasks)),
             UserEvent::ShowMenu => app.toggle_panel(Some(Panel::Menu)),
             UserEvent::ShowAdblock => app.toggle_panel(Some(Panel::Adblock)),
@@ -5095,7 +5167,7 @@ mod tests {
             load_failed: false,
         });
         for tasks in [false, true] {
-            let payload = app.tab_json(&app.tabs[0], tasks);
+            let payload = app.tab_json(&app.tabs[0], tasks, "null");
             let row: serde_json::Value = serde_json::from_str(&payload).unwrap();
             assert_eq!(row["title"], "語".repeat(256));
             assert!(!payload.contains("query=detail"));
@@ -5104,6 +5176,39 @@ mod tests {
             app.session_data().tabs[0].url,
             "https://example.org/?query=detail"
         );
+    }
+
+    #[test]
+    fn repeated_icons_reference_visible_rows_not_global_tab_indices() {
+        let mut app = App {
+            active_space: 1,
+            ..Default::default()
+        };
+        for (id, space) in [(1, 2), (2, 1), (3, 1)] {
+            app.tabs.push(TabView {
+                record: TabRecord::new_saved(
+                    TabId(id),
+                    ProfileId(1),
+                    SpaceId(space),
+                    "https://example.org/",
+                    0,
+                ),
+                icon: Some(Rc::from("data:image/png;base64,AA==")),
+                view: None,
+                shown: Cell::new(false),
+                block_capture: Default::default(),
+                #[cfg(target_os = "linux")]
+                visibility_epoch: Cell::new(0),
+                #[cfg(target_os = "linux")]
+                load_failed: false,
+            });
+        }
+        let rows: serde_json::Value =
+            serde_json::from_str(&format!("[{}]", app.visible_tabs_json())).unwrap();
+        assert_eq!(rows[0]["icon"], "data:image/png;base64,AA==");
+        assert_eq!(rows[1]["icon"], 0);
+        app.settings.tab_icons = "letters".into();
+        assert!(!app.visible_tabs_json().contains("data:image"));
     }
 
     #[test]
@@ -5237,6 +5342,7 @@ mod tests {
                     let (_, left, content, _) = app.regions(size);
                     for panel in [
                         Panel::Menu,
+                        Panel::Translate,
                         Panel::Settings,
                         Panel::Downloads,
                         Panel::Adblock,
@@ -5443,6 +5549,10 @@ mod tests {
             "https://example.org/news?a=1&b=2"
         );
         assert!(translation_url("https://example.org", "bad").is_none());
+        assert!(chrome_ipc_event("translate:bad").is_none());
+        assert!(
+            matches!(chrome_ipc_event("translate:ja"), Some(UserEvent::Translate(lang)) if lang == "ja")
+        );
     }
 
     #[test]

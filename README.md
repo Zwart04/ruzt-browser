@@ -3,7 +3,7 @@
 <p align="center">A Rust browser with vertical tabs, workspaces and on-demand session restore.<br>Uses your operating system’s web engine. No bundled Chromium, Electron or required account.</p>
 <p align="center">
   <a href="https://zwart04.github.io/ruzt-browser/">Website</a> ·
-  <a href="https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9">Downloads</a> ·
+  <a href="https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.10">Downloads</a> ·
   <a href="https://zwart04.github.io/ruzt-browser/#benchmarks">Benchmarks</a> ·
   <a href="#build">Build</a> ·
   <a href="https://tako.id/Zwart04/gift">Buy me a coffee</a>
@@ -11,48 +11,49 @@
 
 [![Ruzt on Linux: vertical tabs beside the new tab search field](docs/images/new-tab.png)](https://zwart04.github.io/ruzt-browser/#preview)
 
-<p align="center"><sub>Ruzt Browser Beta 10 · Linux desktop</sub></p>
+<p align="center"><sub>Ruzt Browser Beta 11 · Linux desktop</sub></p>
 
 ## Download
 
-**Beta 10 · v0.1.9** is for testing, not a stable release. Use a separate OS account and back up your profile. [Release notes and SHA-256 checksums](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9). Checksums verify integrity, not publisher identity. Do not disable OS security protections.
+**Beta 11 · v0.1.10** is for testing, not a stable release. Use a separate OS account and back up your profile. [Release notes and SHA-256 checksums](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.10). Checksums verify integrity, not publisher identity. Do not disable OS security protections.
 
 | Platform | Installer | Requirements |
 | --- | --- | --- |
-| Linux x86_64 | [Debian / Ubuntu (.deb)](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.9/ruzt-browser_0.1.9_amd64.deb) | WebKitGTK 4.1 and glibc 2.39+ · replaces an existing Ruzt package |
-| Windows x86_64 | [Setup.exe](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.9/ruzt-browser-0.1.9-windows-x86_64-Setup.exe) | WebView2 Evergreen · unsigned |
-| macOS Apple Silicon | [DMG](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.9/ruzt-browser-0.1.9-macos-arm64.dmg) | Drag to Applications · not notarized |
-| Android | [APK](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.9/ruzt-browser-0.1.9-android-debug.apk) | Debug signing only · signing keys may differ between builds |
+| Linux x86_64 | [Debian / Ubuntu (.deb)](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.10/ruzt-browser_0.1.10_amd64.deb) | WebKitGTK 4.1 and glibc 2.39+ · replaces an existing Ruzt package |
+| Windows x86_64 | [Setup.exe](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.10/ruzt-browser-0.1.10-windows-x86_64-Setup.exe) | WebView2 Evergreen · unsigned |
+| macOS Apple Silicon | [DMG](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.10/ruzt-browser-0.1.10-macos-arm64.dmg) | Drag to Applications · not notarized |
+| Android | [APK](https://github.com/Zwart04/ruzt-browser/releases/download/v0.1.10/ruzt-browser-0.1.10-android-debug.apk) | Debug signing only · signing keys may differ between builds |
 
 The iOS shell is experimental and available for simulator testing only.
 
 ## Desktop preview
 
-| [First run](docs/images/welcome.png) | [Workspace settings](docs/images/workspaces.png) |
+| [Horizontal tabs](docs/images/tabstrip.png) | [Settings](docs/images/settings.png) |
 | --- | --- |
-| ![First-run setup with the crab mascot](docs/images/welcome.png) | ![Switch, create or rename a workspace](docs/images/workspaces.png) |
+| ![Ruzt with horizontal tabs in dark mode](docs/images/tabstrip.png) | ![Startup preferences and settings search](docs/images/settings.png) |
 
 Workspaces organize tabs within one profile, not separate identities.
 
 - **Organize tabs.** In Settings → Workspaces, enter a name and choose **Create**. Pin frequently used tabs, then use Ctrl+B (Command+B on Mac) to cycle the sidebar. Workspaces share cookies and sign-ins.
 - **Find a page.** Press Ctrl+L to enter a URL or search. Google is the default on new profiles. Choose Bing or DuckDuckGo in Settings. Local suggestions use open tabs and known sites.
 - **Restore a session.** Ruzt saves titles, addresses and pins. Restoring 100 saved tabs does not open 100 live pages. Background pages load when selected.
-- **Settings.** Open the browser menu and search for startup, search engine, workspaces, appearance, languages, privacy, downloads or updates. New Tab has a search field without preloaded site shortcuts.
+- **Settings.** Open the browser menu and search for startup, search engine, workspaces, appearance, languages, privacy, downloads or updates. New Tab has a search field and shortcuts to Wikipedia, YouTube, GitHub and Maps.
 - **Translate a public page.** Choose **Translate page → Open Google Translate**. The page URL (including query parameters) is sent to Google after confirmation. Choose the target language in Settings → Languages. Avoid sensitive links.
 - **Full-page PNG (Linux).** Use **Ctrl+M** or the browser menu. Images go to Ruzt’s downloads folder. Pages over 16 million scaled pixels or 32,767 pixels per side are rejected before capture. Print is available separately.
 - **Manage downloads.** Ctrl+J opens files and torrents. Public magnets use peer discovery. For a private tracker, choose **Add private .torrent** and select a trusted private v1 file up to 4 MiB. Only the first tracker is used. BitTorrent shares your IP and can upload data.
 - **Check for updates.** Ruzt caches successful GitHub checks for 24 hours, even across restarts. A dismissible notice opens the newer release. No automatic installation. Disable in Settings or with `RUZT_UPDATE_CHECK=0`.
 
-### New in Beta 10
+### New in Beta 11
 
-- **Desktop:** shorter setup, a monochrome mascot and a search field that fits narrow windows. The greeting animation stops automatically.
-- **Tab memory:** title updates reuse existing tab controls. Scheduled memory cleanup protects unfinished setup and New Tab drafts. Android updates individual tab labels instead of rebuilding the entire strip.
+- **Desktop:** New Tab and the toolbar use blue accents and follow your system theme. Reload changes to Stop while a page loads.
+- **Linux shortcuts:** Alt+Left/Right moves through history, Ctrl+Tab and Ctrl+Shift+Tab cycle through your workspace, and Ctrl+Shift+O opens bookmarks. Press Esc to stop loading a page.
+- **Memory and recovery:** Memory Saver checks pinned and protected tabs again before unloading a page. Interrupted saves no longer block later saves.
 
 ### Browsing and privacy
 
 - **Private tabs:** choose New private tab or press Ctrl+Shift+N (Command+Shift+N on Mac). Launch with `ruzt-browser --private` to start on a private tab. Look for **Private** beside the address. Ctrl+T still opens a regular tab. Private tabs skip session sync, history, bookmarks and extensions. Downloads and screenshots remain on disk. On iOS, use the lock button. No private mode on Android.
 - **Site permissions:** in a regular desktop tab, open Settings → Privacy and security. Block links opening new tabs or new camera and microphone requests for the current origin. Reset each exception there. This does not revoke an existing device grant or stop a running stream.
-- **Linux and macOS extensions:** Beta 9 supports CSS files, `exclude_matches` and `run_at` for injected scripts. Idle scripts run on a later task after DOM readiness. Page security policy may block injected styles.
+- **Linux and macOS extensions:** Ruzt supports CSS files, `exclude_matches` and `run_at` for injected scripts. Idle scripts run on a later task after DOM readiness. Page security policy may block injected styles.
 
 - **Desktop:** Ctrl+D saves a bookmark locally. Ctrl+Shift+T reopens the last closed web address in this workspace, not its form state. Ctrl+, opens Settings. Use Command on Mac. Linux also has Ctrl+F for in-page search. The sidebar settings icon opens Workspaces directly.
 - **History:** the menu shows up to 100 recent pages from this session across workspaces. Clear it there or turn it off in Settings → Privacy and security. This does not erase open tabs, cookies or bookmarks.
@@ -60,9 +61,7 @@ Workspaces organize tabs within one profile, not separate identities.
 
 ## Platform support
 
-**Pre-release memory test · 15 December 2026.** With four graphics-heavy tabs open, [the Linux candidate](https://github.com/Zwart04/ruzt-browser/actions/runs/49556322709/job/152583750118) used 1,291.6 MiB versus 1,323.3 MiB for Beta 8. One tab was essentially unchanged. These are median process-tree PSS measurements from three runs per build on Ubuntu 24.04/Xvfb, not device benchmarks. This comparison predates Beta 9.
-
-[Original 0.1.7 preview CI](https://github.com/Zwart04/ruzt-browser/actions/runs/49511522123) · 15 December 2026. Linux follows the system palette; Android 15 emulator tests checked both toolbar palettes and navigation across a live theme switch. Sites choose their own appearance. Linux **Settings → Performance → Always use Memory Saver** limits the live history cache. Back and Forward may reload pages. On the Ubuntu/Xvfb graphics fixture, memory after four linked pages was 556.6 MiB in automatic mode versus 556.4 MiB with the option on. No significant savings demonstrated for that workload. This is a testing build, not a stable upgrade.
+Linux **Settings → Performance → Always use Memory Saver** limits the live history cache. Back and Forward may reload pages. Sites choose their own appearance.
 
 | Platform | Web engine | Extension support |
 | --- | --- | --- |
@@ -74,11 +73,11 @@ Workspaces organize tabs within one profile, not separate identities.
 
 The injected runtime has no background workers or isolated extension worlds. Install only trusted extensions. Ruzt uses [Brave’s adblock-rust 0.13.7](https://crates.io/crates/adblock/0.13.7) (MPL-2.0) for Windows domain matching, WebKitGTK rule conversion and site-specific cosmetic selectors. Linux blocks selected third-party requests, macOS uses cosmetic filtering only. This is not full Brave Shields; sites can detect filtering.
 
-[Beta 10 application and installer tests](https://github.com/Zwart04/ruzt-browser/actions/runs/49974564185) · 17 December 2026. Desktop runners, Android emulator and iOS simulator only. Continuous 24-hour testing remains incomplete. [Source for the download](https://github.com/Zwart04/ruzt-browser/tree/v0.1.9) differs from the default branch.
+[Beta 11 application and installer tests](https://github.com/Zwart04/ruzt-browser/actions/runs/50289650336) · 18 December 2026. Desktop runners, Android emulator and iOS simulator only. Continuous 24-hour testing remains incomplete. [Source for the download](https://github.com/Zwart04/ruzt-browser/tree/v0.1.10) differs from the default branch.
 
 ## Benchmarks
 
-**Beta 10 · 17 December 2026.** [Paired benchmark](https://github.com/Zwart04/ruzt-browser/actions/runs/49974564185/attempts/1) on Ubuntu 24.04/Xvfb: restoring 100 tabs with long URLs in one workspace used 364.8 MiB versus 383.1 MiB in Beta 9 (median process-tree PSS, three runs each). Only one page was loaded. This does not predict memory for 100 live sites.
+**Beta 11 candidate · 18 December 2026.** On Debian 13.8/Xvfb, Ruzt used 231.5 MiB with one loaded tab and 358.5 MiB with three. Brave Origin 1.101.63 used 244.0 and 349.0 MiB respectively. Ruzt used less cumulative CPU, but Brave restarted and returned to the previous tab faster. Median process-tree PSS across three paired runs with identical local pages, not a measurement of the distributed packages. [Method and full results](https://github.com/Zwart04/ruzt-browser/blob/v0.1.10/progres.md).
 
 **Empty tabs on Linux.** In the [1e6f4fc preview](https://github.com/Zwart04/ruzt-browser/actions/runs/49500925802), a hidden New Tab can release its renderer without closing the tab. Tabs with a search draft, browsing history or a visible split pane stay loaded. With one local site and three empty tabs still open, switching back to the site used 358.4 MiB instead of 748.7 MiB. [Paired benchmark](https://github.com/Zwart04/ruzt-browser/actions/runs/49502515617) · Ubuntu 24.04/Xvfb, 15 December 2026, median process-tree PSS of three runs per build. This does not measure four loaded sites or long-term idle usage.
 

@@ -1,11 +1,54 @@
 # Progres Ruzt Browser
 
-**Terakhir diperbarui:** 2026-12-17 (WIB)
-**Unduhan utama: [Beta 10 · v0.1.9](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9)**, bukan rilis stabil. Tanda tangan penerbit, notarisasi Apple, pengujian perangkat fisik dan ketahanan 24 jam belum lengkap. APK menggunakan kunci debug.
+**Terakhir diperbarui:** 2026-12-18 (WIB)
+**Unduhan pengujian: [Beta 11 · v0.1.10](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.10)**, bukan rilis stabil. Tanda tangan penerbit, notarisasi Apple, pengujian perangkat fisik dan ketahanan 24 jam belum lengkap. APK menggunakan kunci debug.
 
 > Dokumen ini adalah papan progres yang jujur. Status hanya boleh naik ke
 > **Tested** kalau ada bukti dari lingkungan yang disebutkan. Jangan merilis
 > selama checklist §6 belum lulus.
+
+### Kandidat lokal setelah optimasi navigasi · 18 Desember 2026 · belum dirilis
+
+Debian 13.8 x86_64, WebKitGTK 2.54.3, Xvfb 1280×800. Tiga pasangan `tests/compare_linux.py --tabs 3`, Ruzt lebih dulu, Brave Origin 1.101.63. Release opt-level 2 tanpa LTO, satu job. Profil sementara diinisialisasi sebelum restart. Setiap tab memuat kanvas 1920×1080 dan 1.000 paragraf. Laporan dua frame terlihat mengonfirmasi 18 pemuatan dan 12 tampilan kembali tanpa reload. Median [minimum–maksimum], enam sampel per browser untuk Enter dan tutup, tiga untuk metrik lain.
+
+| Metrik | Ruzt | Brave Origin |
+|---|---:|---:|
+| Restart (ms) | 423,1 [404,5–450,7] | 314,0 [302,7–323,1] |
+| Enter (ms) | 90,55 [84,4–93,9] | 99,35 [92,2–133,5] |
+| Tutup sampai tab sebelumnya terlihat (ms) | 48,7 [41,0–55,6] | 33,25 [29,9–37,2] |
+| CPU kumulatif hingga tab ketiga (detik) | 2,36 [2,33–2,38] | 3,35 [3,33–3,40] |
+| CPU idle, 5 detik (% satu inti) | 0,4 [0,2–0,6] | 0,0 [0,0–0,0] |
+| PSS satu tab (MiB) | 231,5 [231,3–232,2] | 244,0 [243,7–245,2] |
+| PSS tiga tab (MiB) | 358,5 [358,4–358,6] | 349,0 [347,7–350,1] |
+| PSS kembali satu tab (MiB) | 237,8 [237,7–238,2] | 255,0 [254,7–255,6] |
+
+Semua proses terbaca, 7 vs 11 pada tiga tab, masing-masing empat renderer. SwapPSS nol. Resolusi CPU 10 ms; nol terukur bukan bukti tanpa kerja. Probe Ruzt terpisah selama 30 detik: 30 ms CPU proses utama dan 70 ms gabungan renderer. Bukan A/B terhadap kode sebelumnya; perubahan waktu antarsesi juga terjadi pada Brave.
+
+Format, Clippy release `-D warnings`, 14 tes core dan 46 desktop lulus, satu DHT publik dilewati. `--daily-startup`, `--daily-features`, `--x11-navigation`, `--restore`, `--private`, `--media`, `--idle-tabs verify` lulus. Tab tengah ditutup tanpa reload, Enter hanya mengubah tab yang muncul. Uji terpisah dengan 1.500 aturan cache: penutupan split dan tiga perpindahan sambil mengubah ukuran jendela lulus. Empat halaman grafis dengan Memory Saver: 665,0 MiB aktif, 297,1 MiB setelah idle 70 detik; formulir, posisi baca dan media tetap utuh.
+
+Belum ada CI untuk perubahan lokal. [CI basis 988ce65](https://github.com/Zwart04/ruzt-browser/actions/runs/50079128753/attempts/2) gagal: [runner macOS arm64 tidak didapat](https://github.com/Zwart04/ruzt-browser/actions/runs/50079128753/job/154406348054). Windows lulus pada percobaan kedua. Pemasang beta dan ketahanan tidak dijalankan pada SHA itu. Versi masih sama dengan Beta 10. Bukti situs publik di bawah berlaku untuk build sebelumnya.
+
+### Desktop biru dan abu netral · 18 Desember 2026 · belum dirilis
+
+- Debian 13.8 x86_64, WebKitGTK 2.54.3, Xvfb 1280×800. Warna terang `#365e9c`, gelap `#9ebffa`, termasuk logo Tab Baru. Pergantian tema dua arah tanpa restart, tab atas, sidebar dan setelan diperiksa dengan piksel. Pembacaan portal berulang diganti sinyal perubahan; bookmark terenkripsi dibaca saat digunakan. Filter disiapkan saat startup dan tetap terpasang sebelum navigasi web.
+- Ruzt lokal vs Brave Origin 1.101.63, `tests/compare_linux.py --tabs 3`, release opt-level 2 tanpa LTO, satu job, profil sementara, urutan Ruzt dahulu. Tiga pasangan final, kanvas 1920×1080 dan 1.000 paragraf per tab. Semua 18 pemuatan dan 12 tampilan kembali dikonfirmasi oleh laporan dua frame terlihat, tanpa reload. Median PSS pohon proses (MiB): satu tab 263,1 vs 285,3; tiga tab 386,9 vs 388,2 (rentang 386,6–387,1 vs 386,4–388,7); kembali satu 269,7 vs 303,4. Cakupan 7/7 vs 11/11 proses saat tiga tab, masing-masing empat renderer, SwapPSS 0.
+- Median restart 815,5 vs 556,4 ms (3), Enter 195,95 vs 179,5 ms (6), tutup hingga tab sebelumnya terlihat 59,75 vs 44,4 ms (6). CPU kumulatif hingga tab ketiga 4,18 vs 5,47 detik CPU, idle lima detik 0,2% vs 0,0% satu inti (resolusi terbatas). Putaran tiga pasangan sebelum koreksi tema: restart 796,7 vs 583,4 ms, Enter 192,2 vs 184,7 ms, tutup 62,95 vs 44,3 ms, tiga tab 386,5 vs 385,7 MiB, CPU 4,03 vs 5,56 detik, idle 0,6% vs 0,0%. Selisih RAM tiga tab berubah arah dan bukan bukti keunggulan konsisten. Ini bukan ukuran performa situs publik atau daya baterai.
+- Situs nyata di executable Ruzt, profil terpisah, tanpa akun: [YouTube](https://www.youtube.com/watch?v=aqz-KE-bpKQ) 78 callback frame konten 1920×1080 dalam 1,433 detik pada build akhir, bukan sekadar pilihan kualitas. [vscode.dev](https://vscode.dev/) menampilkan teks ketikan di dokumen Untitled, tanpa simpan/publikasi. [GitHub](https://github.com/Zwart04/ruzt-browser) menampilkan daftar berkas; [WhatsApp Web](https://web.whatsapp.com/) hanya layar masuk dan opsi nomor telepon; [ChatGPT](https://chatgpt.com/) menampilkan kolom masukan, tanpa prompt. [Shaka Player](https://shaka-project.github.io/shaka-player-release/demo/) tampil, tetapi `navigator.requestMediaKeySystemAccess` tidak tersedia. Pemutaran DRM tidak terverifikasi.
+- 14 tes core dan 46 desktop lulus; satu DHT publik dilewati. `--daily-startup`, `--daily-features`, `--x11-navigation`: 100 tab saat restart, privat, unduhan, pintasan, filter, dua ekstensi lokal dan isolasi storage lulus. Enam siklus tiga tab kembali ke dua renderer setiap kali; PSS akhir siklus pertama 276,8 MiB dan keenam 278,9 MiB. Split view, bookmark setelah restart dan perlindungan pustaka tak terbaca lulus. Bukan uji ketahanan panjang.
+
+### Desktop Linux dan pintasan harian · 18 Desember 2026 · belum dirilis
+
+- Debian 13.8 x86_64/Xvfb 1280×800, WebKitGTK 2.54.3 dan Brave Origin 1.101.63. Tiga pasangan baru memakai `tests/compare_linux.py --tabs 3`, pengaturan build dan beban yang sama dengan perbandingan di bawah. Ruzt dijalankan dahulu. Semua 18 pemuatan dan 12 tampilan kembali dikonfirmasi, tanpa reload ketika kembali. Waktu sampai laporan dua frame terlihat, bukan pengukuran piksel pertama. Profil sementara untuk masing-masing browser, inisialisasi profil dikecualikan.
+- Median Ruzt vs Brave: restart 471,2 vs 312,3 ms (3), Enter 94,1 vs 105,8 ms (6), tutup tab hingga halaman sebelumnya terlihat 46,15 vs 31,15 ms (6). CPU pohon proses sampai halaman ketiga 2,40 vs 3,35 detik; idle lima detik 0,8% vs 0,0% satu inti. Durasi kedua browser berbeda dari putaran sebelumnya; angka lintas putaran tidak mengisolasi dampak perubahan kode.
+- PSS seluruh pohon proses (MiB): satu tab 260,7 vs 276,4; tiga tab 385,7 vs 379,3; setelah kembali satu 267,3 vs 294,1. Semua proses terbaca (7 vs 11 pada tiga tab, masing-masing 4 renderer), SwapPSS 0. Uji Ruzt terpisah dengan Memory Saver aktif: empat tab grafis 688,1 MiB, idle 70 detik 325,1 MiB; tiga tab dimuat ulang dalam 310,5–329,3 ms. Draf, media, posisi baca dan riwayat bertahan.
+- 14 tes core dan 44 desktop lulus, satu DHT publik dilewati. `--daily-features`, `--daily-startup`, `--x11-navigation` dan `--idle-tabs verify` lulus: navigasi dan pembatalan, zoom, pencarian teks, bookmark terenkripsi, riwayat, setelan, unduhan, pemulihan 100 tab, mode privat dan kontrol adblock. Pemeriksaan Xvfb tambahan: tombol Stop, Go, klik tengah, tab atas/samping dan tema terang/gelap. Alamat pencarian dan pintasan GitHub diuji dengan jaringan luar diblokir, bukan uji layanan langsung. Belum ada hasil monitor fisik atau platform lain untuk revisi ini.
+
+### Perbandingan lokal di atas `988ce65` · 18 Desember 2026 · belum dirilis
+
+- Debian 13.8 x86_64, Xvfb 1280×800, WebKitGTK 2.54.3 vs Brave Origin 1.101.63. Tiga pasangan berurutan, Ruzt dahulu, profil sementara per pasangan, inisialisasi awal dikecualikan. Ruzt release lokal opt-level 2 tanpa LTO, mode otomatis. Brave tanpa sinkronisasi dan pembaruan komponen. Gunakan `xvfb-run -a dbus-run-session -- python3 -B tests/compare_linux.py target/release/ruzt-browser /opt/brave.com/brave-origin/brave --tabs 3` dengan Xvfb khusus dan profil uji. Pilihan Linux gratis pada dialog awal khusus versi Brave ini.
+- Server lokal sama, tiap halaman berisi 1.000 paragraf dan kanvas 1920×1080. Semua tab melaporkan dua frame saat terlihat; saat tab di atasnya ditutup halaman kembali tanpa muat ulang. Median PSS seluruh pohon proses Ruzt vs Brave: satu tab 261,9 vs 279,9 MiB; tiga tab 385,4 vs 380,5 MiB; kembali satu 269,0 vs 290,6 MiB. SwapPSS 0. Tiga tab: 7 vs 11 proses, masing-masing 4 renderer termasuk UI atau cadangan. Bukan tab metadata saja.
+- Median restart sampai laporan pertama 790,7 vs 574,0 ms (3); Enter sampai laporan 185,8 vs 185,25 ms (6); tutup sampai halaman sebelumnya terlihat 60,2 vs 43,9 ms (6). CPU kumulatif hingga halaman ketiga 4,20 vs 5,46 detik CPU; idle 5 detik setelah jeda 10 detik 0,2% vs 0,0% satu inti, dibatasi resolusi penghitung. Bukan pengukuran konsumsi daya, situs publik atau performa perangkat fisik.
+- Uji Ruzt terpisah, Memory Saver aktif: empat tab grafis 684,1 MiB, setelah 70 detik 328,2 MiB. Tiga halaman perlu dimuat ulang (550,8–566,6 ms); posisi baca, media, draf dan riwayat lulus. Uji startup dan restart 100 tab lulus, termasuk perlindungan sesi dengan ID duplikat atau ruang tidak valid dan pembatalan saran alamat lewat Ctrl+L. 14 tes core dan 42 desktop lulus, satu DHT dilewati.
 
 ### Kandidat harian `9050c8f` · 17 Desember 2026 · belum dirilis
 

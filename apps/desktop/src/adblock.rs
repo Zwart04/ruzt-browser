@@ -365,8 +365,13 @@ pub fn rules() -> Arc<RuleSet> {
         .clone()
 }
 
+#[cfg(target_os = "linux")]
+type StartupFilters = linux::FilterSource;
+#[cfg(not(target_os = "linux"))]
+type StartupFilters = ();
+
 /// Init at startup: load cache (or seed), spawn refresh if stale (>7d).
-pub fn init() -> HashSet<String> {
+pub fn init() -> StartupFilters {
     let (source, fetched_at) = load_cache(&cache_path()).unwrap_or_else(|| (RuleSource::seed(), 0));
     let stale = now_epoch().saturating_sub(fetched_at) > 7 * 24 * 3600;
     let mut source = source;
@@ -381,6 +386,9 @@ pub fn init() -> HashSet<String> {
         initial.host_count + domains.len()
     );
     RULES.get_or_init(|| RwLock::new(Arc::new(initial)));
+    // Translate and serialize on the startup asset thread alongside GTK setup.
+    #[cfg(target_os = "linux")]
+    let source = linux::FilterSource::new(domains);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     if fetched_at != 0 {
         crate::trim_heap();
@@ -439,7 +447,10 @@ pub fn init() -> HashSet<String> {
             eprintln!("[ruzt] adblock: refreshed lists");
         });
     }
-    domains
+    #[cfg(target_os = "linux")]
+    {
+        source
+    }
 }
 
 /// Select at document completion, not at tab creation. Check hostname again
@@ -521,18 +532,31 @@ pub(crate) mod linux {
         }
     }
 
-    pub fn compile(domains: super::HashSet<String>) -> ResultFilter {
-        let has_downloads = !domains.is_empty();
-        match compile_rules(domains) {
-            Err(error) if has_downloads => {
+    pub struct FilterSource {
+        json: Vec<u8>,
+        has_downloads: bool,
+    }
+
+    impl FilterSource {
+        pub(super) fn new(domains: super::HashSet<String>) -> Self {
+            Self {
+                has_downloads: !domains.is_empty(),
+                json: rules_json(domains),
+            }
+        }
+    }
+
+    pub fn compile(source: FilterSource) -> ResultFilter {
+        match compile_rules(source.json) {
+            Err(error) if source.has_downloads => {
                 eprintln!("[ruzt] downloaded filter rejected: {error}; using bundled rules");
-                compile_rules(super::HashSet::new())
+                compile_rules(rules_json(super::HashSet::new()))
             }
             result => result,
         }
     }
 
-    fn compile_rules(domains: super::HashSet<String>) -> ResultFilter {
+    fn rules_json(domains: super::HashSet<String>) -> Vec<u8> {
         // Brave translates ABP syntax; WebKit enforces the compiled rules before dispatch.
         use brave_adblock::content_blocking::{CbResourceType, CbType};
         use std::fmt::Write;
@@ -555,9 +579,14 @@ pub(crate) mod linux {
         drop(domains);
         let mut set = brave_adblock::FilterSet::new(true);
         set.add_filter_list(list, Default::default());
-        let (mut rules, _) = set.into_content_blocking().expect("debug filter set");
-        for rule in &mut rules {
+        let (rules, _) = set.into_content_blocking().expect("debug filter set");
+        let mut source = vec![b'['];
+        for (i, mut rule) in rules.into_iter().enumerate() {
+            if i > 0 {
+                source.push(b',');
+            }
             if rule.action.typ != CbType::Block {
+                serde_json::to_writer(&mut source, &rule).expect("static rule");
                 continue;
             }
             // Brave's converter drops the trailing ABP hostname separator.
@@ -572,18 +601,11 @@ pub(crate) mod linux {
                         .collect(),
                 );
             }
-        }
-        let mut source = vec![b'['];
-        for (i, rule) in rules.into_iter().enumerate() {
-            if i > 0 {
-                source.push(b',');
-            }
-            if rule.action.typ == CbType::Block
-                && rule
-                    .trigger
-                    .resource_type
-                    .as_ref()
-                    .is_some_and(|types| types.contains(&CbResourceType::Document))
+            if rule
+                .trigger
+                .resource_type
+                .as_ref()
+                .is_some_and(|types| types.contains(&CbResourceType::Document))
             {
                 // WebKit's document type alone also includes the main frame.
                 let mut json = serde_json::to_value(rule).expect("static frame rule");
@@ -594,6 +616,29 @@ pub(crate) mod linux {
             }
         }
         source.push(b']');
+        source
+    }
+
+    #[test]
+    fn prepared_filters_scope_frame_blocks_to_children() {
+        let source = FilterSource::new(super::HashSet::from(["ads.example".to_owned()]));
+        let rules: Vec<serde_json::Value> = serde_json::from_slice(&source.json).unwrap();
+        let mut frame = false;
+        for rule in rules {
+            let trigger = &rule["trigger"];
+            if rule["action"]["type"] == "block"
+                && trigger["resource-type"]
+                    .as_array()
+                    .is_some_and(|types| types.iter().any(|t| t == "document"))
+            {
+                assert_eq!(trigger["load-context"], serde_json::json!(["child-frame"]));
+                frame = true;
+            }
+        }
+        assert!(frame);
+    }
+
+    fn compile_rules(source: Vec<u8>) -> ResultFilter {
         let source = glib::Bytes::from_owned(source);
         let folder = glib::user_cache_dir().join("ruzt/content-filters");
         // Run once before Tao enters its event loop, not inside a navigation callback.

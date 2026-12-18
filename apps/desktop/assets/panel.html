@@ -3,7 +3,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
 <title>Browser tools</title><style>__CHROME_CSS__</style></head>
 <body><aside id="panel" aria-labelledby="paneltitle" hidden>
-  <div id="panelhead"><h1 id="paneltitle"></h1><button class="icon" id="panel-close" data-action="close_panel" title="Close panel (Esc)" aria-label="Close panel" data-icon="close"></button></div>
+  <div id="panelhead"><h1 id="paneltitle"></h1><button class="icon" id="panel-close" data-action="close_panel" title="Close panel (Esc)" aria-label="Close panel" aria-keyshortcuts="Escape" data-icon="close"></button></div>
   <div id="menu" hidden>
     <button data-action="newtab" data-icon="plus">New tab <kbd>Ctrl+T</kbd></button>
     <button data-action="private" data-icon="lock">New private tab <kbd>Ctrl+Shift+N</kbd></button>
@@ -39,14 +39,14 @@
   </div>
   <div id="history" hidden>
     <p class="note" id="history-note"></p>
-    <input type="search" id="history-query" placeholder="Search history" aria-label="Search history" autocomplete="off">
+    <input type="search" id="history-query" placeholder="Search history" aria-label="Search history" aria-controls="history-list" autocomplete="off">
     <details id="clear-confirm"><summary>Clear session history…</summary><p class="note">Also forget closed tabs. Open tabs, bookmarks and site data stay intact.</p><button class="pill" data-action="clear_history">Clear history</button></details>
     <div id="history-list"></div>
   </div>
   <div id="bookmarks" hidden>
     <button class="pill" data-action="bookmark" data-icon="bookmark"><span id="save-page"></span><kbd>Ctrl+D</kbd></button>
     <p id="bookmark-error" role="alert" hidden></p>
-    <input type="search" id="bookmarks-query" placeholder="Search bookmarks" aria-label="Search bookmarks" autocomplete="off">
+    <input type="search" id="bookmarks-query" placeholder="Search bookmarks" aria-label="Search bookmarks" aria-controls="bookmarks-list" autocomplete="off">
     <div id="bookmarks-list"></div>
   </div>
   <div id="translate" hidden>
@@ -59,7 +59,7 @@
     <p id="translate-error" role="alert" hidden></p>
   </div>
   <div id="settings" hidden>
-    <input id="settings-search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false" autocapitalize="off">
+    <input id="settings-search" type="search" placeholder="Search settings" aria-label="Search settings" aria-controls="settings-content" autocomplete="off" spellcheck="false" autocapitalize="off">
     <nav aria-label="Settings categories" id="categories"></nav>
     <select aria-label="Settings category" id="category-select"><option disabled value="">Search results</option></select>
     <div id="settings-content">
@@ -114,8 +114,8 @@
     <p id="site-name" class="note"></p>
     <div id="site-controls">
       <label><input type="checkbox" id="popup-block"> Block links that open new tabs</label>
-      <label><input type="checkbox" id="capture-block"> Block new camera and microphone requests</label>
-      <p class="note">Off uses the system default, not automatic approval. Close the tab to stop an active stream.</p>
+      <label><input type="checkbox" id="capture-block" aria-describedby="capture-help"> Block new camera and microphone requests</label>
+      <p class="note" id="capture-help">Off uses the system default, not automatic approval. Close the tab to stop an active stream.</p>
     </div>
     <div id="site-reset"></div>
     <label><input type="checkbox" data-pref="history" aria-describedby="history-help"> Remember pages during this session</label>
@@ -137,13 +137,13 @@
   </div>
   <div id="downloads" hidden>
     <label for="magnet">Add a torrent</label>
-    <form id="magnetform"><input id="magnet" placeholder="Paste magnet link" spellcheck="false" autocomplete="off" maxlength="8192" required><button class="pill">Add</button></form>
-    <p class="note">Magnets use public peer discovery. For private trackers, choose a private .torrent file instead.</p>
+    <form id="magnetform"><input id="magnet" placeholder="Paste magnet link" aria-describedby="magnet-help" spellcheck="false" autocomplete="off" maxlength="8192" required><button class="pill">Add</button></form>
+    <p class="note" id="magnet-help">Magnets use public peer discovery. For private trackers, choose a private .torrent file instead.</p>
     <button type="button" class="pill" id="private-open">Add private .torrent</button>
     <input hidden type="file" id="private-file" accept=".torrent,application/x-bittorrent">
     <p id="magnet-error" class="note" role="alert" hidden></p>
     <button class="pill" data-action="downloads_folder" data-icon="folder">Open folder</button>
-    <div id="downloadlist" aria-label="Files and torrents"></div>
+    <div id="downloadlist" role="group" aria-label="Files and torrents"></div>
   </div>
   <div id="extensions" hidden>
     <div class="group"><button class="pill" data-action="extstore">Chrome Web Store</button><button class="pill" data-action="extdir">Extensions folder</button></div>

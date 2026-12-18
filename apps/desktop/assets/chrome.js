@@ -55,6 +55,14 @@ document.addEventListener('click', event => {
   post(event.shiftKey && action.startsWith('tab:') ? 'peek:' + action.slice(4) : action);
 });
 
+document.addEventListener('auxclick', event => {
+  if (event.button !== 1) return;
+  const tab = event.target.closest('[data-action^="tab:"]');
+  if (!tab) return;
+  event.preventDefault();
+  post('close:' + tab.dataset.action.slice(4));
+});
+
 // Sidebar and horizontal strip use the same tab controls, icons and labels.
 function avatar(tab, icons) {
   const el = document.createElement('span');
@@ -101,7 +109,7 @@ function tabButton(tab, icons, tile = false) {
     pressed(mute, tab.muted);
     actions.append(mute);
   }
-  actions.append(button('Close tab', 'close:' + tab.id, 'close'));
+  actions.append(button('Close tab: ' + text, 'close:' + tab.id, 'close'));
   row.append(pick, actions);
   return row;
 }
@@ -222,6 +230,8 @@ function focusAddress() {
 function hideSuggestions() {
   request++;
   suggestions = [];
+  addr.removeAttribute('aria-activedescendant');
+  addr.setAttribute('aria-expanded', 'false');
   if (!$('suggest').hidden) {
     $('suggest').hidden = true;
     $('suggest').dataset.rows = '0';
@@ -262,15 +272,16 @@ function renderSuggest(token, list) {
   if (token !== request || !dirty || document.activeElement !== addr) return;
   suggestions = list;
   selected = -1;
-  paintSuggestions();
-}
-function paintSuggestions() {
   const box = $('suggest');
   box.inert = false;
-  box.replaceChildren(...suggestions.map(([label, value, kind], i) => {
+  addr.removeAttribute('aria-activedescendant');
+  addr.setAttribute('aria-expanded', String(list.length > 0));
+  box.replaceChildren(...suggestions.map(([label, value, kind], index) => {
     const b = document.createElement('button');
+    b.id = 'suggest-' + index;
+    b.setAttribute('role', 'option');
+    b.tabIndex = -1;
     b.type = 'button';
-    b.classList.toggle('on', i === selected);
     for (const text of [label, kind]) {
       const span = document.createElement('span');
       span.textContent = text;
@@ -285,10 +296,6 @@ function paintSuggestions() {
   if (box.dataset.rows !== String(suggestions.length)) {
     box.dataset.rows = suggestions.length;
     post('suggest:' + suggestions.length);
-  }
-  const row = box.children[selected];
-  if (row && (row.offsetTop < box.scrollTop || row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight)) {
-    row.scrollIntoView({block:'nearest'});
   }
 }
 let panelButton, seenDownloads = 0;
@@ -327,6 +334,13 @@ function resolveIcons(tabs) {
     if (typeof tab.icon === 'number') tab.icon = tabs[tab.icon].icon;
   }
 }
+function setLoading(loading) {
+  const control = document.querySelector('[data-icon="reload"]');
+  control.dataset.action = loading ? 'stop' : 'reload';
+  control.title = loading ? 'Stop loading (Esc)' : 'Reload (Ctrl+R)';
+  control.setAttribute('aria-label', loading ? 'Stop loading' : 'Reload');
+  control.innerHTML = icon(loading ? 'close' : 'reload');
+}
 function updateToolbar(theme, controls, strip, height, icons, url, full, max, back, forward, panel, tabs, update, downloads, extensions, isPrivate) {
   $('private-label').hidden = !isPrivate;
   $('translate-button').hidden = !/^https?:\/\//i.test(url);
@@ -346,7 +360,7 @@ function updateToolbar(theme, controls, strip, height, icons, url, full, max, ba
   $('back').disabled = !back;
   $('forward').disabled = !forward;
   if (panel) panelButton = panel === 'translate' && !$('translate-button').getClientRects().length ? $('menu-button') : $(panel + '-button') || $('menu-button');
-  for (const b of $('bar').querySelectorAll('[aria-expanded]')) {
+  for (const b of $('bar').querySelectorAll('button[aria-expanded]')) {
     b.setAttribute('aria-expanded', String(!!panel && b === panelButton));
   }
   if (panel === 'downloads') seenDownloads = downloads;
@@ -387,6 +401,7 @@ if (addr) {
       post('newtab');
     } else if (e.key.toLowerCase() === 'l') {
       e.preventDefault();
+      hideSuggestions();
       addr.focus();
       addr.select();
       if (!address) post('prepare_site');
@@ -416,10 +431,16 @@ if (addr) {
       else setAddressForce(address);
     } else if (suggestions.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
+      const rows = $('suggest').children;
+      rows[selected]?.classList.remove('on');
+      rows[selected]?.setAttribute('aria-selected', 'false');
       const down = e.key === 'ArrowDown';
       selected = selected < 0 ? (down ? 0 : suggestions.length - 1) :
         (selected + suggestions.length + (down ? 1 : -1)) % suggestions.length;
-      paintSuggestions();
+      rows[selected].classList.add('on');
+      rows[selected].setAttribute('aria-selected', 'true');
+      addr.setAttribute('aria-activedescendant', rows[selected].id);
+      rows[selected].scrollIntoView({block:'nearest'});
     }
   });
   $('bar').addEventListener('mousedown', e => {

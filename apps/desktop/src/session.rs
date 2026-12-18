@@ -7,7 +7,7 @@
 //! Ruzt next loads it, and changes overwrite it (last-write-wins v1).
 //! Cookies/history/extension storage are never part of this file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -56,13 +56,17 @@ pub fn load() -> std::io::Result<Option<SessionData>> {
 }
 
 pub fn save(data: &SessionData) -> std::io::Result<()> {
-    let path = session_path();
+    save_to(&session_path(), data)
+}
+
+fn save_to(path: &Path, data: &SessionData) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     use std::io::{BufWriter, Write};
-    // Never truncate another writer's pending snapshot or follow a stale symlink.
-    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    // PIDs repeat after crashes and across machines sharing the sync folder.
+    let nonce = getrandom::u64().map_err(std::io::Error::other)?;
+    let tmp = path.with_extension(format!("json.{nonce:016x}.tmp"));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -76,10 +80,37 @@ pub fn save(data: &SessionData) -> std::io::Result<()> {
         serde_json::to_writer(&mut out, data)?;
         out.flush()?;
         drop(out);
-        std::fs::rename(&tmp, &path)
+        std::fs::rename(&tmp, path)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(tmp);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_snapshot_with_same_pid_does_not_block_saving() {
+        let dir = std::env::temp_dir().join(format!("ruzt-session-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("ruzt-session.json");
+        let pending = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        std::fs::write(&pending, b"other writer").unwrap();
+        let data = SessionData {
+            version: 1,
+            active_space: 2,
+            spaces: crate::default_spaces(),
+            active_tab: None,
+            tabs: Vec::new(),
+        };
+
+        save_to(&path, &data).unwrap();
+        let saved: SessionData = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved.active_space, 2);
+        assert_eq!(std::fs::read(pending).unwrap(), b"other writer");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

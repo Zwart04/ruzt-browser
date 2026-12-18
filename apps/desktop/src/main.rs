@@ -98,6 +98,8 @@ enum UserEvent {
     Back,
     Forward,
     Reload,
+    #[cfg(target_os = "linux")]
+    Stop,
     NewTab(Option<String>),
     PrivateTab(Option<String>),
     Popup(u64, Option<String>),
@@ -108,6 +110,8 @@ enum UserEvent {
         url: String,
     }, // a tab view reports its committed main-frame URL
     PageFinished(u64, String),
+    #[cfg(target_os = "linux")]
+    LoadingChanged(u64),
     #[cfg(target_os = "linux")]
     HistoryAddressChanged(u64),
     #[cfg(target_os = "linux")]
@@ -127,7 +131,7 @@ enum UserEvent {
     SwitchSpace(u64),
     ToggleLayout,
     ClosePanel,
-    ClosePeek,
+    Escape,
     FocusAddress,
     ToolbarReady,
     SidebarReady,
@@ -180,6 +184,7 @@ enum UserEvent {
         tls: bool,
         uri: String,
     },
+    #[cfg(not(target_os = "linux"))]
     Favicon {
         origin: String,
         icon: Option<String>,
@@ -237,6 +242,10 @@ enum UserEvent {
     ShowExtensions,
     MakeDefault(u64),
     SwitchTabIndex(usize),
+    #[cfg(target_os = "linux")]
+    CycleTab {
+        backwards: bool,
+    },
     ToggleSplit,
     PeekTab(u64),
     ToggleMute(u64),
@@ -583,11 +592,16 @@ struct App {
     download_handler: Option<gtk::glib::SignalHandlerId>,
     sidebar: Option<WebView>,
     sidebar_shown: Cell<bool>,
+    layout_size: Cell<Option<LogicalSize<i32>>>,
     topbar: Option<WebView>,
+    #[cfg(target_os = "linux")]
+    showing_stop: Cell<bool>,
     settings: Settings,
     theme_dark: bool,
     #[cfg(target_os = "linux")]
-    last_theme_check: Option<Instant>,
+    last_cache_check: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    theme_portal: Rc<std::cell::OnceCell<gtk::gio::DBusProxy>>,
     #[cfg(target_os = "linux")]
     history_cache: bool,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -597,8 +611,7 @@ struct App {
     panel: Option<Panel>,
     settings_section: &'static str,
     history: Vec<PageLink>,
-    bookmarks: Vec<PageLink>,
-    bookmarks_locked: bool,
+    bookmarks: Option<Vec<PageLink>>,
     closed: Vec<(u64, String)>,
     library_error: &'static str,
     panel_view: Option<WebView>,
@@ -645,6 +658,7 @@ struct App {
     suggest_height: i32,
     /// Keep only successful results; transient failures can recover on reload.
     favicon_cache: std::collections::HashMap<String, Rc<str>>,
+    #[cfg(not(target_os = "linux"))]
     favicon_pending: std::collections::HashSet<String>,
     window: Option<PlatformWindow>,
 }
@@ -728,14 +742,17 @@ fn known_site(token: &str) -> Option<&'static str> {
     })
 }
 
+fn is_magnet(input: &str) -> bool {
+    input
+        .get(..7)
+        .is_some_and(|s| s.eq_ignore_ascii_case("magnet:"))
+}
+
 /// Resolve user input only. URLs supplied by the engine are not search terms.
 fn normalize_with(input: &str, engine: &str) -> Option<String> {
     let t = input.trim();
     if t.is_empty() {
         return Some(home_url(engine));
-    }
-    if let Some(site) = known_site(&t.to_ascii_lowercase()) {
-        return Some(format!("https://{site}/"));
     }
     if matches!(t, "about:blank" | NEW_TAB_URL) {
         return Some(NEW_TAB_URL.to_string());
@@ -757,7 +774,15 @@ fn normalize_with(input: &str, engine: &str) -> Option<String> {
         return matches!(url.scheme(), "http" | "https" | "file").then(|| url.into());
     }
     if !t.contains(char::is_whitespace) && !t.starts_with(['/', '.']) {
-        if let Ok(url) = url::Url::parse(&format!("https://{t}")) {
+        if t.bytes().all(|b| b.is_ascii_alphabetic()) {
+            let name = t.to_ascii_lowercase();
+            if name == "localhost" {
+                return Some("https://localhost/".into());
+            }
+            if let Some(site) = known_site(&name) {
+                return Some(format!("https://{site}/"));
+            }
+        } else if let Ok(url) = url::Url::parse(&format!("https://{t}")) {
             if url.username().is_empty()
                 && url.password().is_none()
                 && match url.host() {
@@ -774,12 +799,27 @@ fn normalize_with(input: &str, engine: &str) -> Option<String> {
             }
         }
     }
-    let q = urlencoding(t);
-    Some(match engine {
-        "bing" => format!("https://www.bing.com/search?q={q}"),
-        "duckduckgo" => format!("https://duckduckgo.com/?q={q}"),
-        _ => format!("https://www.google.com/search?q={q}"),
-    })
+    let prefix = match engine {
+        "bing" => "https://www.bing.com/search?q=",
+        "duckduckgo" => "https://duckduckgo.com/?q=",
+        _ => "https://www.google.com/search?q=",
+    };
+    let mut url = String::with_capacity(prefix.len() + t.len());
+    url.push_str(prefix);
+    for b in t.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                url.push(b as char)
+            }
+            _ => {
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                url.push('%');
+                url.push(HEX[(b >> 4) as usize] as char);
+                url.push(HEX[(b & 15) as usize] as char);
+            }
+        }
+    }
+    Some(url)
 }
 
 fn web_url(address: &str) -> Option<url::Url> {
@@ -926,6 +966,7 @@ fn document_icon(data: &str) -> Option<String> {
     ))
 }
 
+#[cfg(not(target_os = "linux"))]
 /// Fetch the origin's favicon without sending credentials or the page URL.
 fn spawn_favicon_fetch(proxy: EventLoopProxy<UserEvent>, origin: String) {
     std::thread::spawn(move || {
@@ -934,6 +975,7 @@ fn spawn_favicon_fetch(proxy: EventLoopProxy<UserEvent>, origin: String) {
     });
 }
 
+#[cfg(not(target_os = "linux"))]
 fn fetch_favicon(origin: &str) -> Option<String> {
     use base64::Engine as _;
     use std::io::Read as _;
@@ -983,34 +1025,8 @@ fn fetch_favicon(origin: &str) -> Option<String> {
     ))
 }
 
-fn urlencoding(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
 fn js_str(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    serde_json::to_string(s).expect("string is valid JSON input")
 }
 
 const SIDEBAR_HTML: &str = include_str!("../assets/sidebar.html");
@@ -1038,12 +1054,14 @@ fn tab_document(url: &str) -> &str {
     }
 }
 
-fn eviction_record(tab: &TabRecord) -> TabRecord {
+fn eviction_record(tab: &TabRecord, blocked: bool) -> TabRecord {
     TabRecord {
         url: String::new(),
         title: String::new(),
         original_pinned_url: None,
-        protected: tab.protected || matches!(tab.url.as_str(), NEW_TAB_URL | WELCOME_SENTINEL),
+        protected: blocked
+            || tab.protected
+            || matches!(tab.url.as_str(), NEW_TAB_URL | WELCOME_SENTINEL),
         ..*tab
     }
 }
@@ -1339,27 +1357,30 @@ fn known_engine(engine: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn gtk_prefers_dark() -> bool {
-    use gtk::prelude::*;
-    if let Some(schema) = gtk::gio::SettingsSchemaSource::default()
+thread_local! {
+    static DESKTOP_SETTINGS: Option<gtk::gio::Settings> = gtk::gio::SettingsSchemaSource::default()
         .and_then(|source| source.lookup("org.gnome.desktop.interface", true))
         .filter(|schema| schema.has_key("color-scheme"))
-    {
-        let settings =
-            gtk::gio::Settings::new_full(&schema, None::<&gtk::gio::SettingsBackend>, None);
+        .map(|schema| gtk::gio::Settings::new_full(&schema, None::<&gtk::gio::SettingsBackend>, None));
+}
+
+#[cfg(target_os = "linux")]
+fn gtk_prefers_dark() -> bool {
+    use gtk::prelude::*;
+    if let Some(dark) = DESKTOP_SETTINGS.with(|desktop| {
+        let settings = desktop.as_ref()?;
         match settings.string("color-scheme").as_str() {
-            "prefer-dark" => return true,
-            "prefer-light" => return false,
-            _ => {}
+            "prefer-dark" => Some(true),
+            "prefer-light" => Some(false),
+            _ => (settings.settings_schema()?.has_key("gtk-theme")
+                && settings
+                    .string("gtk-theme")
+                    .to_ascii_lowercase()
+                    .contains("dark"))
+            .then_some(true),
         }
-        if schema.has_key("gtk-theme")
-            && settings
-                .string("gtk-theme")
-                .to_ascii_lowercase()
-                .contains("dark")
-        {
-            return true;
-        }
+    }) {
+        return dark;
     }
     gtk::Settings::default()
         .and_then(|s| s.gtk_theme_name())
@@ -1440,6 +1461,10 @@ fn error_html_kind(url: &str, tls: bool) -> String {
 /// Map one chrome IPC message (sidebar or topbar) to a UserEvent.
 /// Only the dedicated chrome views may dispatch these actions.
 fn chrome_ipc_event(body: &str) -> Option<UserEvent> {
+    #[cfg(target_os = "linux")]
+    if body == "stop" {
+        return Some(UserEvent::Stop);
+    }
     if body == "back" {
         Some(UserEvent::Back)
     } else if body == "forward" {
@@ -1773,13 +1798,53 @@ impl App {
         );
     }
 
+    fn layout_tab(&self, window: &PlatformWindow, tab: &TabView, bounds: Option<Rect>) {
+        let Some(view) = &tab.view else { return };
+        let bounds = bounds.filter(|_| self.panel != Some(Panel::Settings));
+        let shown = bounds.is_some();
+        if tab.shown.replace(shown) != shown {
+            let _ = view.set_visible(shown);
+            #[cfg(target_os = "windows")]
+            set_windows_memory_target(view, shown);
+            #[cfg(target_os = "linux")]
+            if shown {
+                tab.idle_checked.set(false);
+                tab.visibility_epoch
+                    .set(tab.visibility_epoch.get().wrapping_add(1));
+            } else {
+                self.check_empty_tab(tab);
+            }
+        }
+        if let Some(bounds) = bounds {
+            window.set_view_bounds(view, bounds);
+        }
+    }
+
+    fn layout_switch(&self, previous: Option<usize>, next: usize) {
+        let Some(window) = &self.window else { return };
+        // Chrome geometry only changes on a full layout. A resize event may
+        // still be queued, and startup has not laid out the toolbar yet.
+        let size = window.content_size();
+        if self.layout_size.get() != Some(size) {
+            self.layout_all();
+            return;
+        }
+        let page = self.regions(size).2;
+        if let Some(idx) = previous {
+            self.layout_tab(window, &self.tabs[idx], None);
+        }
+        self.layout_tab(window, &self.tabs[next], Some(page));
+    }
+
     fn layout_all(&self) {
         let Some(window) = &self.window else { return };
         let size = window.content_size();
         if size.width <= 1 || size.height <= 1 {
+            self.layout_size.set(None);
             return;
         }
         let (header, sidebar, page, panel) = self.regions(size);
+        self.layout_size.set(Some(size));
         if let (Some(view), Some(bounds)) = (&self.panel_view, panel) {
             window.set_view_bounds(view, bounds);
         }
@@ -1799,34 +1864,17 @@ impl App {
         let (x, y) = page.position.to_logical::<i32>(1.0).into();
         let (width, height) = page.size.to_logical::<i32>(1.0).into();
         for tab in &self.tabs {
-            if let Some(view) = &tab.view {
-                let id = tab.record.id;
-                let bounds = match self.split {
-                    Some([left, _]) if id == left => Some(view_rect(x, y, width / 2, height)),
-                    Some([_, right]) if id == right => {
-                        Some(view_rect(x + width / 2, y, width - width / 2, height))
-                    }
-                    _ if Some(id) == self.active_tab => Some(page),
-                    _ => None,
-                };
-                let shown = bounds.is_some() && self.panel != Some(Panel::Settings);
-                if tab.shown.replace(shown) != shown {
-                    let _ = view.set_visible(shown);
-                    #[cfg(target_os = "windows")]
-                    set_windows_memory_target(view, shown);
-                    #[cfg(target_os = "linux")]
-                    if shown {
-                        tab.idle_checked.set(false);
-                        tab.visibility_epoch
-                            .set(tab.visibility_epoch.get().wrapping_add(1));
-                    } else {
-                        self.check_empty_tab(tab);
-                    }
+            let id = tab.record.id;
+            let bounds = match self.split {
+                Some([left, _]) if id == left => Some(view_rect(x, y, width / 2, height)),
+                Some([_, right]) if id == right => {
+                    Some(view_rect(x + width / 2, y, width - width / 2, height))
                 }
-                if let Some(bounds) = bounds.filter(|_| shown) {
-                    window.set_view_bounds(view, bounds);
-                }
-            }
+                _ if Some(id) == self.active_tab => Some(page),
+                _ if tab.shown.get() => None,
+                _ => continue,
+            };
+            self.layout_tab(window, tab, bounds);
         }
         if let Some(view) = &self.peek_view {
             let w = width * 62 / 100;
@@ -1852,7 +1900,8 @@ impl App {
                 .any(|(id, _, _)| *id == 0)
     }
 
-    fn tab_json(&self, t: &TabView, tasks: bool, icon: &str) -> String {
+    fn write_tab_json(&self, out: &mut String, t: &TabView, tasks: bool, icon: &str) {
+        use std::fmt::Write;
         let record = &t.record;
         let title = tab_title(record);
         let title = if record.profile_id == PRIVATE {
@@ -1861,7 +1910,8 @@ impl App {
             title
         };
         if tasks {
-            return format!(
+            write!(
+                out,
                 "{{\"id\":{},\"title\":{},\"state\":\"{:?}\",\"live\":{},\"discardable\":{}}}",
                 record.id.0,
                 js_str(&title),
@@ -1869,14 +1919,16 @@ impl App {
                 t.view.is_some(),
                 self.can_discard(t)
                     && !matches!(record.url.as_str(), WELCOME_SENTINEL | NEW_TAB_URL),
-            );
+            )
+            .unwrap();
+            return;
         }
         let glyph = match record.url.as_str() {
             NEW_TAB_URL => "plus",
             WELCOME_SENTINEL => "home",
             _ => "",
         };
-        format!(
+        write!(out,
             "{{\"id\":{},\"title\":{},\"on\":{},\"pinned\":{},\"muted\":{},\"audioControl\":{},\"glyph\":\"{}\",\"icon\":{}}}",
             record.id.0,
             js_str(&title),
@@ -1886,15 +1938,14 @@ impl App {
             cfg!(not(target_os = "linux")) || record.has_active_media || record.muted,
             glyph,
             icon,
-        )
+        ).unwrap();
     }
 
     // Repeated favicons reference the first row instead of copying its data URL
     // into every tab, the cached script and the IPC message.
-    fn visible_tabs_json(&self) -> String {
+    fn write_visible_tabs(&self, list: &mut String) {
         use std::collections::hash_map::Entry;
         let mut icons = std::collections::HashMap::new();
-        let mut list = String::new();
         for (index, tab) in self
             .tabs
             .iter()
@@ -1915,17 +1966,40 @@ impl App {
                         js_str(icon)
                     }
                 });
-            list.push_str(&self.tab_json(tab, false, value.as_deref().unwrap_or("null")));
+            self.write_tab_json(list, tab, false, value.as_deref().unwrap_or("null"));
         }
-        list
+    }
+
+    #[cfg(target_os = "linux")]
+    fn sync_load_button(&self) {
+        use webkit2gtk::WebViewExt;
+        use wry::WebViewExtUnix;
+        let Some(bar) = self.topbar.as_ref().filter(|_| self.topbar_ready) else {
+            return;
+        };
+        let loading = self
+            .active_record()
+            .filter(|tab| !tab.local_start)
+            .and_then(|tab| tab.view.as_ref())
+            .is_some_and(|view| view.webview().is_loading());
+        if self.showing_stop.replace(loading) != loading {
+            let _ = bar.evaluate_script(if loading {
+                "setLoading(true)"
+            } else {
+                "setLoading(false)"
+            });
+        }
     }
 
     fn sync_chrome(&self) {
+        #[cfg(target_os = "linux")]
+        self.sync_load_button();
         let theme = if self.theme_dark { "dark" } else { "light" };
         let icons = self.settings.tab_icons == "site";
-        let active = self
-            .active_tab
-            .and_then(|id| self.tabs.iter().find(|t| t.record.id == id));
+        if !self.topbar_ready && !self.sidebar_ready && !self.panel_ready {
+            return;
+        }
+        let active = self.active_record();
         let address = active.map_or("", |t| address_display(&t.record.url));
         let private = active.is_some_and(|t| t.record.profile_id == PRIVATE);
         #[cfg(target_os = "linux")]
@@ -1969,7 +2043,7 @@ impl App {
             }).to_string()),
             Some(Panel::History) => ("history", serde_json::json!({"items":self.history,"enabled":self.settings.remember_history}).to_string()),
             Some(Panel::Bookmarks) => ("bookmarks", serde_json::json!({
-                "items":self.bookmarks, "error":self.library_error, "locked":self.bookmarks_locked,
+                "items":self.bookmarks.as_deref().unwrap_or_default(), "error":self.library_error, "locked":self.bookmarks.is_none(),
                 "current":active.filter(|_| !private).and_then(|t|page_link(&t.record)).map(|p|p.url),
             }).to_string()),
             #[cfg(target_os="linux")]
@@ -2005,14 +2079,14 @@ impl App {
                     .join(","),
             ),
             Some(Panel::Extensions) => ("extensions", ext_items_json(&self.extensions_list)),
-            Some(Panel::Tasks) => (
-                "tasks",
-                self.tabs
-                    .iter()
-                    .map(|t| self.tab_json(t, true, "null"))
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ),
+            Some(Panel::Tasks) => {
+                let mut rows = String::new();
+                for tab in &self.tabs {
+                    if !rows.is_empty() { rows.push(','); }
+                    self.write_tab_json(&mut rows, tab, true, "null");
+                }
+                ("tasks", rows)
+            }
             None => ("", String::new()),
         };
         let controls = match self.settings.controls.as_str() {
@@ -2020,54 +2094,69 @@ impl App {
             "windows" => "windows",
             _ => default_controls(),
         };
-        let spaces = self
-            .spaces
-            .iter()
-            .map(|s| {
-                serde_json::json!({
-                    "id":s.id, "name":s.name, "color":s.color, "on":s.id == self.active_space
-                })
-                .to_string()
-            })
-            .collect::<Vec<_>>()
-            .join(",");
         let tabstrip = self.uses_tabstrip();
-        let list = if tabstrip || self.sidebar_mode != SidebarMode::Hidden {
-            self.visible_tabs_json()
-        } else {
-            String::new()
-        };
-        let (strip, sidebar_tabs) = if tabstrip {
-            (&list[..], "")
-        } else {
-            ("", &list[..])
-        };
         let fullscreen = self
             .window
             .as_ref()
             .is_some_and(PlatformWindow::is_fullscreen);
-        let maximized = self
-            .window
-            .as_ref()
-            .is_some_and(PlatformWindow::is_maximized);
-        let top = format!("updateToolbar('{theme}', '{controls}', {tabstrip}, {}, {icons}, {}, {fullscreen}, {maximized}, {back}, {forward}, '{panel}', [{strip}], {}, {}, {}, {private})",
-            self.tabstrip_height(), js_str(address), js_str(self.update_version.as_deref().unwrap_or("")),
-            self.downloads.len(), self.extensions_list.len());
-        let side = format!(
-            "updateSidebar('{theme}', {}, {icons}, [{spaces}], [{sidebar_tabs}])",
-            self.sidebar_mode == SidebarMode::Icons
-        );
+        use std::fmt::Write;
         let mut scripts = self.chrome_scripts.borrow_mut();
-        if self.topbar_ready && scripts.0 != top {
-            if let Some(view) = &self.topbar {
+        if let Some(view) = self.topbar.as_ref().filter(|_| self.topbar_ready) {
+            let maximized = self
+                .window
+                .as_ref()
+                .is_some_and(PlatformWindow::is_maximized);
+            let mut top = format!("updateToolbar('{theme}', '{controls}', {tabstrip}, {}, {icons}, {}, {fullscreen}, {maximized}, {back}, {forward}, '{panel}', [",
+                self.tabstrip_height(), js_str(address));
+            if tabstrip {
+                self.write_visible_tabs(&mut top);
+            }
+            write!(
+                top,
+                "], {}, {}, {}, {private})",
+                js_str(self.update_version.as_deref().unwrap_or("")),
+                self.downloads.len(),
+                self.extensions_list.len()
+            )
+            .unwrap();
+            if scripts.0 != top {
                 let _ = view.evaluate_script(&top);
                 scripts.0 = top;
             }
         }
-        if self.sidebar_ready && scripts.1 != side {
-            if let Some(view) = &self.sidebar {
-                let _ = view.evaluate_script(&side);
-                scripts.1 = side;
+        if let Some(view) = self.sidebar.as_ref().filter(|_| self.sidebar_ready) {
+            if !self.sidebar_shown.get() {
+                // Release hidden rows (including private titles and decoded icons) once.
+                if !scripts.1.is_empty() {
+                    let _ = view.evaluate_script("updateSidebar('', false, false, [], [])");
+                    scripts.1 = String::new();
+                }
+            } else {
+                let mut side = format!(
+                    "updateSidebar('{theme}', {}, {icons}, [",
+                    self.sidebar_mode == SidebarMode::Icons
+                );
+                for (index, space) in self.spaces.iter().enumerate() {
+                    if index != 0 {
+                        side.push(',');
+                    }
+                    write!(
+                        side,
+                        "{{id:{},name:{},color:{},on:{}}}",
+                        space.id,
+                        js_str(&space.name),
+                        js_str(&space.color),
+                        space.id == self.active_space
+                    )
+                    .unwrap();
+                }
+                side.push_str("], [");
+                self.write_visible_tabs(&mut side);
+                side.push_str("])");
+                if scripts.1 != side {
+                    let _ = view.evaluate_script(&side);
+                    scripts.1 = side;
+                }
             }
         }
         if self.panel_ready {
@@ -2148,35 +2237,55 @@ impl App {
         }
     }
 
-    fn edit_bookmark(&mut self, remove: Option<String>) {
-        if self.bookmarks_locked {
+    // Keep the encrypted library off the startup path, including private launches.
+    fn load_bookmarks(&mut self) {
+        if self.bookmarks.is_some() {
             return;
         }
+        match read_bookmarks() {
+            Ok(items) => {
+                self.bookmarks = Some(items);
+                self.library_error = "";
+            }
+            Err(err) => {
+                eprintln!("[ruzt] reading bookmarks: {err}");
+                self.library_error = "Cannot read bookmarks. The original file was not changed.";
+            }
+        }
+    }
+
+    fn edit_bookmark(&mut self, remove: Option<String>) {
+        self.load_bookmarks();
+        let Some(items) = self.bookmarks.as_mut() else {
+            return;
+        };
         self.library_error = "";
         let removed = if let Some(url) = remove {
-            let Some(index) = self.bookmarks.iter().position(|p| p.url == url) else {
+            let Some(index) = items.iter().position(|p| p.url == url) else {
                 return;
             };
-            Some((index, self.bookmarks.remove(index)))
+            Some((index, items.remove(index)))
         } else {
             let Some(page) = self
-                .active_record()
+                .tabs
+                .iter()
+                .find(|t| Some(t.record.id) == self.active_tab)
                 .filter(|t| t.record.profile_id != PRIVATE)
                 .and_then(|t| page_link(&t.record))
             else {
                 return;
             };
-            if self.bookmarks.iter().any(|p| p.url == page.url) {
+            if items.iter().any(|p| p.url == page.url) {
                 return;
             }
-            self.bookmarks.insert(0, page);
+            items.insert(0, page);
             None
         };
-        if let Err(err) = save_bookmarks(&self.bookmarks) {
+        if let Err(err) = save_bookmarks(items) {
             if let Some((index, link)) = removed {
-                self.bookmarks.insert(index, link);
+                items.insert(index, link);
             } else {
-                self.bookmarks.remove(0);
+                items.remove(0);
             }
             eprintln!("[ruzt] saving bookmarks: {err}");
             self.library_error = "Could not save bookmarks. No changes were made.";
@@ -2219,7 +2328,10 @@ impl App {
             if let Some(origin) = origin.filter(|_| tab.record.profile_id != PRIVATE) {
                 if let Some(cached) = self.favicon_cache.get(&origin) {
                     tab.icon = Some(cached.clone());
-                } else if let Some(proxy) = &self.proxy {
+                }
+                // WebKitGTK already requests /favicon.ico and reports decoded icons.
+                #[cfg(not(target_os = "linux"))]
+                if let Some(proxy) = self.proxy.as_ref().filter(|_| tab.icon.is_none()) {
                     if self.favicon_pending.len() < 8 && self.favicon_pending.insert(origin.clone())
                     {
                         spawn_favicon_fetch(proxy.clone(), origin);
@@ -2247,6 +2359,12 @@ impl App {
         let mut rows = Vec::new();
         if let Some(site) = known_site(&q) {
             rows.push((site.to_string(), format!("https://{site}/"), "Visit"));
+        }
+        if self
+            .active_record()
+            .is_some_and(|t| t.record.profile_id == PRIVATE)
+        {
+            return rows;
         }
         for tab in self.tabs.iter().rev().filter(|t| {
             t.record.profile_id != PRIVATE
@@ -2349,6 +2467,22 @@ impl App {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn sync_new_tab_theme(&self, tab: &TabView) {
+        let Some(view) = &tab.view else { return };
+        if tab.local_start || view.url().as_deref().ok() == Some(NEW_TAB_DOCUMENT) {
+            // WebKit's media query may disagree with the desktop portal.
+            let media = if self.theme_dark { "all" } else { "not all" };
+            let _ = view.evaluate_script(&format!(
+                "if (location.href === '{}' || location.href === 'about:blank') {{
+                    const sheet = document.getElementById('night');
+                    if (sheet && sheet.media !== '{media}') sheet.media = '{media}';
+                }}",
+                NEW_TAB_DOCUMENT
+            ));
+        }
+    }
+
     // A blank tab can share the trusted UI process, never its IPC commands.
     // It cannot navigate: the first address gets a separate site view below.
     #[cfg(target_os = "linux")]
@@ -2410,6 +2544,10 @@ impl App {
         }
         view.load_html(
             &NEW_TAB_HTML
+                .replace(
+                    "(prefers-color-scheme: dark)",
+                    if self.theme_dark { "all" } else { "not all" },
+                )
                 .replace("__CRAB__", CRAB)
                 .replace("__SEARCH_KEY__", "submit:"),
         )?;
@@ -2453,6 +2591,13 @@ impl App {
         let search_key = format!("search:{token}:");
         let icon_key = format!("icon:{token}:");
         let page = self.regions(window.content_size()).2;
+        #[cfg(target_os = "linux")]
+        let page = if _prepare {
+            let size = page.size.to_logical::<i32>(1.0);
+            view_rect(-size.width, 0, size.width, size.height)
+        } else {
+            page
+        };
         #[cfg(target_os = "linux")]
         let mut new_context = None;
         #[cfg(target_os = "linux")]
@@ -2821,7 +2966,10 @@ impl App {
             ));
             let first_address = destination.clone();
             raw.connect_load_changed(move |view, event| match event {
-                LoadEvent::Started => provisional.set(true),
+                LoadEvent::Started => {
+                    provisional.set(true);
+                    let _ = load_proxy.send_event(UserEvent::LoadingChanged(tab_id));
+                }
                 LoadEvent::Committed => {
                     provisional.set(false);
                     if initial.replace(false) {
@@ -2889,10 +3037,7 @@ impl App {
                 // Allocate the native surface while typing. Keep it hidden and
                 // load only the local Back entry until the user submits.
                 if _prepare {
-                    let size = page.size.to_logical::<i32>(1.0);
                     raw.set_sensitive(false);
-                    let offscreen = view_rect(-size.width, 0, size.width, size.height);
-                    window.set_view_bounds(&view, offscreen);
                     view.set_visible(true)?;
                 }
                 view.load_url(NEW_TAB_DOCUMENT)?;
@@ -3043,16 +3188,15 @@ impl App {
             let url = self.tabs[idx].record.url.clone();
             self.create_tab_view(idx, &url)?;
         }
-        self.tabs[idx].record.mark_active(now_s())?;
-        if let Some(prev) = self
+        let now = now_s();
+        self.tabs[idx].record.mark_active(now)?;
+        let previous = self
             .active_tab
-            .and_then(|id| self.tabs.iter_mut().find(|t| t.record.id == id))
-        {
-            prev.record.last_activity_s = now_s();
-            let _ = prev.record.transition_to(TabLifecycle::Background);
-        }
-        if self.split.is_some_and(|pair| !pair.contains(&id)) {
-            self.split = None;
+            .and_then(|id| self.tabs.iter().position(|t| t.record.id == id));
+        if let Some(prev) = previous {
+            let record = &mut self.tabs[prev].record;
+            record.last_activity_s = now;
+            let _ = record.transition_to(TabLifecycle::Background);
         }
         self.active_space = self.tabs[idx].record.space_id.0;
         #[cfg(target_os = "linux")]
@@ -3060,7 +3204,17 @@ impl App {
             self.prepared = None;
         }
         self.active_tab = Some(id);
-        self.layout_all();
+        if let Some(pair) = self.split {
+            // Moving focus between visible split panes needs no layout.
+            if !pair.contains(&id) {
+                self.split = None;
+                self.layout_all();
+            } else if !self.tabs[idx].shown.get() {
+                self.layout_all();
+            }
+        } else {
+            self.layout_switch(previous, idx);
+        }
         self.sync_chrome();
         self.force_active_address();
         self.save_session_if_changed();
@@ -3086,7 +3240,7 @@ impl App {
         if self.prepared.as_ref().is_some_and(|p| p.tab == id) {
             self.prepared = None;
         }
-        if let Some(pos) = self.tabs.iter().position(|t| t.record.id == id) {
+        if let Some(pos) = self.tabs.iter().rposition(|t| t.record.id == id) {
             let removed = self.tabs.remove(pos);
             if let Some(bar) = self.topbar.as_ref().filter(|_| self.topbar_ready) {
                 let _ = bar.evaluate_script(&format!("forgetAddress({})", id.0));
@@ -3094,6 +3248,15 @@ impl App {
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             if removed.view.is_some() {
                 self.last_tab_drop = Some(Instant::now());
+            }
+            #[cfg(target_os = "linux")]
+            if removed.shown.get() && self.active_tab == Some(id) {
+                if let Some(view) = removed.view {
+                    // WebKit posts the next view's visibility change on the GLib loop.
+                    // Unmap now, but let that dispatch run before destroying this renderer.
+                    let _ = view.set_visible(false);
+                    gtk::glib::idle_add_local_once(move || drop(view));
+                }
             }
             if removed.record.profile_id != PRIVATE
                 && self.settings.remember_history
@@ -3120,8 +3283,14 @@ impl App {
             } else if let Err(err) = self.add_tab(None) {
                 eprintln!("failed to open next tab: {err}");
             }
+            // A successful switch or open already laid out and saved the remaining tabs.
+            if self.active_tab.is_some() {
+                return;
+            }
         }
-        self.layout_all();
+        if self.active_tab.is_none() || partner.is_some() {
+            self.layout_all();
+        }
         self.sync_chrome();
         self.save_session_if_changed();
     }
@@ -3151,6 +3320,22 @@ impl App {
         self.sync_chrome();
     }
 
+    // A top-strip profile needs no second chrome view until it switches layout.
+    fn ensure_sidebar(&mut self) -> wry::Result<()> {
+        if self.sidebar.is_none() && !self.uses_tabstrip() {
+            let size = self
+                .window
+                .as_ref()
+                .expect("window before views")
+                .content_size();
+            if let Some(bounds) = self.regions(size).1 {
+                self.sidebar = Some(self.build_chrome(SIDEBAR_HTML, true, bounds)?);
+                self.sidebar_shown.set(true);
+            }
+        }
+        Ok(())
+    }
+
     fn toggle_layout(&mut self) {
         self.sidebar_mode = SidebarMode::Full;
         self.settings.layout = if self.uses_tabstrip() {
@@ -3159,6 +3344,11 @@ impl App {
             "tabstrip"
         }
         .to_string();
+        if let Err(err) = self.ensure_sidebar() {
+            self.settings.layout = "tabstrip".into();
+            eprintln!("[ruzt] could not show sidebar: {err}");
+            return;
+        }
         self.persist_settings();
         self.layout_all();
         self.sync_chrome();
@@ -3475,7 +3665,8 @@ impl App {
                 return None;
             }
         };
-        let mut ids = std::collections::HashSet::new();
+        let mut ids = std::collections::HashSet::with_capacity(data.spaces.len());
+        let space_count = data.spaces.len();
         let spaces: Vec<_> = data
             .spaces
             .into_iter()
@@ -3490,16 +3681,23 @@ impl App {
                     && ids.insert(space.id)
             })
             .collect();
-        if !spaces.is_empty() {
+        // Recover usable entries without overwriting a partially readable snapshot.
+        self.session_locked |= spaces.len() != space_count;
+        if spaces.is_empty() {
+            ids.extend(self.spaces.iter().map(|space| space.id));
+        } else {
             self.spaces = spaces;
         }
         self.active_space = self.spaces[0].id;
-        if self.spaces.iter().any(|sp| sp.id == data.active_space) {
+        if ids.contains(&data.active_space) {
             self.active_space = data.active_space;
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = std::collections::HashSet::with_capacity(data.tabs.len());
+        self.tabs.reserve(data.tabs.len());
+        let restored_at = now_s();
         for mut st in data.tabs {
             if st.id == 0 || st.id >= 1 << 53 || !seen.insert(st.id) {
+                self.session_locked = true;
                 continue;
             }
             let id = TabId(st.id);
@@ -3510,13 +3708,13 @@ impl App {
             let mut rec = TabRecord::new_saved(
                 id,
                 ProfileId(1),
-                SpaceId(if self.spaces.iter().any(|s| s.id == st.space_id) {
+                SpaceId(if ids.contains(&st.space_id) {
                     st.space_id
                 } else {
                     self.active_space
                 }),
                 st.url,
-                now_s(),
+                restored_at,
             );
             if st.title != rec.url {
                 let title = short_title(&st.title);
@@ -3679,21 +3877,26 @@ impl App {
         // on every maintenance tick when only the foreground view is live.
         let live = self.tabs.iter().filter(|t| t.record.state.holds_renderer());
         let now = now_s();
+        #[cfg(target_os = "linux")]
+        let blocked = |t: &TabView| {
+            t.idle_checked.get() || t.load_failed || self.peek_tab == Some(t.record.id)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let blocked = |_: &TabView| false;
         if !live.clone().any(|t| {
-            #[cfg(target_os = "linux")]
-            if t.idle_checked.get() {
-                return false;
-            }
-            !t.record.pinned
+            !blocked(t)
+                && !t.record.pinned
                 && !matches!(t.record.url.as_str(), NEW_TAB_URL | WELCOME_SENTINEL)
                 && now.saturating_sub(t.record.last_activity_s) >= budget.discard_after_s
                 && self.can_discard(t)
         }) {
             return;
         }
-        // Only the document-aware check may release a New Tab. The planner
-        // needs lifecycle flags and timestamps, not URLs or titles.
-        let records: Vec<_> = live.map(|t| eviction_record(&t.record)).collect();
+        // Blocked views still count against the budget. Otherwise a vetoed
+        // oldest page can consume the only planned discard on every tick.
+        let records: Vec<_> = live
+            .map(|t| eviction_record(&t.record, blocked(t)))
+            .collect();
         let plan = plan_eviction(
             &records,
             now,
@@ -3710,11 +3913,7 @@ impl App {
                 EvictionAction::Sleep(id) | EvictionAction::Discard(id) => id,
             };
             #[cfg(target_os = "linux")]
-            if let Some(tab) = self
-                .tabs
-                .iter()
-                .find(|t| t.record.id == id && !t.idle_checked.get())
-            {
+            if let Some(tab) = self.tabs.iter().find(|t| t.record.id == id) {
                 self.check_idle_page(tab);
             }
             #[cfg(not(target_os = "linux"))]
@@ -3732,7 +3931,7 @@ impl App {
 fn browser_shortcut(key: &str, command: bool, shift: bool) -> Option<UserEvent> {
     match key {
         "F11" => return Some(UserEvent::WinFull),
-        "Escape" => return Some(UserEvent::ClosePeek),
+        "Escape" => return Some(UserEvent::Escape),
         _ => {}
     }
     if !command {
@@ -3741,6 +3940,8 @@ fn browser_shortcut(key: &str, command: bool, shift: bool) -> Option<UserEvent> 
     if shift {
         return match key {
             "n" | "N" => Some(UserEvent::PrivateTab(None)),
+            #[cfg(target_os = "linux")]
+            "o" | "O" => Some(UserEvent::ShowLibrary(Panel::Bookmarks)),
             "t" | "T" => Some(UserEvent::Reopen),
             _ => None,
         };
@@ -3773,6 +3974,66 @@ impl App {
     fn show_invalid_address(&self, input: &str) {
         if let Some(topbar) = &self.topbar {
             let _ = topbar.evaluate_script(&format!("showInvalidAddress({})", js_str(input)));
+        }
+    }
+
+    fn navigate(&mut self, url: String, input: &str) {
+        self.close_peek();
+        let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| Some(tab.record.id) == self.active_tab)
+        else {
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        if self.tabs[index].local_start {
+            if url == NEW_TAB_URL {
+                self.focus_address();
+                return;
+            }
+            let result = if let Some(prepared) = self
+                .prepared
+                .take()
+                .filter(|p| p.tab == self.tabs[index].record.id)
+            {
+                use gtk::prelude::WidgetExt;
+                use webkit2gtk::WebViewExt;
+                use wry::WebViewExtUnix;
+                let raw = prepared.view.webview();
+                raw.set_sensitive(true);
+                self.tabs[index].update_capture(&self.settings, favicon_origin(&url).as_deref());
+                if raw.is_loading() {
+                    prepared.destination.set(Some(url));
+                } else {
+                    raw.load_uri(&url);
+                }
+                self.attach_site(index, prepared.view)
+            } else {
+                self.create_tab_view(index, &url)
+            };
+            if let Err(err) = result {
+                eprintln!("[ruzt] site view unavailable: {err}");
+                self.show_invalid_address(input);
+                return;
+            }
+            if self.split.is_some() {
+                self.layout_all();
+            } else {
+                self.layout_switch(None, index);
+            }
+            if let (Some(window), Some(view)) = (&self.window, &self.tabs[index].view) {
+                window.focus_view(view);
+            }
+            return;
+        }
+        if let (Some(window), Some(view)) = (&self.window, &self.tabs[index].view) {
+            if let Err(err) = view.load_url(tab_document(&url)) {
+                eprintln!("[ruzt] navigation failed: {err}");
+                self.show_invalid_address(input);
+            } else {
+                window.focus_view(view);
+            }
         }
     }
 
@@ -3971,15 +4232,16 @@ impl App {
             UserEvent::PrepareSite => {
                 // Never speculate on a destination, keep a second renderer under pressure,
                 // or run extension scripts before the user commits a navigation.
-                if app.prepared.is_none()
-                    && app.extensions_list.is_empty()
-                    && linux_memory()
-                        .is_some_and(|(total, free)| keep_history_cache(total, free, true))
-                {
-                    if let Some(idx) = app
+                if app.prepared.is_none() && app.extensions_list.is_empty() {
+                    let Some(idx) = app
                         .tabs
                         .iter()
                         .position(|tab| tab.local_start && Some(tab.record.id) == app.active_tab)
+                    else {
+                        return;
+                    };
+                    if linux_memory()
+                        .is_some_and(|(total, free)| keep_history_cache(total, free, true))
                     {
                         if let Err(err) = app.build_site_view(idx, NEW_TAB_URL, true) {
                             eprintln!("[ruzt] cannot prepare site view: {err}");
@@ -4002,84 +4264,31 @@ impl App {
                 if !internal && view.url().as_deref().ok() != Some(NEW_TAB_DOCUMENT) {
                     return;
                 }
-                let target = normalize_with(&input, &app.settings.search_engine)
-                    .filter(|url| web_url(url).is_some());
-                if let Some(url) = target.filter(|_| {
-                    !input.trim().is_empty()
-                        && !input
-                            .trim()
-                            .get(..7)
-                            .is_some_and(|s| s.eq_ignore_ascii_case("magnet:"))
-                }) {
-                    app.handle(UserEvent::Navigate(url));
+                let input = input.trim();
+                let target = if input.is_empty() || is_magnet(input) {
+                    None
+                } else {
+                    normalize_with(input, &app.settings.search_engine)
+                        .filter(|url| web_url(url).is_some())
+                };
+                if let Some(url) = target {
+                    if app.panel.is_some() {
+                        app.toggle_panel(None);
+                    }
+                    app.navigate(url, input);
                 } else {
                     let _ = view.evaluate_script("document.getElementById('error').hidden=false");
                 }
             }
             UserEvent::Navigate(u) => {
-                if u.trim()
-                    .get(..7)
-                    .is_some_and(|s| s.eq_ignore_ascii_case("magnet:"))
-                {
+                if is_magnet(u.trim()) {
                     app.magnet_error = app.add_magnet(u.trim().to_string()).err();
                     app.toggle_panel(Some(Panel::Downloads));
                     app.force_active_address();
-                    return;
-                }
-                let Some(url) = normalize_with(&u, &app.settings.search_engine) else {
+                } else if let Some(url) = normalize_with(&u, &app.settings.search_engine) {
+                    app.navigate(url, &u);
+                } else {
                     app.show_invalid_address(&u);
-                    return;
-                };
-                app.close_peek();
-                #[cfg(target_os = "linux")]
-                if let Some(index) = app
-                    .tabs
-                    .iter()
-                    .position(|tab| Some(tab.record.id) == app.active_tab && tab.local_start)
-                {
-                    if url == NEW_TAB_URL {
-                        app.focus_address();
-                        return;
-                    }
-                    let result = if let Some(prepared) = app
-                        .prepared
-                        .take()
-                        .filter(|p| p.tab == app.tabs[index].record.id)
-                    {
-                        use gtk::prelude::WidgetExt;
-                        use webkit2gtk::WebViewExt;
-                        use wry::WebViewExtUnix;
-                        let raw = prepared.view.webview();
-                        raw.set_sensitive(true);
-                        app.tabs[index]
-                            .update_capture(&app.settings, favicon_origin(&url).as_deref());
-                        if raw.is_loading() {
-                            prepared.destination.set(Some(url));
-                        } else {
-                            raw.load_uri(&url);
-                        }
-                        app.attach_site(index, prepared.view)
-                    } else {
-                        app.create_tab_view(index, &url)
-                    };
-                    if let Err(err) = result {
-                        eprintln!("[ruzt] site view unavailable: {err}");
-                        app.show_invalid_address(&u);
-                        return;
-                    }
-                    app.layout_all();
-                    if let (Some(window), Some(view)) = (&app.window, app.active_view()) {
-                        window.focus_view(view);
-                    }
-                    return;
-                }
-                if let (Some(window), Some(view)) = (&app.window, app.active_view()) {
-                    if let Err(err) = view.load_url(tab_document(&url)) {
-                        eprintln!("[ruzt] navigation failed: {err}");
-                        app.show_invalid_address(&u);
-                    } else {
-                        window.focus_view(view);
-                    }
                 }
             }
             UserEvent::Back | UserEvent::Forward => {
@@ -4092,6 +4301,21 @@ impl App {
                     };
                     if let Err(err) = result {
                         eprintln!("[ruzt] history navigation failed: {err}");
+                    }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            UserEvent::Stop => {
+                use webkit2gtk::WebViewExt;
+                use wry::WebViewExtUnix;
+                if let Some(view) = app
+                    .active_record()
+                    .filter(|tab| !tab.local_start)
+                    .and_then(|tab| tab.view.as_ref())
+                {
+                    let raw = view.webview();
+                    if raw.is_loading() {
+                        raw.stop_loading();
                     }
                 }
             }
@@ -4150,14 +4374,22 @@ impl App {
             }
             UserEvent::CloseTab(id) => app.close_tab(TabId(id)),
             UserEvent::NavigateMain { tab_id, url } => app.record_navigation(tab_id, url, false),
+            #[cfg(target_os = "linux")]
+            UserEvent::LoadingChanged(id) => {
+                if app.active_tab == Some(TabId(id)) {
+                    app.sync_load_button();
+                }
+            }
             UserEvent::PageFinished(tab_id, url) => {
-                app.remember_page(tab_id, &url);
                 #[cfg(target_os = "linux")]
                 if url == NEW_TAB_DOCUMENT {
                     if let Some(tab) = app.tabs.iter().find(|t| t.record.id.0 == tab_id) {
+                        app.sync_new_tab_theme(tab);
                         app.check_empty_tab(tab);
                     }
+                    return;
                 }
+                app.remember_page(tab_id, &url);
                 #[cfg(not(target_os = "windows"))]
                 if let Some(view) = app
                     .tabs
@@ -4273,6 +4505,10 @@ impl App {
                     // Back must not re-open the spent welcome document.
                     let _ = view
                         .evaluate_script(&format!("location.replace({})", js_str(&tab.record.url)));
+                }
+                if let Err(err) = app.ensure_sidebar() {
+                    app.settings.layout = "tabstrip".into();
+                    eprintln!("[ruzt] could not show sidebar: {err}");
                 }
                 app.save_session_if_changed();
                 app.layout_all();
@@ -4396,6 +4632,7 @@ impl App {
                 }
                 app.sync_chrome();
             }
+            #[cfg(not(target_os = "linux"))]
             UserEvent::Favicon { origin, icon } => {
                 app.favicon_pending.remove(&origin);
                 if let Some(icon) = icon.filter(|_| !app.favicon_cache.contains_key(&origin)) {
@@ -4503,8 +4740,12 @@ impl App {
                     app.last_update_check = None;
                 }
                 app.settings = settings;
+                if let Err(err) = app.ensure_sidebar() {
+                    app.settings.layout = "tabstrip".into();
+                    eprintln!("[ruzt] could not show sidebar: {err}");
+                }
                 #[cfg(target_os = "linux")]
-                app.refresh_history_cache();
+                app.refresh_history_cache(linux_memory);
                 app.check_for_updates();
                 app.layout_all();
                 app.sync_chrome();
@@ -4527,6 +4768,10 @@ impl App {
             }
             UserEvent::ToolbarReady => {
                 app.topbar_ready = true;
+                if app.active_tab.is_none() {
+                    // Linux can finish the toolbar before the first layout allocation.
+                    return;
+                }
                 app.sync_chrome();
                 app.force_active_address();
                 if app.session_locked {
@@ -4581,6 +4826,9 @@ impl App {
                 if app.theme_dark != dark {
                     app.theme_dark = dark;
                     apply_gtk_dark_preference(dark);
+                    for tab in app.tabs.iter().filter(|t| t.record.url == NEW_TAB_URL) {
+                        app.sync_new_tab_theme(tab);
+                    }
                     app.sync_chrome();
                 }
             }
@@ -4674,6 +4922,30 @@ impl App {
                 };
                 let _ = view.evaluate_script(&format!("setDefaultResult({ok})"));
             }
+            #[cfg(target_os = "linux")]
+            UserEvent::CycleTab { backwards } => {
+                let Some(index) = app
+                    .tabs
+                    .iter()
+                    .position(|t| Some(t.record.id) == app.active_tab)
+                else {
+                    return;
+                };
+                // Wrap once in the same space and order as Ctrl+number, skipping self.
+                let (before, rest) = app.tabs.split_at(index);
+                let mut others = rest[1..]
+                    .iter()
+                    .chain(before)
+                    .filter(|t| t.record.space_id.0 == app.active_space);
+                let next = if backwards {
+                    others.next_back()
+                } else {
+                    others.next()
+                };
+                if let Some(tab) = next {
+                    app.handle(UserEvent::SwitchTab(tab.record.id.0));
+                }
+            }
             UserEvent::SwitchTabIndex(n) => {
                 let target = app
                     .tabs
@@ -4718,7 +4990,12 @@ impl App {
                     app.toggle_panel(Some(Panel::Settings));
                 }
             }
-            UserEvent::ShowLibrary(panel) => app.toggle_panel(Some(panel)),
+            UserEvent::ShowLibrary(panel) => {
+                if panel == Panel::Bookmarks {
+                    app.load_bookmarks();
+                }
+                app.toggle_panel(Some(panel));
+            }
             UserEvent::Bookmark => {
                 app.edit_bookmark(None);
                 if app.panel == Some(Panel::Bookmarks) {
@@ -4798,11 +5075,14 @@ impl App {
                 app.toggle_panel(Some(Panel::Extensions));
             }
             UserEvent::ClosePanel => app.toggle_panel(None),
-            UserEvent::ClosePeek => {
+            UserEvent::Escape => {
                 if app.panel.is_some() {
                     app.toggle_panel(None);
                 } else if app.peek_view.is_some() {
                     app.close_peek();
+                } else {
+                    #[cfg(target_os = "linux")]
+                    app.handle(UserEvent::Stop);
                 }
             }
             UserEvent::ToggleLayout => app.toggle_layout(),
@@ -4928,7 +5208,7 @@ impl App {
         let total = memory.map_or(8192, |(total, _)| total);
         #[cfg(not(target_os = "linux"))]
         let total = 8192;
-        let mut app = Self {
+        Self {
             #[cfg(target_os = "linux")]
             history_cache: !settings.memory_saver
                 && memory.is_none_or(|(total, free)| keep_history_cache(total, free, true)),
@@ -4944,23 +5224,13 @@ impl App {
             budget: Some(MemoryBudget::for_system(total, PerformanceMode::Balanced)),
             extensions_list: extensions::init_extensions(),
             ..Self::default()
-        };
-        match read_bookmarks() {
-            Ok(items) => app.bookmarks = items,
-            Err(err) => {
-                eprintln!("[ruzt] reading bookmarks: {err}");
-                app.bookmarks_locked = true;
-                app.library_error = "Cannot read bookmarks. The original file was not changed.";
-            }
         }
-        app.check_for_updates();
-        app
     }
 
     #[cfg(target_os = "linux")]
-    fn refresh_history_cache(&mut self) {
+    fn refresh_history_cache(&mut self, memory: impl FnOnce() -> Option<(u64, u64)>) {
         let enabled = !self.settings.memory_saver
-            && linux_memory()
+            && memory()
                 .is_none_or(|(total, free)| keep_history_cache(total, free, self.history_cache));
         if self.history_cache != enabled {
             self.history_cache = enabled;
@@ -4997,7 +5267,7 @@ impl App {
         if size.width <= 1 || size.height <= 1 {
             return;
         }
-        if self.topbar.is_none() {
+        if self.tabs.is_empty() {
             if let Err(err) = self.init_views() {
                 fatal_exit(&format!("failed to open browser views: {err}"));
             }
@@ -5016,10 +5286,15 @@ impl App {
         #[cfg(target_os = "windows")]
         let mut context = wry::WebContext::new(Some(config_dir_path().join("chrome-webview")));
         let proxy = proxy.clone();
-        let html = template
-            .replace("__THEME__", theme)
-            .replace("__CHROME_CSS__", CHROME_CSS)
-            .replace("__CHROME_JS__", CHROME_JS);
+        // Expand the small template without copying the stylesheet into a second buffer.
+        let (head, rest) = template.split_once("__CHROME_CSS__").expect("chrome style");
+        let (body, end) = rest.split_once("__CHROME_JS__").expect("chrome script");
+        let mut html = String::with_capacity(template.len() + CHROME_CSS.len() + CHROME_JS.len());
+        html.push_str(&head.replace("__THEME__", theme));
+        html.push_str(CHROME_CSS);
+        html.push_str(body);
+        html.push_str(CHROME_JS);
+        html.push_str(end);
         #[cfg(target_os = "windows")]
         let builder = WebViewBuilder::new_with_web_context(&mut context);
         #[cfg(not(target_os = "windows"))]
@@ -5080,25 +5355,22 @@ impl App {
         Ok(view)
     }
 
-    fn init_views(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let window = self.window.as_ref().expect("window before views");
-        let (header, sidebar, _, _) = self.regions(window.content_size());
+    fn init_toolbar(&mut self, header: Rect) -> wry::Result<()> {
         let bar = self.build_chrome(TOPBAR_HTML, true, header)?;
         #[cfg(target_os = "linux")]
         {
             use gtk::prelude::*;
             use wry::WebViewExtUnix;
             bar.webview().set_widget_name("ruzt-toolbar");
-            window.capture_drag_press(&bar);
+            self.window.as_ref().unwrap().capture_drag_press(&bar);
         }
         self.topbar = Some(bar);
-        self.sidebar = Some(self.build_chrome(
-            SIDEBAR_HTML,
-            sidebar.is_some(),
-            sidebar.unwrap_or_else(|| view_rect(0, 0, 1, 1)),
-        )?);
-        self.sidebar_shown.set(sidebar.is_some());
+        Ok(())
+    }
 
+    fn init_views(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        #[cfg(not(target_os = "linux"))]
+        self.init_toolbar(self.regions(self.window.as_ref().unwrap().content_size()).0)?;
         let mut args = std::env::args_os().skip(1).peekable();
         let private = args.next_if(|arg| arg == "--private").is_some();
         let start =
@@ -5147,23 +5419,27 @@ impl App {
         } else {
             self.add_tab(Some(start_url_for(&self.settings.search_engine)))?;
         }
-        self.layout_all();
-        self.sync_chrome();
+        self.ensure_sidebar()?;
         self.focus_address_pending = self
             .active_tab
             .and_then(|id| self.tabs.iter().find(|t| t.record.id == id))
             .is_some_and(|t| t.record.url != WELCOME_SENTINEL);
+        if self.topbar_ready {
+            self.handle(UserEvent::ToolbarReady);
+        }
         startup_log("views ready");
         Ok(())
     }
 
     fn tick(&mut self) {
         self.check_for_updates();
+        // Both pressure checks can be due together. Read /proc only on first use.
+        #[cfg(target_os = "linux")]
+        let memory = std::cell::LazyCell::new(linux_memory);
         #[cfg(target_os = "linux")]
         if self.prepared.as_ref().is_some_and(|p| {
             p.started.elapsed().as_secs() >= 10
-                || linux_memory()
-                    .is_some_and(|(total, free)| !keep_history_cache(total, free, true))
+                || memory.is_some_and(|(total, free)| !keep_history_cache(total, free, true))
         }) {
             self.prepared = None;
         }
@@ -5177,17 +5453,18 @@ impl App {
         }
         #[cfg(target_os = "linux")]
         if self
-            .last_theme_check
+            .last_cache_check
             .is_none_or(|t| t.elapsed().as_secs() >= 10)
         {
-            self.last_theme_check = Some(Instant::now());
-            self.refresh_history_cache();
-            if let Some(proxy) = &self.proxy {
-                refresh_system_theme(proxy.clone());
-            }
+            self.last_cache_check = Some(Instant::now());
+            self.refresh_history_cache(|| *memory);
         }
         if self.active_tab.is_some() {
-            self.memory_pass();
+            if cfg!(target_os = "linux") && self.tabs.len() == 1 {
+                self.save_session_if_changed();
+            } else {
+                self.memory_pass();
+            }
         }
     }
 }
@@ -5228,6 +5505,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.theme_dark = window.theme() == Some(winit::window::Theme::Dark);
         self.window = Some(PlatformWindow::new(window));
         self.viewport_changed();
+        self.check_for_updates();
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
@@ -5393,16 +5671,51 @@ fn connect_windows_shortcuts(view: &WebView, proxy: EventLoopProxy<UserEvent>) {
 }
 
 #[cfg(target_os = "linux")]
+fn linux_shortcut(key: gtk::gdk::keys::Key, state: gtk::gdk::ModifierType) -> Option<UserEvent> {
+    use gtk::gdk::{keys::constants, ModifierType};
+
+    // Ignore Caps/Num Lock, but never turn AltGr or desktop shortcuts into commands.
+    let state = state - ModifierType::LOCK_MASK - ModifierType::MOD2_MASK;
+    if state == ModifierType::MOD1_MASK {
+        return match key {
+            constants::Left | constants::KP_Left => Some(UserEvent::Back),
+            constants::Right | constants::KP_Right => Some(UserEvent::Forward),
+            _ => None,
+        };
+    }
+    if state.is_empty() {
+        return match key {
+            constants::F5 => Some(UserEvent::Reload),
+            constants::F11 => Some(UserEvent::WinFull),
+            constants::Escape => Some(UserEvent::Escape),
+            _ => None,
+        };
+    }
+    if state - ModifierType::SHIFT_MASK != ModifierType::CONTROL_MASK {
+        return None;
+    }
+    let shift = state.contains(ModifierType::SHIFT_MASK);
+    match key {
+        constants::Tab | constants::KP_Tab | constants::ISO_Left_Tab => Some(UserEvent::CycleTab {
+            backwards: shift || key == constants::ISO_Left_Tab,
+        }),
+        // GDK already resolved Shift for layouts where + or 0 needs it.
+        constants::plus | constants::equal | constants::KP_Add | constants::KP_Equal => {
+            Some(UserEvent::Zoom(10))
+        }
+        constants::minus | constants::KP_Subtract => Some(UserEvent::Zoom(-10)),
+        constants::_0 | constants::KP_0 => Some(UserEvent::Zoom(0)),
+        _ => browser_shortcut(key.to_unicode()?.encode_utf8(&mut [0; 4]), true, shift),
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn connect_linux_shortcuts(
     window: &gtk::ApplicationWindow,
     proxy: EventLoopProxy<UserEvent>,
     startup_keys: StartupKeys,
 ) {
-    use gtk::{
-        gdk::{keys::constants, ModifierType},
-        glib::Propagation,
-        prelude::*,
-    };
+    use gtk::{glib::Propagation, prelude::*};
 
     // GTK maps the window before WebKit has loaded the address input. Hold
     // early key events only until ToolbarReady, never replay into a site.
@@ -5420,20 +5733,7 @@ fn connect_linux_shortcuts(
     let pressed = held.clone();
     let queue_press = queue.clone();
     window.connect_key_press_event(move |window, event| {
-        let mut buffer = [0; 4];
-        let key = match event.keyval() {
-            constants::F11 => "F11",
-            constants::Escape => "Escape",
-            value => match value.to_unicode() {
-                Some(c) => c.encode_utf8(&mut buffer),
-                None => return queue_press(event),
-            },
-        };
-        let state = event.state();
-        let command = state.contains(ModifierType::CONTROL_MASK)
-            && !state.intersects(ModifierType::MOD1_MASK | ModifierType::MOD5_MASK);
-        let Some(action) = browser_shortcut(key, command, state.contains(ModifierType::SHIFT_MASK))
-        else {
+        let Some(action) = linux_shortcut(event.keyval(), event.state()) else {
             return queue_press(event);
         };
         // Toolbar shortcuts must not overtake queued WebKit edits.
@@ -5444,23 +5744,20 @@ fn connect_linux_shortcuts(
         {
             return Propagation::Proceed;
         }
-        if key == "Escape" {
-            // Do not deliver the same Escape to an input as its panel is hidden.
-            // Sites still receive Escape for their own dialogs and full screen.
-            let tools = window
+        // Let sites and the address field handle Escape too, but not a tool
+        // input whose panel is about to be hidden.
+        let pass_escape = matches!(action, UserEvent::Escape)
+            && !window
                 .focused_widget()
                 .is_some_and(|w| w.widget_name() == "ruzt-tools");
-            let _ = proxy.send_event(action);
-            return if tools {
-                Propagation::Stop
-            } else {
-                Propagation::Proceed
-            };
-        }
         if pressed.borrow_mut().insert(event.hardware_keycode()) {
             let _ = proxy.send_event(action);
         }
-        Propagation::Stop
+        if pass_escape {
+            Propagation::Proceed
+        } else {
+            Propagation::Stop
+        }
     });
     let released = held.clone();
     window.connect_key_release_event(move |_, event| {
@@ -5481,40 +5778,124 @@ fn apply_gtk_dark_preference(dark: bool) {
     }
 }
 
-/// Read the portal without blocking GTK input while it starts or times out.
 #[cfg(target_os = "linux")]
-fn refresh_system_theme(proxy: EventLoopProxy<UserEvent>) {
+fn portal_scheme(value: gtk::glib::Variant) -> Option<u32> {
+    // Support both the legacy Read wrapper and an unboxed integer.
+    if value.is::<gtk::glib::Variant>() {
+        value.as_variant()?.get()
+    } else {
+        value.get()
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn portal_scheme_accepts_read_and_change_values() {
+    use gtk::prelude::*;
+    assert_eq!(portal_scheme(1u32.to_variant().to_variant()), Some(1));
+    assert_eq!(portal_scheme(2u32.to_variant()), Some(2));
+    assert_eq!(portal_scheme(0u32.to_variant()), Some(0));
+    assert_eq!(portal_scheme("dark".to_variant()), None);
+}
+
+/// Read once per portal owner; GTK and GSettings remain live fallbacks.
+#[cfg(target_os = "linux")]
+fn watch_system_theme(app: &App, proxy: EventLoopProxy<UserEvent>) {
     use gtk::{gio, glib, prelude::*};
-    glib::MainContext::default().spawn_local(async move {
-        let dark = if let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await {
-            let reply = bus
-                .call_future(
-                    Some("org.freedesktop.portal.Desktop"),
-                    "/org/freedesktop/portal/desktop",
-                    "org.freedesktop.portal.Settings",
-                    "Read",
-                    Some(&("org.freedesktop.appearance", "color-scheme").to_variant()),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    2000,
-                )
-                .await
-                .ok();
-            match reply.and_then(|value| {
-                let (mut scheme,) = value.get::<(glib::Variant,)>()?;
-                if let Some(inner) = scheme.as_variant() {
-                    scheme = inner;
-                }
-                scheme.get::<u32>()
-            }) {
+    const APPEARANCE: &str = "org.freedesktop.appearance";
+    const KEY: &str = "color-scheme";
+
+    let scheme = Rc::new(Cell::new(None));
+    let refresh = {
+        let scheme = scheme.clone();
+        let last = Rc::new(Cell::new(app.theme_dark));
+        move || {
+            let dark = match scheme.get() {
                 Some(1) => true,
                 Some(2) => false,
                 _ => gtk_prefers_dark(),
+            };
+            if last.replace(dark) != dark {
+                let _ = proxy.send_event(UserEvent::SystemTheme(dark));
             }
-        } else {
-            gtk_prefers_dark()
+        }
+    };
+    DESKTOP_SETTINGS.with(|desktop| {
+        if let Some(settings) = desktop {
+            let changed = refresh.clone();
+            settings.connect_changed(None, move |_, key| {
+                if matches!(key, KEY | "gtk-theme") {
+                    changed();
+                }
+            });
+            // GSettings signals require a read after connecting.
+            refresh();
+        }
+    });
+    if let Some(settings) = gtk::Settings::default() {
+        let changed = refresh.clone();
+        settings.connect_gtk_theme_name_notify(move |_| changed());
+    }
+    let portal = app.theme_portal.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let Ok(bus) = gio::DBusProxy::for_bus_future(
+            gio::BusType::Session,
+            gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES,
+            None,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+        )
+        .await
+        else {
+            return;
         };
-        let _ = proxy.send_event(UserEvent::SystemTheme(dark));
+        let changed = refresh.clone();
+        let current = scheme.clone();
+        bus.connect_local("g-signal", false, move |args| {
+            if args[2].get::<&str>().ok()? == "SettingChanged" {
+                let params = args[3].get::<glib::Variant>().ok()?;
+                if params.try_child_value(0)?.str()? == APPEARANCE
+                    && params.try_child_value(1)?.str()? == KEY
+                {
+                    current.set(Some(portal_scheme(params.try_child_value(2)?)?));
+                    changed();
+                }
+            }
+            None
+        });
+        let read = move |bus: &gio::DBusProxy| {
+            scheme.set(None);
+            let Some(owner) = bus.name_owner() else {
+                refresh();
+                return;
+            };
+            let scheme = scheme.clone();
+            let refresh = refresh.clone();
+            let source = bus.clone();
+            bus.call(
+                "Read",
+                Some(&(APPEARANCE, KEY).to_variant()),
+                gio::DBusCallFlags::NONE,
+                2000,
+                None::<&gio::Cancellable>,
+                move |reply| {
+                    // Never overwrite a newer signal or a replacement portal's state.
+                    if scheme.get().is_some() || source.name_owner().as_ref() != Some(&owner) {
+                        return;
+                    }
+                    let value = reply.ok().and_then(|reply| {
+                        let (value,) = reply.get::<(glib::Variant,)>()?;
+                        portal_scheme(value)
+                    });
+                    scheme.set(value);
+                    refresh();
+                },
+            );
+        };
+        read(&bus);
+        bus.connect_notify_local(Some("g-name-owner"), move |bus, _| read(bus));
+        let _ = portal.set(bus);
     });
 }
 
@@ -5547,10 +5928,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "GTK initialization failed ({e}). Ruzt needs GTK 3 and WebKitGTK 4.1."
         ));
     }
+    // Only the icon gates window creation. Parse cached lists while GTK builds
+    // the window and isolated toolbar, before any site view can be created.
+    let (icon_tx, icon_rx) = std::sync::mpsc::sync_channel(1);
+    let filters = std::thread::spawn(move || {
+        let _ = icon_tx.send(window_icon());
+        adblock::init()
+    });
     startup_log("starting (linux, gtk)");
-    let network_filter = adblock::linux::compile(adblock::init())
-        .map_err(|err| eprintln!("[ruzt] network filter unavailable: {err}"))
-        .ok();
     if let Some(display) = gtk::gdk::Display::default() {
         eprintln!("[ruzt] GTK backend: {:?}", display.backend());
     }
@@ -5560,10 +5945,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let proxy = event_loop.create_proxy();
     let mut app = App::new(proxy.clone());
-    app.network_filter = network_filter;
     apply_gtk_dark_preference(app.theme_dark);
-    refresh_system_theme(proxy.clone());
-    app.last_theme_check = Some(Instant::now());
+    watch_system_theme(&app, proxy.clone());
+    app.last_cache_check = Some(Instant::now());
     let size = gtk::gdk::Display::default()
         .and_then(|display| display.primary_monitor().or_else(|| display.monitor(0)))
         .map(|monitor| {
@@ -5571,12 +5955,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             initial_window_size(LogicalSize::new(work.width(), work.height()))
         })
         .unwrap_or(DEFAULT_WINDOW);
+    let icon = icon_rx.recv().expect("startup icon loading failed");
     let win = WindowBuilder::new()
         .with_title("Ruzt Browser")
         .with_inner_size(size)
         .with_min_inner_size(MIN_WINDOW)
         .with_visible(false)
-        .with_window_icon(window_icon())
+        .with_window_icon(icon)
         .build(&event_loop)
         .unwrap_or_else(|err| fatal_exit(&format!("failed to create window: {err}")));
     let gtk_window = win.gtk_window();
@@ -5604,15 +5989,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         gtk::glib::Propagation::Proceed
     });
     let maintenance_proxy = proxy.clone();
-    // Tao's blocking GTK iteration needs a GLib source to wake it when idle.
-    gtk::glib::timeout_add_local(std::time::Duration::from_secs(5), move || {
+    // Let GLib coalesce maintenance with other whole-second wakeups.
+    gtk::glib::timeout_add_seconds_local(5, move || {
         let _ = maintenance_proxy.send_event(UserEvent::MaintenanceTick);
         gtk::glib::ControlFlow::Continue
     });
     app.startup_keys.replace(Some(Vec::new()));
     connect_linux_shortcuts(gtk_window, proxy, app.startup_keys.clone());
-    gtk_window.show_all();
+    let gtk_window = gtk_window.clone();
     app.window = Some(PlatformWindow::new(win, layout));
+    // Start the isolated toolbar process while WebKit compiles the filter.
+    // Site creation still waits for both the filter and a real GTK allocation.
+    app.init_toolbar(app.regions(size).0)
+        .unwrap_or_else(|err| fatal_exit(&format!("failed to open toolbar: {err}")));
+    let filters = filters.join().expect("startup filter loading failed");
+    app.network_filter = adblock::linux::compile(filters)
+        .map_err(|err| eprintln!("[ruzt] network filter unavailable: {err}"))
+        .ok();
+    gtk_window.show_all();
+    drop(gtk_window);
     event_loop.run(move |event, _, control_flow| match event {
         Event::WindowEvent {
             event: WindowEvent::CloseRequested,
@@ -5640,20 +6035,99 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_shortcuts_respect_navigation_modifiers_and_reverse_tab_keysyms() {
+        use gtk::gdk::{keys::constants as key, ModifierType as Mod};
+        let ctrl = Mod::CONTROL_MASK;
+        let shift = Mod::SHIFT_MASK;
+        let alt = Mod::MOD1_MASK;
+        assert!(matches!(
+            linux_shortcut(key::Left, alt),
+            Some(UserEvent::Back)
+        ));
+        assert!(matches!(
+            linux_shortcut(key::Right, alt),
+            Some(UserEvent::Forward)
+        ));
+        assert!(matches!(
+            linux_shortcut(key::Tab, ctrl | Mod::MOD2_MASK),
+            Some(UserEvent::CycleTab { backwards: false })
+        ));
+        for tab in [key::Tab, key::ISO_Left_Tab] {
+            assert!(matches!(
+                linux_shortcut(tab, ctrl | shift),
+                Some(UserEvent::CycleTab { backwards: true })
+            ));
+        }
+        for (key, state) in [
+            (key::Left, ctrl),
+            (key::Right, alt | shift),
+            (key::Tab, shift),
+            (key::ISO_Left_Tab, shift),
+            (key::t, ctrl | alt),
+            (key::w, ctrl | Mod::MOD5_MASK),
+            (key::d, ctrl | Mod::SUPER_MASK),
+            (key::plus, shift),
+            (key::F5, shift),
+            (key::Escape, ctrl),
+        ] {
+            assert!(linux_shortcut(key, state).is_none(), "{key:?} {state:?}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_shortcuts_handle_shifted_plus_and_keypad_zoom() {
+        use gtk::gdk::{keys::constants as key, ModifierType as Mod};
+        for (key, modifiers, expected) in [
+            (key::plus, Mod::SHIFT_MASK, 10),
+            (key::equal, Mod::empty(), 10),
+            (key::KP_Add, Mod::MOD2_MASK, 10),
+            (key::minus, Mod::empty(), -10),
+            (key::KP_Subtract, Mod::MOD2_MASK, -10),
+            (key::_0, Mod::empty(), 0),
+            (key::KP_0, Mod::MOD2_MASK, 0),
+        ] {
+            assert!(matches!(
+                linux_shortcut(key, Mod::CONTROL_MASK | modifiers),
+                Some(UserEvent::Zoom(step)) if step == expected
+            ));
+        }
+    }
+
+    fn background_record(id: u64, url: &str, blocked: bool) -> TabRecord {
+        let mut tab = TabRecord::new_saved(TabId(id), ProfileId(1), SpaceId(1), url, id);
+        tab.attach_renderer(RendererHandle(id), id).unwrap();
+        tab.mark_active(id).unwrap();
+        tab.transition_to(TabLifecycle::Background).unwrap();
+        eviction_record(&tab, blocked)
+    }
+
+    #[test]
+    fn timed_discard_skips_vetoed_oldest_page_without_freeing_its_slot() {
+        let tabs = [
+            background_record(1, "https://example.org/editor", true),
+            background_record(2, "https://example.org/article", false),
+        ];
+        let plan = plan_eviction(
+            &tabs,
+            5000,
+            TabId(3),
+            &[],
+            &MemoryBudget::custom(None, 1, 60, 120),
+            false,
+        );
+        assert_eq!(plan, [EvictionAction::Discard(TabId(2))]);
+    }
+
     #[test]
     fn timed_discard_skips_drafts_and_setup_even_when_other_tabs_are_eligible() {
-        let tabs = [NEW_TAB_URL, WELCOME_SENTINEL, "https://example.org/"]
-            .into_iter()
-            .enumerate()
-            .map(|(i, url)| {
-                let mut tab =
-                    TabRecord::new_saved(TabId(i as u64 + 1), ProfileId(1), SpaceId(1), url, 0);
-                tab.attach_renderer(RendererHandle(i as u64), 0).unwrap();
-                tab.mark_active(0).unwrap();
-                tab.transition_to(TabLifecycle::Background).unwrap();
-                eviction_record(&tab)
-            })
-            .collect::<Vec<_>>();
+        let tabs = [
+            background_record(1, NEW_TAB_URL, false),
+            background_record(2, WELCOME_SENTINEL, false),
+            background_record(3, "https://example.org/", false),
+        ];
         let plan = plan_eviction(
             &tabs,
             5000,
@@ -5694,7 +6168,8 @@ mod tests {
             load_failed: false,
         });
         for tasks in [false, true] {
-            let payload = app.tab_json(&app.tabs[0], tasks, "null");
+            let mut payload = String::new();
+            app.write_tab_json(&mut payload, &app.tabs[0], tasks, "null");
             let row: serde_json::Value = serde_json::from_str(&payload).unwrap();
             assert_eq!(row["title"], "語".repeat(256));
             assert!(!payload.contains("query=detail"));
@@ -5736,12 +6211,15 @@ mod tests {
                 load_failed: false,
             });
         }
-        let rows: serde_json::Value =
-            serde_json::from_str(&format!("[{}]", app.visible_tabs_json())).unwrap();
+        let mut list = String::new();
+        app.write_visible_tabs(&mut list);
+        let rows: serde_json::Value = serde_json::from_str(&format!("[{list}]")).unwrap();
         assert_eq!(rows[0]["icon"], "data:image/png;base64,AA==");
         assert_eq!(rows[1]["icon"], 0);
         app.settings.tab_icons = "letters".into();
-        assert!(!app.visible_tabs_json().contains("data:image"));
+        list.clear();
+        app.write_visible_tabs(&mut list);
+        assert!(!list.contains("data:image"));
     }
 
     #[test]
@@ -5851,6 +6329,7 @@ mod tests {
                 blocked
             );
         }
+        assert!(app.address_suggestions("public.example").is_empty());
         app.remember_page(2, "https://private.example/");
         assert!(app.history.is_empty());
         let saved = app.session_data();
@@ -6014,6 +6493,11 @@ mod tests {
     fn address_input_distinguishes_sites_from_queries_and_invalid_urls() {
         for (input, result) in [
             (" YouTube ", Some("https://www.youtube.com/")),
+            ("LOCALHOST", Some("https://localhost/")),
+            (
+                "café + 50%",
+                Some("https://www.google.com/search?q=caf%C3%A9%20%2B%2050%25"),
+            ),
             ("localhost:8080/path", Some("https://localhost:8080/path")),
             ("[::1]:8080/path", Some("https://[::1]:8080/path")),
             (
@@ -6051,11 +6535,13 @@ mod tests {
         assert!(document_icon("data:image/png;base64,YmFk").is_none());
         let mut app = App::default();
         app.cache_icon("https://one.test".into(), "icon".into());
+        #[cfg(not(target_os = "linux"))]
         app.handle(UserEvent::Favicon {
             origin: "https://one.test".into(),
             icon: None,
         });
         assert_eq!(&*app.favicon_cache["https://one.test"], "icon");
+        #[cfg(not(target_os = "linux"))]
         app.handle(UserEvent::Favicon {
             origin: "https://two.test".into(),
             icon: None,

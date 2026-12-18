@@ -85,6 +85,42 @@ video.src ='''))
             self.end_headers()
             self.wfile.write(b'(window.loaded ||= []).push(new URL(document.currentScript.src).hostname);')
             return
+        if self.path == '/hang':
+            # Leave the provisional navigation waiting for headers. Only a
+            # client disconnect counts as cancellation, never a server timeout.
+            self.connection.settimeout(20)
+            self.server.events.put('waiting/hang')
+            with contextlib.suppress(ConnectionResetError):
+                if self.connection.recv(1):
+                    return
+            self.server.events.put('stopped/hang')
+            return
+        if self.path == '/daily':
+            self.server.events.put('request/daily')
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(b'''<!doctype html><title>Daily article</title><main>Quartet</main>
+                <p style="margin-top:300vh" id="target">Quartz</p>
+                <script>
+                const report = event => fetch('/probe/' + event);
+                document.onvisibilitychange = () => report('article/' + document.visibilityState);
+                onpageshow = () => {
+                    let width = innerWidth;
+                    report('shown/' + width);
+                    onresize = () => {
+                        if (width !== innerWidth) report('width/' + (width = innerWidth));
+                    };
+                };
+                new IntersectionObserver(([entry], observer) => {
+                    if (entry.isIntersecting) {
+                        observer.disconnect();
+                        report('visible/quartz');
+                    }
+                }).observe(document.getElementById('target'));
+                </script>''')
+            return
         if self.path.startswith('/immediate-'):
             self.server.events.put('request' + self.path)
             self.send_response(200)
@@ -985,6 +1021,13 @@ def daily_startup(exe):
             xdo('key', 'ctrl+r')
             submitted('immediate-recover')
             print('Renderer failure kept the URL; explicit reload recovered')
+            # A partial host defaults to HTTPS. A stale suggestion would
+            # instead navigate to another tab's matching HTTP fixture URL.
+            partial = url.split('://')[1] + '/immediate-'
+            xdo('key', 'ctrl+l', 'type', '--delay', '10', partial)
+            xdo('sleep', '0.4', 'key', 'Down', 'ctrl+l', 'Return')
+            assert_saved_address(root, 'https://' + partial, failed=True, tab_count=4)
+            assert events.empty(), 'Ctrl+L submitted a stale HTTP suggestion'
 
         env.pop('RUZT_START_URL')
         fixture = restore_fixture(root, url)
@@ -1003,7 +1046,12 @@ def daily_startup(exe):
             xdo('key', 'ctrl+w', 'sleep', '0.3')
         assert path.read_bytes() == original, 'Private window changed the regular session'
         newer = json.loads(original) | {'version': 2}
-        for broken in [b'{"tabs":[', json.dumps(newer).encode()]:
+        duplicate = json.loads(original)
+        duplicate['tabs'][1]['id'] = duplicate['tabs'][0]['id']
+        invalid_space = json.loads(original)
+        invalid_space['spaces'][0]['name'] = ''
+        for broken in [b'{"tabs":[', json.dumps(newer).encode(),
+                       json.dumps(duplicate).encode(), json.dumps(invalid_space).encode()]:
             assert broken != original
             path.write_bytes(broken)
             with launch():
@@ -1012,9 +1060,114 @@ def daily_startup(exe):
                 submitted('immediate-locked')
                 xdo('key', 'ctrl+t', 'sleep', '0.3')
             assert path.read_bytes() == broken, 'Overwrote unreadable session'
-        print('Restart, private Ctrl+T, truncated and newer session protection passed')
+        print('Restart, private Ctrl+T, truncated, newer and partially invalid session protection passed')
 
 
+def assert_daily_features(browser, root, url, events):
+    def xdo(*args):
+        subprocess.run(['xdotool', *args], check=True, timeout=8)
+
+    def navigate(path):
+        xdo('key', 'ctrl+l', 'sleep', '0.2', 'key', 'ctrl+a', 'type', url + path)
+        xdo('key', 'Return')
+
+    def expect(prefix, *, reject=()):
+        deadline = time.monotonic() + 10
+        last = None
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                last = events.get(timeout=remaining)
+            except queue.Empty:
+                break
+            assert not last.startswith(reject), f'Unexpected {last} while waiting for {prefix}'
+            if last.startswith(prefix):
+                return last[len(prefix):]
+        raise AssertionError(f'Expected {prefix}, last fixture event: {last}')
+
+    config = root / 'config/ruzt'
+
+    def saved_setting(name, value):
+        path = config / 'settings.json'
+        for _ in range(60):
+            if path.exists() and json.loads(path.read_text())[name] == value:
+                return
+            time.sleep(0.05)
+        raise AssertionError(f'Settings did not save {name}={value}')
+
+    xdo('windowfocus', '--sync', browser_window(browser))
+    navigate('/second')
+    assert_paint(events, 'second')
+    assert_saved_address(root, url + '/second')
+    for key, page in [('alt+Left', 'first'), ('alt+Right', 'second')]:
+        xdo('key', key)
+        assert_paint(events, page)
+        assert_saved_address(root, url + '/' + page)
+
+    navigate('/daily')
+    expect('request/daily')
+    expect('shown/')
+    assert_saved_address(root, url + '/daily', title='Daily article')
+    navigate('/hang')
+    expect('waiting/hang')
+    xdo('key', 'Escape')
+    expect('stopped/hang')
+    xdo('key', 'F5')
+    expect('request/daily')
+    original = int(expect('shown/'))
+    print('Back, Forward, Escape cancellation and F5 reload of last committed page passed')
+
+    for key, zoom in [('ctrl+shift+equal', 110), ('ctrl+minus', 100), ('ctrl+minus', 90), ('ctrl+0', 100)]:
+        xdo('key', key)
+        width = int(expect('width/'))
+        assert abs(width * zoom / 100 - original) <= 2, (key, zoom, width, original)
+        saved_setting('zoom', zoom)
+    xdo('key', 'ctrl+f')
+    assert int(expect('width/')) < original
+    xdo('sleep', '0.5', 'type', 'quartz')
+    expect('visible/quartz')
+    xdo('key', 'Escape')
+    assert int(expect('width/')) == original
+    print('Page zoom changed the viewport and persisted; Find revealed offscreen text')
+
+    xdo('key', 'ctrl+d')
+    assert int(expect('width/')) < original
+    assert url not in (config / 'bookmarks.json').read_text(), 'Plaintext bookmark'
+    xdo('key', 'Escape')
+    assert int(expect('width/')) == original
+    xdo('key', 'alt+Left')
+    assert_saved_address(root, url + '/second')
+    # History has a Clear history disclosure between search and its first result.
+    for key, query, tabs, count in [('ctrl+h', 'first', 2, 2), ('ctrl+shift+o', 'daily', 1, 3)]:
+        xdo('key', key, 'sleep', '0.3', 'type', query)
+        xdo('key', '--delay', '60', *(['Tab'] * tabs), 'Return')
+        assert_saved_address(root, url + '/' + query, tab_count=count)
+    expect('request/daily')
+    expect('shown/')
+    print('Opened filtered History and encrypted Bookmarks results in new tabs')
+
+    for key, page in [('ctrl+Tab', 'second'), ('ctrl+shift+Tab', 'daily'), ('ctrl+shift+Tab', 'first')]:
+        xdo('key', key)
+        expect('article/visible' if page == 'daily' else 'article/hidden')
+        assert_saved_address(root, url + '/' + page, tab_count=3)
+    # Closing the middle tab must reveal the existing article, not reload it.
+    xdo('key', 'ctrl+w')
+    expect('article/visible', reject='request/daily')
+    assert_saved_address(root, url + '/daily', tab_count=2)
+    xdo('key', 'ctrl+l', 'type', '--delay', '1', url + '/immediate-after-close')
+    xdo('key', 'Return')
+    expect('request/immediate-after-close')
+    expect('paint/immediate-after-close')
+    assert_saved_address(root, url + '/immediate-after-close', tab_count=2)
+    xdo('key', 'ctrl+1')
+    assert_saved_address(root, url + '/second', tab_count=2)
+    print('Closing the middle tab restored the article; Enter navigated only the revealed tab')
+    xdo('key', 'ctrl+comma', 'sleep', '0.3', 'type', 'memory saver')
+    xdo('key', '--delay', '60', 'Return', 'space')
+    saved_setting('memory_saver', True)
+    xdo('key', 'Escape')
+    print('Forward and reverse tab wrapping and Settings search/change passed')
+ 
+ 
 def assert_x11_navigation(browser, root, url, events):
     def xdo(*args):
         return subprocess.check_output(["xdotool", *args], text=True, timeout=8).strip()
@@ -1304,6 +1457,7 @@ def main():
     mode.add_argument("--tab-memory", action="store_true")
     mode.add_argument('--idle-tabs', choices=['baseline', 'e549583', 'verify'])
     mode.add_argument('--daily-startup', action='store_true')
+    mode.add_argument('--daily-features', action='store_true', help='Linux/X11 daily keyboard workflows')
     mode.add_argument("--workspace-memory", action="store_true")
     mode.add_argument("--endurance", nargs="?", type=int, const=1, choices=(1, 24, 72),
                       help="Linux/X11 soak hours including initial idle, followed by five minutes recovery")
@@ -1328,13 +1482,14 @@ def main():
             start = url + "/youtube-probe" if os.name == "nt" else YOUTUBE_URL
             install_youtube_probe(root, start)
         env = profile_env(root, start)
-        if args.x11_navigation:
+        if args.x11_navigation or args.daily_features:
             config = root / 'config' / 'ruzt'
             config.mkdir()
             (config / 'adblock-cache.json').write_text(json.dumps({
                 'version': 4, 'fetched_at': int(time.time()), 'hosts': ['127.0.0.1'],
                 'cosmetic_global': ['.ad-banner', '[', '.sponsor', 'body > .paid'], 'cosmetic_by_host': {},
             }))
+        if args.x11_navigation:
             css = root / 'extensions' / 'styles'
             css.mkdir(parents=True)
             (css / 'manifest.json').write_text(json.dumps({
@@ -1397,6 +1552,8 @@ def main():
                     assert_saved_address(root, url + "/first")
                     if args.x11_navigation:
                         assert_x11_navigation(browser, root, url, events)
+                    elif args.daily_features:
+                        assert_daily_features(browser, root, url, events)
                     elif args.endurance:
                         assert_endurance(browser, root, url, events, args.endurance)
                 if not args.youtube:

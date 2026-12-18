@@ -6,14 +6,14 @@
 
 Built on the web engines already in Windows, macOS, Linux and Android, so it stays light and rests quietly. One shared Rust core drives system WebView2 / WKWebView / WebKitGTK / Android WebView — no Electron, no bundled Chromium, no telemetry. Free and open source under GPL-3.0-or-later.
 
-[Download Beta 10 (v0.1.9)](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
+[Download Beta 11 (v0.1.10)](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.10) · [Website](https://zwart04.github.io/ruzt-browser/) · [Build from source](#build) · [Platform support](#platform-support)
 
 <sub>Beta · GPL-3.0-or-later · Windows · macOS · Linux · Android</sub>
 
 [![CI](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Zwart04/ruzt-browser/actions/workflows/ci.yml) [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-> **Test with a separate profile.** Beta 10 is not a stable release. The
-> verification branch is newer than the downloads. See [test evidence](progres.md)
+> **Test with a separate profile.** Beta 11 is not a stable release.
+> See [test evidence](progres.md)
 > before relying on it for daily work.
 
 <br clear="all">
@@ -66,6 +66,25 @@ Ruzt is built the way the **Search** reference browser achieves its famously sma
 
 ## Platform support
 
+**Linux desktop, local build, 2026-12-18** — Debian 13.8 x86_64/Xvfb,
+WebKitGTK 2.54.3. Use Alt+Left/Right for history, F5 to reload, Esc or the
+Stop button to cancel loading, Ctrl+Tab / Ctrl+Shift+Tab to cycle through
+the current workspace, Ctrl+Shift+O for bookmarks, and Ctrl+plus/minus/0
+for zoom. Middle-click a tab to close it. New Tab follows the system theme.
+
+In three paired Xvfb runs on the latest local build, median time from Enter
+until the local page reported visibility was 90.55 ms vs 99.35 ms for Brave
+Origin 1.101.63. Ruzt used less cumulative CPU through page three, but more
+memory with three loaded pages (358.5 vs 349.0 MiB tree PSS). Brave restarted
+and returned to the previous tab faster and recorded less idle CPU.
+See [ranges, prior runs and release limits](progres.md).
+
+Earlier comparison on 2026-12-18, local changes on `988ce65`, Debian 13.8 x86_64/Xvfb: three
+fully loaded local canvas tabs used a median 385.4 MiB tree PSS in Ruzt
+(WebKitGTK 2.54.3) vs 380.5 MiB in Brave Origin 1.101.63. Restart was
+slower in Ruzt. This is not a general browsing or battery-life result.
+See [method and limitations](progres.md) and [`tests/compare_linux.py`](tests/compare_linux.py).
+
 [Unreleased candidate `9050c8f`](https://github.com/Zwart04/ruzt-browser/actions/runs/50067155349),
 2026-12-17: Ubuntu 24.04.5/Xvfb and Debian 13.8/Xvfb passed immediate
 address input, three downloads, private storage isolation, renderer recovery
@@ -80,7 +99,7 @@ See [measurements and limits](progres.md) before trying the
 |---|---|---|---|
 | Windows | WebView2 Evergreen | Native WebView2 (unpacked folders) | Redirect, private launch, 100-tab restore and local H.264 passed on Windows Server 2025 x64 CI (2026-12-17). |
 | macOS | WKWebView | Injected subset | Redirect, private launch, 100-tab restore and local H.264 passed on macOS 26.7.3 arm64 CI (2026-12-17). |
-| Linux | WebKitGTK 4.1 | Injected subset | Local H.264 passed on Debian 13.8 (2.54.3) and Ubuntu 24.04.5 (2.52.6) with Xvfb, 2026-12-17. No physical GNOME or live YouTube result for this candidate. |
+| Linux | WebKitGTK 4.1 | Injected subset | Debian 13.8 x86_64/Xvfb, WebKitGTK 2.54.3, 2026-12-18: live 1080p YouTube frames and an unsaved vscode.dev edit confirmed. GitHub files, WhatsApp login screen and ChatGPT input visible. EME unavailable in Shaka Player demo. No physical GNOME or account test. |
 | Android | System WebView | None | Navigation, Activity recreation and local H.264 passed in Android 15 x86_64 emulator on GitHub Actions (2026-12-17). No physical device result. |
 | iOS | WKWebView | None | Render, private storage and H.264 passed on retry after a startup timeout on iPhone 17 Pro Simulator (iOS 26.5, macOS 26.7.3 arm64 CI, 2026-12-17). No physical device result. |
 
@@ -199,7 +218,7 @@ for the Xcode simulator check. No device package is published.
 
 ## CI & releases
 
-[Beta 10 (v0.1.9)](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.9)
+[Beta 11 (v0.1.10)](https://github.com/Zwart04/ruzt-browser/releases/tag/v0.1.10)
 includes the Linux amd64 DEB, Windows x64 Setup, Apple Silicon DMG,
 Android debug APK and `SHA256SUMS.txt`. Production signing, Apple
 notarization, physical-device checks and a 24-hour soak remain open.

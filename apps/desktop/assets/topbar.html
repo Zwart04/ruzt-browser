@@ -9,7 +9,7 @@
     <button class="icon caption min" data-action="winmin" title="Minimize window" aria-label="Minimize window" data-icon="minus"></button>
     <button class="icon caption max" id="max" data-action="winmax" title="Maximize window" aria-label="Maximize window" data-icon="max"></button>
   </div>
-  <div class="group">
+  <div class="group" role="group" aria-label="Navigation">
     <button class="icon" data-action="toggle_sidebar" title="Cycle sidebar (Ctrl+B)" aria-label="Cycle sidebar" data-icon="sidebar"></button>
     <button class="icon" id="back" data-action="back" title="Back" aria-label="Back" data-icon="back" disabled></button>
     <button class="icon" id="forward" data-action="forward" title="Forward" aria-label="Forward" data-icon="forward" disabled></button>
@@ -18,23 +18,23 @@
   <form id="location" role="search">
     <span id="private-label" title="Not saved to history or session. Downloads stay on disk." hidden>Private</span>
     <span id="session-warning" role="alert" title="Cannot read the original session. It will not be overwritten." hidden>Session not saved</span>
-    <input id="addr" type="text" placeholder="Search or enter address" aria-label="Search or enter address" aria-controls="suggest" autocomplete="off" spellcheck="false">
+    <input id="addr" type="text" role="combobox" aria-expanded="false" placeholder="Search or enter address" aria-label="Search or enter address" aria-controls="suggest" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false">
     <button type="button" class="icon" id="translate-button" data-action="translate" data-icon="translate" title="Translate page" aria-label="Translate page" aria-expanded="false" hidden></button>
   </form>
-  <div class="group">
+  <div class="group" role="group" aria-label="Browser actions">
     <div id="release-notice" hidden>
       <button data-action="update" id="release-link"><span role="status" id="release-label"></span></button>
-      <button class="icon" id="release-dismiss" aria-label="Dismiss update notification" data-icon="close"></button>
+      <button class="icon" id="release-dismiss" title="Dismiss update notification" aria-label="Dismiss update notification" data-icon="close"></button>
     </div>
     <button class="icon" id="update" type="button" data-action="update" data-icon="update" hidden><span></span></button>
     <button class="icon" data-action="newtab" title="New tab" aria-label="New tab" data-icon="plus"></button>
     <button class="icon" id="adblock-button" data-action="adblock" title="Ad blocker" aria-label="Ad blocker" aria-expanded="false" data-icon="shield"></button>
     <button class="icon" id="extensions-button" data-action="ext_menu" title="Extensions" aria-label="Extensions" aria-expanded="false" data-icon="extension"></button>
     <button class="icon" id="downloads-button" data-action="show_downloads" title="Downloads" aria-label="Downloads" aria-expanded="false" data-icon="download"></button>
-    <button class="icon" id="menu-button" data-action="menu" aria-label="Browser menu" aria-expanded="false" data-icon="menu"></button>
+    <button class="icon" id="menu-button" data-action="menu" title="Browser menu" aria-label="Browser menu" aria-expanded="false" data-icon="menu"></button>
   </div>
 </header>
-<div id="tabbar" hidden><div id="tabstrip" role="group" aria-label="Open tabs"></div><div id="tabgrip" role="separator" aria-orientation="horizontal" aria-label="Tab bar height" tabindex="0"></div></div>
-<div id="suggest" aria-label="Address suggestions" hidden></div>
+<div id="tabbar" hidden><div id="tabstrip" role="group" aria-label="Open tabs"></div><div id="tabgrip" role="separator" aria-orientation="horizontal" aria-label="Tab bar height" aria-controls="tabstrip" aria-keyshortcuts="ArrowUp ArrowDown" tabindex="0"></div></div>
+<div id="suggest" role="listbox" aria-label="Address suggestions" hidden></div>
 <script>__CHROME_JS__</script>
 </body></html>

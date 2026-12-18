@@ -404,21 +404,18 @@ pub fn plan_eviction(
     budget: &MemoryBudget,
     can_suspend: bool,
 ) -> Vec<EvictionAction> {
-    let live_background: Vec<&TabRecord> = tabs
-        .iter()
-        .filter(|t| t.state == TabLifecycle::Background && t.holds_renderer())
-        .collect();
-    let known_mib: u64 = tabs
-        .iter()
-        .filter(|t| t.state.holds_renderer())
-        .filter_map(|t| t.estimated_renderer_mib)
-        .sum();
-    let over_count = live_background.len() > budget.max_background_renderers;
-    let over_bytes = budget
-        .soft_limit_mib
-        .map(|limit| known_mib > limit)
-        .unwrap_or(false);
-    if !over_count && !over_bytes {
+    let live_background = tabs.iter().filter(|t| t.state == TabLifecycle::Background);
+    let mut remaining_bg = live_background.clone().count();
+    let mut remaining_mib: u64 = if budget.soft_limit_mib.is_some() {
+        tabs.iter()
+            .filter(|t| t.state.holds_renderer())
+            .filter_map(|t| t.estimated_renderer_mib)
+            .sum()
+    } else {
+        0
+    };
+    let limit_mib = budget.soft_limit_mib.unwrap_or(u64::MAX);
+    if remaining_bg <= budget.max_background_renderers && remaining_mib <= limit_mib {
         return Vec::new();
     }
 
@@ -429,8 +426,6 @@ pub fn plan_eviction(
     };
 
     let mut candidates: Vec<&TabRecord> = live_background
-        .iter()
-        .copied()
         .filter(|t| t.id != active_tab && !visible_tab_ids.contains(&t.id))
         .filter(|t| t.is_auto_evictable())
         .filter(|t| now_s.saturating_sub(t.last_activity_s) >= idle_limit)
@@ -439,15 +434,8 @@ pub fn plan_eviction(
     candidates.sort_by_key(|t| t.last_activity_s);
 
     let mut plan = Vec::new();
-    let mut remaining_bg = live_background.len();
-    let mut remaining_mib = known_mib;
     for tab in candidates {
-        let under = remaining_bg <= budget.max_background_renderers
-            && budget
-                .soft_limit_mib
-                .map(|l| remaining_mib <= l)
-                .unwrap_or(true);
-        if under {
+        if remaining_bg <= budget.max_background_renderers && remaining_mib <= limit_mib {
             break;
         }
         let idle = now_s.saturating_sub(tab.last_activity_s);
@@ -465,9 +453,8 @@ pub fn plan_eviction(
         if let Some(mib) = tab.estimated_renderer_mib {
             remaining_mib = remaining_mib.saturating_sub(mib);
         }
-        if matches!(action, EvictionAction::Discard(_)) {
-            remaining_bg = remaining_bg.saturating_sub(1);
-        }
+        // Both Sleeping and Discarded leave the Background count.
+        remaining_bg -= 1;
         plan.push(action);
     }
     plan
@@ -488,8 +475,13 @@ pub fn apply_eviction(
         let Some(tab) = tabs.iter_mut().find(|t| t.id == id) else {
             continue;
         };
+        // Work may have started or the user may have pinned the tab since planning.
+        if !tab.is_auto_evictable() {
+            continue;
+        }
         match action {
             EvictionAction::Sleep(_) => tab.transition_to(TabLifecycle::Sleeping)?,
+            EvictionAction::Discard(_) if tab.pinned => continue,
             EvictionAction::Discard(_) => {
                 tab.transition_to(TabLifecycle::Discarding)?;
                 tab.transition_to(TabLifecycle::Discarded)?;
@@ -683,6 +675,28 @@ mod tests {
         // Without real suspension, pinned tab is skipped entirely.
         let plan = plan_eviction(&tabs, 100_000, TabId(0), &[], &budget, false);
         assert!(plan.is_empty());
+    }
+
+    #[test]
+    fn sleeping_oldest_tab_avoids_unnecessary_discard() {
+        let mut tabs = [background(1, 0), background(2, 1)];
+        tabs[0].pinned = true;
+        let budget = MemoryBudget::custom(None, 1, 60, 120);
+        let plan = plan_eviction(&tabs, 300, TabId(3), &[], &budget, true);
+        assert_eq!(plan, [EvictionAction::Sleep(TabId(1))]);
+    }
+
+    #[test]
+    fn stale_plan_preserves_new_download_and_pin() {
+        let mut tabs = [background(1, 0), background(2, 1), background(3, 2)];
+        let budget = MemoryBudget::custom(None, 0, 60, 120);
+        let plan = plan_eviction(&tabs, 300, TabId(4), &[], &budget, false);
+        tabs[0].has_download_or_upload = true;
+        tabs[1].pinned = true;
+        apply_eviction(&mut tabs, &plan).unwrap();
+        assert_eq!(tabs[0].renderer, Some(RendererHandle(1)));
+        assert_eq!(tabs[1].renderer, Some(RendererHandle(2)));
+        assert_eq!(tabs[2].state, TabLifecycle::Discarded);
     }
 
     #[test]

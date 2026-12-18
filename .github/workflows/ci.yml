@@ -62,6 +62,11 @@ jobs:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '1'
         run: xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --daily-startup
+      - name: Test navigation shortcuts, cancellation, zoom, find and libraries
+        env:
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+        run: xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -Bu tests/desktop_runtime.py target/release/ruzt-browser --daily-features
       - name: Test WebKitGTK startup, downloads and navigation
         env:
           GDK_BACKEND: x11
@@ -124,7 +129,7 @@ jobs:
           path: target/release/ruzt-browser
 
   beta-installers:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/verify/installers' || github.ref == 'refs/heads/verify/beta10')
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/verify/installers' || github.ref == 'refs/heads/verify/beta11')
     needs: [desktop-linux, desktop-windows, desktop-macos]
     uses: ./.github/workflows/beta-installers.yml
 
